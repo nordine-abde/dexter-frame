@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Dexter Frame - Projects</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "surface-variant": "#353534",
+                      "surface-container-lowest": "#0e0e0e",
+                      "surface-bright": "#3a3939",
+                      "tertiary-fixed-dim": "#ffb59c",
+                      "on-background": "#e5e2e1",
+                      "surface-tint": "#bdc2ff",
+                      "inverse-primary": "#2f44f4",
+                      "surface": "#131313",
+                      "primary-fixed": "#dfe0ff",
+                      "tertiary-fixed": "#ffdbcf",
+                      "on-primary-fixed-variant": "#0020dc",
+                      "on-primary-container": "#e9e9ff",
+                      "primary": "#bdc2ff",
+                      "on-tertiary": "#5c1a00",
+                      "surface-container-low": "#1c1b1b",
+                      "on-tertiary-fixed": "#380c00",
+                      "tertiary-container": "#bd3e00",
+                      "surface-dim": "#131313",
+                      "on-tertiary-fixed-variant": "#822800",
+                      "background": "#131313",
+                      "secondary-fixed-dim": "#ddb7ff",
+                      "on-error-container": "#ffdad6",
+                      "primary-container": "#3e52ff",
+                      "secondary-container": "#6f00be",
+                      "tertiary": "#ffb59c",
+                      "on-secondary-container": "#d6a9ff",
+                      "outline": "#8f8fa2",
+                      "inverse-surface": "#e5e2e1",
+                      "error-container": "#93000a",
+                      "on-error": "#690005",
+                      "error": "#ffb4ab",
+                      "secondary": "#ddb7ff",
+                      "secondary-fixed": "#f0dbff",
+                      "outline-variant": "#444656",
+                      "primary-fixed-dim": "#bdc2ff",
+                      "inverse-on-surface": "#313030",
+                      "on-secondary-fixed": "#2c0051",
+                      "surface-container": "#201f1f",
+                      "on-secondary": "#490080",
+                      "surface-container-highest": "#353534",
+                      "on-primary-fixed": "#000965",
+                      "on-secondary-fixed-variant": "#6900b3",
+                      "on-primary": "#00149e",
+                      "on-surface": "#e5e2e1",
+                      "surface-container-high": "#2a2a2a",
+                      "on-surface-variant": "#c5c5d9",
+                      "on-tertiary-container": "#ffe5dd"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "xs": "4px",
+                      "md": "16px",
+                      "xl": "48px",
+                      "toolbar-width": "56px",
+                      "base": "4px",
+                      "lg": "24px",
+                      "sidebar-width": "240px",
+                      "sm": "8px",
+                      "panel-gutter": "2px"
+              },
+              "fontFamily": {
+                      "mono-code": [
+                              "JetBrains Mono"
+                      ],
+                      "display-lg": [
+                              "Inter"
+                      ],
+                      "label-caps": [
+                              "Inter"
+                      ],
+                      "body-sm": [
+                              "Inter"
+                      ],
+                      "body-md": [
+                              "Inter"
+                      ],
+                      "headline-md": [
+                              "Inter"
+                      ],
+                      "title-sm": [
+                              "Inter"
+                      ]
+              },
+              "fontSize": {
+                      "mono-code": [
+                              "12px",
+                              {
+                                      "lineHeight": "16px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "display-lg": [
+                              "48px",
+                              {
+                                      "lineHeight": "56px",
+                                      "letterSpacing": "-0.02em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "label-caps": [
+                              "11px",
+                              {
+                                      "lineHeight": "16px",
+                                      "letterSpacing": "0.05em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "body-sm": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "body-md": [
+                              "14px",
+                              {
+                                      "lineHeight": "20px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-md": [
+                              "24px",
+                              {
+                                      "lineHeight": "32px",
+                                      "letterSpacing": "-0.01em",
+                                      "fontWeight": "600"
+                              }
+                      ],
+                      "title-sm": [
+                              "16px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "600"
+                              }
+                      ]
+              }
+      },
+          },
+        }
+      </script>
+<style>
+        body {
+            background-color: #0A0A0A;
+        }
+    </style>
+</head>
+<body class="text-on-surface h-screen overflow-hidden flex flex-col font-body-md text-body-md antialiased selection:bg-primary-container selection:text-on-primary-container">
+<!-- TopAppBar -->
+<header class="bg-surface-container dark:bg-surface-container fixed top-0 right-0 w-[calc(100%-56px)] h-toolbar-width border-b border-outline-variant flat no shadows flex justify-between items-center px-md ml-toolbar-width z-40 transition-colors">
+<div class="flex items-center gap-lg">
+<span class="font-title-sm text-title-sm font-black text-on-surface">Dexter Frame</span>
+<nav class="hidden md:flex gap-md font-label-caps text-label-caps uppercase tracking-wider">
+<a class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 cursor-pointer transition-all px-2 py-1 rounded" href="#">File</a>
+<a class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 cursor-pointer transition-all px-2 py-1 rounded" href="#">Edit</a>
+<a class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 cursor-pointer transition-all px-2 py-1 rounded" href="#">View</a>
+<a class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 cursor-pointer transition-all px-2 py-1 rounded" href="#">Timeline</a>
+<a class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 cursor-pointer transition-all px-2 py-1 rounded" href="#">Clip</a>
+</nav>
+</div>
+<div class="flex flex-1 max-w-md mx-xl items-center bg-surface-container-high rounded border border-outline-variant focus-within:border-primary transition-colors h-8">
+<span class="material-symbols-outlined text-on-surface-variant ml-2 text-[18px]">search</span>
+<input class="bg-transparent border-none text-body-sm focus:ring-0 w-full text-on-surface placeholder-on-surface-variant h-full px-2" placeholder="Search projects..." type="text"/>
+</div>
+<div class="flex items-center gap-md">
+<button class="bg-primary text-on-primary font-label-caps text-label-caps px-4 py-1.5 rounded hover:bg-primary-fixed transition-colors">Export</button>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors flex items-center justify-center w-8 h-8 rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined text-[20px]">account_tree</span>
+</button>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors flex items-center justify-center w-8 h-8 rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined text-[20px]">notifications</span>
+</button>
+<img alt="User Profile" class="w-8 h-8 rounded-full border border-outline-variant ml-sm object-cover" data-alt="A small, circular avatar portrait of a professional individual against a neutral background. The lighting is soft and even, highlighting their features subtly. The style is a clean, modern corporate headshot." src="https://lh3.googleusercontent.com/aida-public/AB6AXuC6tVy6Tfq_yC0KsVtO7BWPRpzQ8qhUxaIZtJ76kXF-xtTumvS5ZVX4d5cUpmicomB77ezbp4YXbNKi-99N4R42q4hI8pqKwnukeFRxQQ5Oif1MQpHGBky0hJCTHN9zlAR4crAy8kvIcVcfCI-Ozb3gSlofJARzIdedWmBznn9HieYGvM05NGYLnqoc9fK7lhwVi_PZt7XzV6gibe_HBW1FLRHJGIj_OOvhlIc06EGq-4_kmjGnjpHZlgJXqpHrMRvfe9v39Y9tvz7O"/>
+</div>
+</header>
+<!-- SideNavBar -->
+<aside class="bg-surface dark:bg-surface fixed left-0 top-0 h-full w-toolbar-width border-r border-outline-variant flat no shadows flex flex-col items-center py-md z-50">
+<div class="flex-1 flex flex-col gap-2 w-full px-2 mt-toolbar-width pt-sm">
+<a class="text-primary bg-primary-container/10 border-l-2 border-primary hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded-r" href="#" title="Projects">
+<span class="material-symbols-outlined mb-1" style="font-variation-settings: 'FILL' 1;">folder</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">Projects</span>
+</a>
+<a class="text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded border-l-2 border-transparent" href="#" title="Editor">
+<span class="material-symbols-outlined mb-1">movie_edit</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">Editor</span>
+</a>
+<a class="text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded border-l-2 border-transparent" href="#" title="AI Tools">
+<span class="material-symbols-outlined mb-1">auto_awesome</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">AI Tools</span>
+</a>
+<a class="text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded border-l-2 border-transparent" href="#" title="Export">
+<span class="material-symbols-outlined mb-1">download_for_offline</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">Export</span>
+</a>
+</div>
+<div class="flex flex-col gap-2 w-full px-2 mt-auto pb-sm">
+<a class="text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded border-l-2 border-transparent" href="#" title="Settings">
+<span class="material-symbols-outlined mb-1">settings</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">Settings</span>
+</a>
+<a class="text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 flex flex-col items-center justify-center w-full py-2 rounded border-l-2 border-transparent" href="#" title="Help">
+<span class="material-symbols-outlined mb-1">help</span>
+<span class="font-label-caps text-[9px] text-center w-full truncate px-1 uppercase tracking-wider">Help</span>
+</a>
+</div>
+</aside>
+<!-- Main Content Area -->
+<main class="ml-toolbar-width mt-toolbar-width flex-1 bg-surface-container-lowest overflow-y-auto p-lg">
+<!-- Dashboard Header -->
+<div class="flex justify-between items-end mb-xl">
+<div>
+<h1 class="font-headline-md text-headline-md text-on-surface mb-2">Project Dashboard</h1>
+<p class="font-body-md text-body-md text-on-surface-variant">Manage and organize your video editing workspace.</p>
+</div>
+<button class="bg-primary text-on-primary font-title-sm text-title-sm px-6 py-2 rounded flex items-center gap-2 hover:bg-primary-fixed transition-colors shadow-sm">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">add</span>
+                New Project
+            </button>
+</div>
+<!-- Categories & Filters -->
+<div class="flex items-center gap-md border-b border-outline-variant pb-xs mb-lg">
+<button class="font-title-sm text-title-sm text-primary border-b-2 border-primary pb-2 px-1 transition-colors">All Projects</button>
+<button class="font-title-sm text-title-sm text-on-surface-variant hover:text-on-surface border-b-2 border-transparent hover:border-outline pb-2 px-1 transition-colors">Work</button>
+<button class="font-title-sm text-title-sm text-on-surface-variant hover:text-on-surface border-b-2 border-transparent hover:border-outline pb-2 px-1 transition-colors">Social</button>
+<button class="font-title-sm text-title-sm text-on-surface-variant hover:text-on-surface border-b-2 border-transparent hover:border-outline pb-2 px-1 transition-colors">Personal</button>
+<div class="flex-1"></div>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1 font-label-caps text-label-caps uppercase tracking-wider">
+<span class="material-symbols-outlined text-[16px]">filter_list</span> Filter
+            </button>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1 font-label-caps text-label-caps uppercase tracking-wider">
+<span class="material-symbols-outlined text-[16px]">sort</span> Sort
+            </button>
+</div>
+<!-- Project Grid -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-lg">
+<!-- Project Card 1 -->
+<div class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden group hover:border-outline transition-colors cursor-pointer flex flex-col relative">
+<div class="aspect-video bg-surface-container-high relative overflow-hidden">
+<img alt="Commercial Edit" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" data-alt="A professional video editing timeline showing multiple colored tracks, waveforms, and keyframes. The interface is dark mode with glowing blue accents highlighting the playhead and active clips. A small preview monitor shows a sleek, modern car driving on a coastal road at sunset." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCIRvD1mu-Vkm0cPNb-jBkudlLjrq8IEkCujEFtg1AYrN-EQuCwbjSxTicSpPpPDWIV8iTDeTtiJtcLZuAScjcHcCYMNtd-kbnn5L9PYSxdWI7kzbKrKZSUG8S_DJbEH4e8WpkZWs7OzthfQl6YM292mKfuuIThjdzUSOBOwhipJCEoNabQRyXXWzhmvJbyzpZvAIa1F6L3M5VSfVBcoZ_qAI3M49L9QFvp1e2Ac-nxNfjplcXAvd_xbCzq6yVgkDCrxx70IJYNBOxV"/>
+<div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+<button class="bg-primary/90 text-on-primary rounded-full w-12 h-12 flex items-center justify-center hover:bg-primary transition-colors backdrop-blur-sm">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</button>
+</div>
+<div class="absolute bottom-2 right-2 bg-black/80 px-2 py-0.5 rounded font-mono-code text-mono-code text-on-surface backdrop-blur-sm border border-outline-variant/50">
+                        02:14:30
+                    </div>
+<div class="absolute top-2 left-2 flex gap-1">
+<span class="bg-secondary-container/90 text-on-secondary-container font-label-caps text-[10px] px-1.5 py-0.5 rounded backdrop-blur-sm flex items-center gap-1 border border-secondary-container/50">
+<span class="material-symbols-outlined text-[12px]">auto_awesome</span> AI Grade
+                        </span>
+</div>
+</div>
+<div class="p-sm flex-1 flex flex-col justify-between">
+<div>
+<h3 class="font-title-sm text-title-sm text-on-surface truncate mb-xs group-hover:text-primary transition-colors">Summer Campaign '24 - Final Cut</h3>
+<div class="flex items-center gap-2 font-mono-code text-[11px] text-on-surface-variant">
+<span class="material-symbols-outlined text-[14px]">calendar_today</span> 10.24.2023
+                            <span class="text-outline-variant">•</span>
+<span class="material-symbols-outlined text-[14px]">sd_card</span> 12.4 GB
+                        </div>
+</div>
+<div class="mt-md flex justify-between items-center">
+<span class="font-label-caps text-label-caps text-on-surface-variant uppercase bg-surface-container-high px-2 py-1 rounded border border-outline-variant">Work</span>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Project Card 2 -->
+<div class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden group hover:border-outline transition-colors cursor-pointer flex flex-col relative">
+<div class="aspect-video bg-surface-container-high relative overflow-hidden">
+<img alt="Documentary B-Roll" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 grayscale group-hover:grayscale-0" data-alt="A vintage camera lens resting on a wooden desk, surrounded by film strips and scattered polaroids. The lighting is moody and warm, creating a nostalgic, cinematic atmosphere. Deep shadows contrast with subtle highlights on the glass elements." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCZrbAxouPy_sztwEWHrBg9ziAiIbkMi37kWe0t7SincQH-R69ARNpI6AwGEbQq7WfD3u-ci2OO4UVSLkSczu6_WLm2RpO6WutASsRavzWyS4NtqNmpBsaMeBc02kvYVlFIkwDkFYZ0qlzSeaEAJBffBDtkx1ZNkX7tcTIJv9yTaEZTwf8wnod8z2LaxRd-Y2-XaFBXGPt_zoYKbIsCu8BUW51G1ByZG969mjU7rdgO5vXiCBIc_RJHPL03nrZy6aTePV5fAZXEFDnv"/>
+<div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+<button class="bg-primary/90 text-on-primary rounded-full w-12 h-12 flex items-center justify-center hover:bg-primary transition-colors backdrop-blur-sm">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</button>
+</div>
+<div class="absolute bottom-2 right-2 bg-black/80 px-2 py-0.5 rounded font-mono-code text-mono-code text-on-surface backdrop-blur-sm border border-outline-variant/50">
+                        45:00:12
+                    </div>
+</div>
+<div class="p-sm flex-1 flex flex-col justify-between">
+<div>
+<h3 class="font-title-sm text-title-sm text-on-surface truncate mb-xs group-hover:text-primary transition-colors">Urban Decay Doc - Act 1 V3</h3>
+<div class="flex items-center gap-2 font-mono-code text-[11px] text-on-surface-variant">
+<span class="material-symbols-outlined text-[14px]">calendar_today</span> 10.22.2023
+                            <span class="text-outline-variant">•</span>
+<span class="material-symbols-outlined text-[14px]">sd_card</span> 145.2 GB
+                        </div>
+</div>
+<div class="mt-md flex justify-between items-center">
+<span class="font-label-caps text-label-caps text-on-surface-variant uppercase bg-surface-container-high px-2 py-1 rounded border border-outline-variant">Personal</span>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Project Card 3 -->
+<div class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden group hover:border-outline transition-colors cursor-pointer flex flex-col relative">
+<div class="aspect-video bg-surface-container-high relative overflow-hidden flex items-center justify-center bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+CjxyZWN0IHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCIgZmlsbD0iIzFjMWIxYiI+PC9yZWN0Pgo8Y2lyY2xlIGN4PSIyMCIgY3k9IjIwIiByPSIyIiBmaWxsPSIjMzUzNTM0Ij48L2NpcmNsZT4KPC9zdmc+')]">
+<span class="material-symbols-outlined text-outline-variant text-[48px]">movie</span>
+<div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+<button class="bg-primary/90 text-on-primary rounded-full w-12 h-12 flex items-center justify-center hover:bg-primary transition-colors backdrop-blur-sm">
+<span class="material-symbols-outlined text-[28px]" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</button>
+</div>
+<div class="absolute bottom-2 right-2 bg-black/80 px-2 py-0.5 rounded font-mono-code text-mono-code text-on-surface backdrop-blur-sm border border-outline-variant/50">
+                        00:00:00
+                    </div>
+<div class="absolute top-2 left-2 flex gap-1">
+<span class="bg-tertiary-container/90 text-on-tertiary-container font-label-caps text-[10px] px-1.5 py-0.5 rounded backdrop-blur-sm flex items-center gap-1 border border-tertiary-container/50">
+<span class="material-symbols-outlined text-[12px]">cloud_sync</span> Syncing
+                        </span>
+</div>
+</div>
+<div class="p-sm flex-1 flex flex-col justify-between">
+<div>
+<h3 class="font-title-sm text-title-sm text-on-surface truncate mb-xs group-hover:text-primary transition-colors">TikTok Drafts - Oct Batch</h3>
+<div class="flex items-center gap-2 font-mono-code text-[11px] text-on-surface-variant">
+<span class="material-symbols-outlined text-[14px]">calendar_today</span> 10.20.2023
+                            <span class="text-outline-variant">•</span>
+<span class="material-symbols-outlined text-[14px]">sd_card</span> 4.1 GB
+                        </div>
+</div>
+<div class="mt-md flex justify-between items-center">
+<span class="font-label-caps text-label-caps text-on-surface-variant uppercase bg-surface-container-high px-2 py-1 rounded border border-outline-variant">Social</span>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors p-1 rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined text-[18px]">more_vert</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Empty State / Create New Card -->
+<div class="bg-surface-container border border-dashed border-outline-variant rounded-lg overflow-hidden group hover:border-primary hover:bg-surface-container-high transition-colors cursor-pointer flex flex-col items-center justify-center min-h-[260px]">
+<div class="w-16 h-16 rounded-full bg-surface-container-highest flex items-center justify-center mb-md group-hover:bg-primary-container group-hover:text-on-primary-container transition-colors text-on-surface-variant">
+<span class="material-symbols-outlined text-[32px]">add</span>
+</div>
+<h3 class="font-title-sm text-title-sm text-on-surface mb-1 group-hover:text-primary transition-colors">Create Blank Project</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant text-center px-lg">Start fresh with default sequence settings.</p>
+</div>
+</div>
+</main>
+</body></html>

@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Dexter Frame - AI Clipping &amp; Shorts</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "surface-variant": "#353534",
+                      "surface-container-lowest": "#0e0e0e",
+                      "surface-bright": "#3a3939",
+                      "tertiary-fixed-dim": "#ffb59c",
+                      "on-background": "#e5e2e1",
+                      "surface-tint": "#bdc2ff",
+                      "inverse-primary": "#2f44f4",
+                      "surface": "#131313",
+                      "primary-fixed": "#dfe0ff",
+                      "tertiary-fixed": "#ffdbcf",
+                      "on-primary-fixed-variant": "#0020dc",
+                      "on-primary-container": "#e9e9ff",
+                      "primary": "#bdc2ff",
+                      "on-tertiary": "#5c1a00",
+                      "surface-container-low": "#1c1b1b",
+                      "on-tertiary-fixed": "#380c00",
+                      "tertiary-container": "#bd3e00",
+                      "surface-dim": "#131313",
+                      "on-tertiary-fixed-variant": "#822800",
+                      "background": "#131313",
+                      "secondary-fixed-dim": "#ddb7ff",
+                      "on-error-container": "#ffdad6",
+                      "primary-container": "#3e52ff",
+                      "secondary-container": "#6f00be",
+                      "tertiary": "#ffb59c",
+                      "on-secondary-container": "#d6a9ff",
+                      "outline": "#8f8fa2",
+                      "inverse-surface": "#e5e2e1",
+                      "error-container": "#93000a",
+                      "on-error": "#690005",
+                      "error": "#ffb4ab",
+                      "secondary": "#ddb7ff",
+                      "secondary-fixed": "#f0dbff",
+                      "outline-variant": "#444656",
+                      "primary-fixed-dim": "#bdc2ff",
+                      "inverse-on-surface": "#313030",
+                      "on-secondary-fixed": "#2c0051",
+                      "surface-container": "#201f1f",
+                      "on-secondary": "#490080",
+                      "surface-container-highest": "#353534",
+                      "on-primary-fixed": "#000965",
+                      "on-secondary-fixed-variant": "#6900b3",
+                      "on-primary": "#00149e",
+                      "on-surface": "#e5e2e1",
+                      "surface-container-high": "#2a2a2a",
+                      "on-surface-variant": "#c5c5d9",
+                      "on-tertiary-container": "#ffe5dd"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "xs": "4px",
+                      "md": "16px",
+                      "xl": "48px",
+                      "toolbar-width": "56px",
+                      "base": "4px",
+                      "lg": "24px",
+                      "sidebar-width": "240px",
+                      "sm": "8px",
+                      "panel-gutter": "2px"
+              },
+              "fontFamily": {
+                      "mono-code": [
+                              "JetBrains Mono"
+                      ],
+                      "display-lg": [
+                              "Inter"
+                      ],
+                      "label-caps": [
+                              "Inter"
+                      ],
+                      "body-sm": [
+                              "Inter"
+                      ],
+                      "body-md": [
+                              "Inter"
+                      ],
+                      "headline-md": [
+                              "Inter"
+                      ],
+                      "title-sm": [
+                              "Inter"
+                      ]
+              },
+              "fontSize": {
+                      "mono-code": [
+                              "12px",
+                              {
+                                      "lineHeight": "16px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "display-lg": [
+                              "48px",
+                              {
+                                      "lineHeight": "56px",
+                                      "letterSpacing": "-0.02em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "label-caps": [
+                              "11px",
+                              {
+                                      "lineHeight": "16px",
+                                      "letterSpacing": "0.05em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "body-sm": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "body-md": [
+                              "14px",
+                              {
+                                      "lineHeight": "20px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-md": [
+                              "24px",
+                              {
+                                      "lineHeight": "32px",
+                                      "letterSpacing": "-0.01em",
+                                      "fontWeight": "600"
+                              }
+                      ],
+                      "title-sm": [
+                              "16px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "600"
+                              }
+                      ]
+              }
+      },
+          },
+        }
+      </script>
+<style>
+        body {
+            background-color: #0A0A0A;
+            color: #e5e2e1;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
+        
+        /* Custom scrollbar for precision feel */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #131313;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #353534;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #444656;
+        }
+
+        .panel-container {
+            background-color: #1A1A1A;
+            border: 1px solid #2E2E2E;
+        }
+        
+        .ai-badge-glow {
+            box-shadow: 0 0 8px rgba(189, 194, 255, 0.3);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-surface h-screen w-screen flex overflow-hidden">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-full w-toolbar-width bg-surface dark:bg-surface border-r border-outline-variant flex flex-col items-center py-md z-50">
+<!-- Logo Area -->
+<div class="mb-xl flex items-center justify-center w-full group cursor-pointer">
+<div class="w-8 h-8 rounded bg-primary-container text-on-primary-container flex items-center justify-center font-title-sm text-title-sm font-bold">
+                D
+            </div>
+</div>
+<!-- Primary Navigation -->
+<div class="flex flex-col gap-sm w-full px-sm">
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100" href="#" title="Projects">
+<span class="material-symbols-outlined text-[20px]" data-icon="folder">folder</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100" href="#" title="Editor">
+<span class="material-symbols-outlined text-[20px]" data-icon="movie_edit">movie_edit</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-primary bg-primary-container/10 border-l-2 border-primary scale-95 active:scale-90 duration-100" href="#" title="AI Tools">
+<span class="material-symbols-outlined text-[20px]" data-icon="auto_awesome">auto_awesome</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100" href="#" title="Export">
+<span class="material-symbols-outlined text-[20px]" data-icon="download_for_offline">download_for_offline</span>
+</a>
+</div>
+<div class="mt-auto flex flex-col gap-sm w-full px-sm">
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100" href="#" title="Settings">
+<span class="material-symbols-outlined text-[20px]" data-icon="settings">settings</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100" href="#" title="Help">
+<span class="material-symbols-outlined text-[20px]" data-icon="help">help</span>
+</a>
+</div>
+</nav>
+<!-- Main Workspace -->
+<div class="ml-toolbar-width w-[calc(100%-56px)] h-full flex flex-col relative">
+<!-- TopAppBar -->
+<header class="fixed top-0 right-0 w-[calc(100%-56px)] h-toolbar-width bg-surface-container dark:bg-surface-container border-b border-outline-variant flex justify-between items-center px-md z-40">
+<!-- Navigation Links -->
+<div class="flex items-center gap-md">
+<span class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded cursor-pointer transition-all">File</span>
+<span class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded cursor-pointer transition-all">Edit</span>
+<span class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded cursor-pointer transition-all">View</span>
+<span class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded cursor-pointer transition-all">Timeline</span>
+<span class="font-label-caps text-label-caps uppercase tracking-wider text-primary font-bold px-2 py-1 rounded cursor-pointer transition-all">Clip</span>
+</div>
+<!-- Trailing Actions -->
+<div class="flex items-center gap-sm">
+<button class="w-8 h-8 flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-bright/50 transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="account_tree">account_tree</span>
+</button>
+<button class="w-8 h-8 flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-bright/50 transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="notifications">notifications</span>
+</button>
+<button class="ml-2 px-4 py-1.5 bg-primary text-on-primary font-label-caps text-label-caps rounded-DEFAULT hover:bg-primary-fixed transition-colors flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px]">upload</span>
+                    Export
+                </button>
+</div>
+</header>
+<!-- Content Canvas -->
+<main class="mt-toolbar-width flex-1 p-panel-gutter flex gap-panel-gutter overflow-hidden bg-background">
+<!-- Left Panel: Original Video & Text Edit -->
+<div class="flex-1 flex flex-col gap-panel-gutter min-w-0">
+<!-- Video Preview -->
+<div class="panel-container rounded-DEFAULT flex-1 flex flex-col relative overflow-hidden group">
+<!-- Top Overlay Controls -->
+<div class="absolute top-0 left-0 w-full p-sm flex justify-between items-start z-10 bg-gradient-to-b from-black/60 to-transparent">
+<div class="flex items-center gap-2">
+<span class="px-2 py-1 bg-surface-container/80 backdrop-blur-sm rounded font-mono-code text-mono-code text-on-surface border border-outline-variant/50">Source: Q3_AllHands.mp4</span>
+<div class="px-2 py-1 bg-secondary-container/20 border border-secondary/30 rounded-full flex items-center gap-1 ai-badge-glow">
+<span class="material-symbols-outlined text-[14px] text-secondary">auto_awesome</span>
+<span class="font-label-caps text-label-caps text-secondary">AI Scene Detection Active</span>
+</div>
+</div>
+<button class="w-8 h-8 bg-surface-container/80 backdrop-blur-sm rounded flex items-center justify-center text-on-surface hover:bg-surface-bright border border-outline-variant/50 transition-colors">
+<span class="material-symbols-outlined text-[18px]">fit_screen</span>
+</button>
+</div>
+<!-- Video Placeholder -->
+<div class="flex-1 bg-black relative flex items-center justify-center">
+<img alt="Video frame" class="absolute inset-0 w-full h-full object-cover opacity-60" data-alt="A modern corporate office environment captured in high-definition video. The lighting is bright and professional, utilizing cool white tones that emphasize a sleek, cutting-edge atmosphere. In focus is a presenter standing before a large digital screen displaying data charts, dressed in smart-casual business attire. The depth of field softly blurs the foreground, where silhouettes of attentive audience members can be seen. The overall aesthetic is polished, high-fidelity, and authoritative, suitable for a premium corporate presentation or all-hands meeting." src="https://lh3.googleusercontent.com/aida-public/AB6AXuArSYkJXqdFSwS6C4t9pgTyoD02zeTKo4UGcHFXr08o9XGkptXHhu-G3wNjyVqF6-N1BZ6fqi9zPFpjppUimVtEni0ctA_fNwWJym7u1dXtqZCnYJDx_SDl55h8sKF13DioPIOR0wmCUNKcZZ1W_hPlANM5LBEE5rtn5FGCPx0ZirHc-hOYppJahYRFcNqpBXxr9qR5hxWpdatxdYRIo2iIVcnD-0WrTg_p0kgO6zTLQ06r8KIaITi-hF9gl4SsvQXIT-t9SlDr2ShP"/>
+<!-- AI Analysis Overlay Indicators (Faint) -->
+<div class="absolute inset-0 pointer-events-none border-[0.5px] border-primary/20 opacity-0 group-hover:opacity-100 transition-opacity">
+<div class="absolute top-[20%] left-[30%] w-[40%] h-[50%] border border-secondary/50 border-dashed rounded flex items-start justify-end p-1">
+<span class="bg-secondary/20 text-secondary font-mono-code text-[10px] px-1 rounded">Subject Tracking</span>
+</div>
+</div>
+<!-- Transport Controls -->
+<div class="absolute bottom-0 left-0 w-full p-md bg-gradient-to-t from-black/80 to-transparent flex flex-col gap-2">
+<!-- Scrubber -->
+<div class="w-full h-1 bg-surface-variant rounded-full relative cursor-pointer group/scrub">
+<!-- Scenes markers -->
+<div class="absolute h-full w-[2px] bg-secondary left-[15%]"></div>
+<div class="absolute h-full w-[2px] bg-secondary left-[42%]"></div>
+<div class="absolute h-full w-[2px] bg-secondary left-[68%]"></div>
+<div class="absolute h-full bg-primary rounded-full w-[42%]"></div>
+<div class="absolute h-3 w-3 bg-primary rounded-full top-1/2 -translate-y-1/2 left-[42%] scale-0 group-hover/scrub:scale-100 transition-transform"></div>
+</div>
+<!-- Buttons -->
+<div class="flex justify-between items-center text-on-surface">
+<div class="flex items-center gap-2">
+<button class="w-8 h-8 flex items-center justify-center hover:bg-surface-bright rounded transition-colors"><span class="material-symbols-outlined">skip_previous</span></button>
+<button class="w-10 h-10 flex items-center justify-center bg-surface-bright rounded-full hover:bg-outline-variant transition-colors"><span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">play_arrow</span></button>
+<button class="w-8 h-8 flex items-center justify-center hover:bg-surface-bright rounded transition-colors"><span class="material-symbols-outlined">skip_next</span></button>
+<span class="font-mono-code text-mono-code text-on-surface-variant ml-2">00:12:45:02 / 01:04:22:15</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Text-Based Editing Interface -->
+<div class="panel-container rounded-DEFAULT h-[35%] flex flex-col">
+<div class="h-8 border-b border-outline-variant flex items-center px-sm justify-between bg-surface-container">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-primary">subtitles</span>
+<span class="font-title-sm text-title-sm text-on-surface">Transcript Editor</span>
+</div>
+<div class="flex gap-1">
+<div class="px-2 py-0.5 bg-surface-variant rounded text-on-surface-variant font-label-caps text-label-caps flex items-center gap-1 cursor-pointer hover:text-on-surface">
+<span class="material-symbols-outlined text-[14px]">search</span> Find
+                            </div>
+</div>
+</div>
+<div class="flex-1 overflow-y-auto p-md font-body-md text-body-md text-on-surface-variant leading-relaxed">
+<div class="mb-4">
+<span class="text-primary font-mono-code text-mono-code mr-2">[00:12:40]</span>
+<span>So when we look at the Q3 metrics, what stands out is not just the top-line growth, but the efficiency.</span>
+</div>
+<div class="mb-4 p-2 bg-primary/10 border-l-2 border-primary rounded-r">
+<span class="text-primary font-mono-code text-mono-code mr-2">[00:12:45]</span>
+<span class="text-on-surface">We've managed to decrease our customer acquisition cost by nearly 40% while simultaneously increasing lifetime value. This is the definition of scaling responsibly.</span>
+</div>
+<div class="mb-4 opacity-50 line-through">
+<span class="text-on-surface-variant font-mono-code text-mono-code mr-2">[00:13:02]</span>
+<span>Uhm, let me pull up the next slide here... just a second. Okay.</span>
+</div>
+<div class="mb-4">
+<span class="text-primary font-mono-code text-mono-code mr-2">[00:13:10]</span>
+<span>Moving into Q4, we are positioning ourselves to capitalize on this momentum...</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Right Panel: AI Shorts Gallery -->
+<div class="w-[340px] panel-container rounded-DEFAULT flex flex-col">
+<!-- Header -->
+<div class="p-md border-b border-outline-variant bg-surface-container flex flex-col gap-sm">
+<div class="flex justify-between items-center">
+<h2 class="font-title-sm text-title-sm text-on-surface flex items-center gap-2">
+<span class="material-symbols-outlined text-secondary">magic_button</span>
+                            AI Generated Shorts
+                        </h2>
+<span class="px-2 py-0.5 bg-surface-variant rounded text-on-surface-variant font-label-caps text-label-caps">6 Found</span>
+</div>
+<div class="flex gap-2">
+<button class="flex-1 py-1.5 bg-primary-container text-on-primary-container font-label-caps text-label-caps rounded flex items-center justify-center gap-1 hover:bg-primary-fixed transition-colors">
+<span class="material-symbols-outlined text-[16px]">sort</span> Score
+                        </button>
+<button class="flex-1 py-1.5 border border-outline-variant text-on-surface font-label-caps text-label-caps rounded flex items-center justify-center gap-1 hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[16px]">filter_list</span> Topic
+                        </button>
+</div>
+</div>
+<!-- Gallery Scroll -->
+<div class="flex-1 overflow-y-auto p-sm flex flex-col gap-sm">
+<!-- Clip Card 1 (Active/Highest Score) -->
+<div class="bg-surface rounded border border-primary relative overflow-hidden group cursor-pointer">
+<div class="absolute top-2 right-2 z-10 px-2 py-1 bg-green-900/80 text-green-200 border border-green-700 font-mono-code text-[10px] rounded backdrop-blur-md flex items-center gap-1 shadow-lg">
+<span class="material-symbols-outlined text-[12px]">local_fire_department</span>
+                            98% Viral Potential
+                        </div>
+<div class="flex p-2 gap-3">
+<!-- Vertical Thumbnail -->
+<div class="w-[80px] h-[142px] bg-black rounded overflow-hidden relative flex-shrink-0 border border-outline-variant">
+<img alt="Vertical clip" class="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" data-alt="A vertically oriented video frame showing a close-up portrait of a speaker in a modern corporate setting. The lighting is cinematic, with a soft blue key light highlighting the subject's face against a dark, out-of-focus background. The subject appears engaged and is mid-sentence, conveying authority and enthusiasm. The color grading leans towards a cool, professional 'matrix' aesthetic. The composition is tightly cropped, optimized for a mobile viewing experience like TikTok or Instagram Reels." src="https://lh3.googleusercontent.com/aida-public/AB6AXuAhgC9JrFsD5p7lYrb3lG13_gIgFdHSUifWu00kqY7MqqppRA8zF0iU7oQneZoAVUiuSvLfWUr2gy-QZWwSYIRdnjzs6P9JnzGG-5q3wMDlFN6NwnU8gHciJDQeiNh0g8dDkHmnRL0SBja2j1YGszkjnJrsGJygQeP9ilS9k5WnngCg4qz3RbK8sniGwsUfev4JpwT024HnGaw34egnvxAXOqH2RCfpXNOMzMeaxlVrB49N0rU6FqiMI-GJYSc6BtnCc-8wLOgVT9SE"/>
+<div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+<span class="material-symbols-outlined text-white text-[32px]" style="font-variation-settings: 'FILL' 1;">play_circle</span>
+</div>
+</div>
+<!-- Info -->
+<div class="flex-1 flex flex-col py-1">
+<h3 class="font-title-sm text-[14px] text-on-surface leading-tight mb-1">Scaling Responsibly in Q3</h3>
+<p class="font-body-sm text-[12px] text-on-surface-variant line-clamp-2 mb-2">"We've managed to decrease our customer acquisition cost by nearly 40%..."</p>
+<div class="flex gap-2 mb-auto">
+<span class="text-[10px] px-1.5 py-0.5 border border-outline-variant rounded text-on-surface-variant">00:45</span>
+<span class="text-[10px] px-1.5 py-0.5 border border-outline-variant rounded text-on-surface-variant">9:16</span>
+</div>
+<button class="w-full mt-2 py-1.5 bg-primary text-on-primary font-label-caps text-[10px] rounded hover:bg-primary-fixed transition-colors flex items-center justify-center gap-1">
+<span class="material-symbols-outlined text-[14px]">send_to_mobile</span>
+                                    Export to Reels
+                                </button>
+</div>
+</div>
+</div>
+<!-- Clip Card 2 -->
+<div class="bg-surface rounded border border-outline-variant relative overflow-hidden group hover:border-outline cursor-pointer transition-colors">
+<div class="absolute top-2 right-2 z-10 px-2 py-1 bg-surface-container text-on-surface border border-outline-variant font-mono-code text-[10px] rounded backdrop-blur-md flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">trending_up</span>
+                            85% Score
+                        </div>
+<div class="flex p-2 gap-3">
+<div class="w-[80px] h-[142px] bg-black rounded overflow-hidden relative flex-shrink-0 border border-outline-variant">
+<div class="w-full h-full bg-gradient-to-br from-surface-container-high to-surface flex items-center justify-center">
+<span class="material-symbols-outlined text-outline-variant text-[24px]">image</span>
+</div>
+<div class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/40">
+<span class="material-symbols-outlined text-white text-[32px]" style="font-variation-settings: 'FILL' 1;">play_circle</span>
+</div>
+</div>
+<div class="flex-1 flex flex-col py-1">
+<h3 class="font-title-sm text-[14px] text-on-surface leading-tight mb-1">The Q4 Strategy Reveal</h3>
+<p class="font-body-sm text-[12px] text-on-surface-variant line-clamp-2 mb-2">"Moving into Q4, we are positioning ourselves to capitalize on this momentum..."</p>
+<div class="flex gap-2 mb-auto">
+<span class="text-[10px] px-1.5 py-0.5 border border-outline-variant rounded text-on-surface-variant">00:58</span>
+<span class="text-[10px] px-1.5 py-0.5 border border-outline-variant rounded text-on-surface-variant">9:16</span>
+</div>
+<button class="w-full mt-2 py-1.5 bg-surface-variant text-on-surface font-label-caps text-[10px] rounded hover:bg-surface-bright transition-colors flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100">
+<span class="material-symbols-outlined text-[14px]">send_to_mobile</span>
+                                    Export
+                                </button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main>
+</div>
+</body></html>

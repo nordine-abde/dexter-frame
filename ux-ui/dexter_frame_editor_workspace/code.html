@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Dexter Frame - Summer Travel Vlog</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "surface-variant": "#353534",
+                      "surface-container-lowest": "#0e0e0e",
+                      "surface-bright": "#3a3939",
+                      "tertiary-fixed-dim": "#ffb59c",
+                      "on-background": "#e5e2e1",
+                      "surface-tint": "#bdc2ff",
+                      "inverse-primary": "#2f44f4",
+                      "surface": "#131313",
+                      "primary-fixed": "#dfe0ff",
+                      "tertiary-fixed": "#ffdbcf",
+                      "on-primary-fixed-variant": "#0020dc",
+                      "on-primary-container": "#e9e9ff",
+                      "primary": "#bdc2ff",
+                      "on-tertiary": "#5c1a00",
+                      "surface-container-low": "#1c1b1b",
+                      "on-tertiary-fixed": "#380c00",
+                      "tertiary-container": "#bd3e00",
+                      "surface-dim": "#131313",
+                      "on-tertiary-fixed-variant": "#822800",
+                      "background": "#131313",
+                      "secondary-fixed-dim": "#ddb7ff",
+                      "on-error-container": "#ffdad6",
+                      "primary-container": "#3e52ff",
+                      "secondary-container": "#6f00be",
+                      "tertiary": "#ffb59c",
+                      "on-secondary-container": "#d6a9ff",
+                      "outline": "#8f8fa2",
+                      "inverse-surface": "#e5e2e1",
+                      "error-container": "#93000a",
+                      "on-error": "#690005",
+                      "error": "#ffb4ab",
+                      "secondary": "#ddb7ff",
+                      "secondary-fixed": "#f0dbff",
+                      "outline-variant": "#444656",
+                      "primary-fixed-dim": "#bdc2ff",
+                      "inverse-on-surface": "#313030",
+                      "on-secondary-fixed": "#2c0051",
+                      "surface-container": "#201f1f",
+                      "on-secondary": "#490080",
+                      "surface-container-highest": "#353534",
+                      "on-primary-fixed": "#000965",
+                      "on-secondary-fixed-variant": "#6900b3",
+                      "on-primary": "#00149e",
+                      "on-surface": "#e5e2e1",
+                      "surface-container-high": "#2a2a2a",
+                      "on-surface-variant": "#c5c5d9",
+                      "on-tertiary-container": "#ffe5dd"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "xs": "4px",
+                      "md": "16px",
+                      "xl": "48px",
+                      "toolbar-width": "56px",
+                      "base": "4px",
+                      "lg": "24px",
+                      "sidebar-width": "240px",
+                      "sm": "8px",
+                      "panel-gutter": "2px"
+              },
+              "fontFamily": {
+                      "mono-code": ["JetBrains Mono"],
+                      "display-lg": ["Inter"],
+                      "label-caps": ["Inter"],
+                      "body-sm": ["Inter"],
+                      "body-md": ["Inter"],
+                      "headline-md": ["Inter"],
+                      "title-sm": ["Inter"]
+              },
+              "fontSize": {
+                      "mono-code": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+                      "display-lg": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+                      "label-caps": ["11px", { "lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "700" }],
+                      "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }],
+                      "body-md": ["14px", { "lineHeight": "20px", "fontWeight": "400" }],
+                      "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+                      "title-sm": ["16px", { "lineHeight": "24px", "fontWeight": "600" }]
+              }
+      },
+          },
+        }
+    </script>
+<style>
+        /* Hide scrollbar for clean UI but keep functionality */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #444656;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #8f8fa2;
+        }
+        
+        /* Specific numeric input styling for scrubbers */
+        input[type="number"].scrubbable {
+            -moz-appearance: textfield;
+            cursor: ew-resize;
+        }
+        input[type="number"].scrubbable::-webkit-outer-spin-button,
+        input[type="number"].scrubbable::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+    </style>
+</head>
+<body class="bg-background text-on-surface h-screen w-screen overflow-hidden antialiased select-none">
+<!-- SideNavBar (Shared Component) -->
+<nav class="bg-surface dark:bg-surface font-body-md text-body-md fixed left-0 top-0 h-full w-toolbar-width border-r border-outline-variant flex flex-col items-center py-md z-50">
+<!-- Header (Avatar/Brand) -->
+<div class="mb-xl flex flex-col items-center gap-xs">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center overflow-hidden border border-outline-variant">
+<span class="font-title-sm text-title-sm font-bold text-primary">DF</span>
+</div>
+</div>
+<!-- Navigation Tabs -->
+<div class="flex flex-col gap-sm w-full">
+<!-- Projects (Inactive) -->
+<button class="w-full flex flex-col items-center py-sm text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 cursor-pointer">
+<span class="material-symbols-outlined" data-icon="folder">folder</span>
+<span class="font-label-caps text-label-caps mt-xs opacity-0 hover:opacity-100 transition-opacity absolute top-1/2 left-full ml-sm bg-surface-container-high px-2 py-1 rounded">Projects</span>
+</button>
+<!-- Editor (Active) -->
+<button class="w-full flex flex-col items-center py-sm text-primary bg-primary-container/10 border-l-2 border-primary transition-colors cursor-default">
+<span class="material-symbols-outlined" data-icon="movie_edit" style="font-variation-settings: 'FILL' 1;">movie_edit</span>
+</button>
+<!-- AI Tools (Inactive) -->
+<button class="w-full flex flex-col items-center py-sm text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 cursor-pointer">
+<span class="material-symbols-outlined" data-icon="auto_awesome">auto_awesome</span>
+</button>
+<!-- Export (Inactive) -->
+<button class="w-full flex flex-col items-center py-sm text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 cursor-pointer">
+<span class="material-symbols-outlined" data-icon="download_for_offline">download_for_offline</span>
+</button>
+</div>
+<div class="mt-auto flex flex-col gap-sm w-full">
+<button class="w-full flex flex-col items-center py-sm text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 cursor-pointer">
+<span class="material-symbols-outlined" data-icon="settings">settings</span>
+</button>
+<button class="w-full flex flex-col items-center py-sm text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 cursor-pointer">
+<span class="material-symbols-outlined" data-icon="help">help</span>
+</button>
+</div>
+</nav>
+<!-- TopAppBar (Shared Component) -->
+<header class="bg-surface-container dark:bg-surface-container font-label-caps text-label-caps uppercase tracking-wider fixed top-0 right-0 w-[calc(100%-56px)] h-toolbar-width border-b border-outline-variant flex justify-between items-center px-md z-40">
+<div class="flex items-center gap-lg">
+<span class="font-title-sm text-title-sm font-black text-on-surface normal-case tracking-normal">Dexter Frame</span>
+<!-- Project Context (User Requested) -->
+<div class="h-4 w-[1px] bg-outline-variant mx-xs"></div>
+<span class="text-on-surface-variant normal-case tracking-normal font-body-sm flex items-center gap-xs">
+<span class="material-symbols-outlined text-[16px]" data-icon="movie">movie</span>
+                Summer Travel Vlog
+            </span>
+<nav class="flex items-center gap-md ml-xl hidden md:flex">
+<button class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded transition-all cursor-pointer">File</button>
+<button class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded transition-all cursor-pointer">Edit</button>
+<button class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded transition-all cursor-pointer">View</button>
+<button class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded transition-all cursor-pointer">Timeline</button>
+<button class="text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-2 py-1 rounded transition-all cursor-pointer">Clip</button>
+</nav>
+</div>
+<div class="flex items-center gap-md">
+<button class="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer w-8 h-8 flex items-center justify-center rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined" data-icon="account_tree">account_tree</span>
+</button>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer w-8 h-8 flex items-center justify-center rounded hover:bg-surface-bright/50">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+</button>
+<button class="bg-primary text-on-primary hover:bg-primary-container px-4 py-1.5 rounded font-label-caps text-label-caps transition-colors shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+                Export
+            </button>
+</div>
+</header>
+<!-- Main Workspace Canvas -->
+<!-- Positioned below TopAppBar and right of SideNavBar, adhering to Panel-Based docking with 2px gutters -->
+<main class="absolute top-toolbar-width left-toolbar-width w-[calc(100vw-56px)] h-[calc(100vh-56px)] bg-background flex flex-col gap-panel-gutter p-panel-gutter">
+<!-- Top Row: Panels (Media, Preview, Tools) -->
+<div class="flex-1 flex gap-panel-gutter min-h-0">
+<!-- Media Library Panel -->
+<section class="w-sidebar-width bg-surface-container-low flex flex-col min-h-0 rounded-none border border-transparent shadow-[inset_0_0_0_1px_#2E2E2E]">
+<header class="h-10 flex items-center px-sm border-b border-surface-container bg-surface-container-low">
+<h2 class="font-title-sm text-title-sm text-on-surface flex-1">Media Pool</h2>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright">
+<span class="material-symbols-outlined text-[18px]" data-icon="search">search</span>
+</button>
+</header>
+<div class="flex-1 overflow-y-auto p-xs grid grid-cols-2 gap-xs content-start">
+<!-- Media Card 1 -->
+<div class="aspect-video bg-surface-container-highest relative group cursor-pointer border border-transparent hover:border-primary-container transition-colors">
+<div class="absolute inset-0 bg-cover bg-center opacity-70 group-hover:opacity-100 transition-opacity" data-alt="A cinematic, sun-drenched wide shot of a pristine tropical beach. The clear turquoise water gently laps against the white sand. Palm trees sway softly on the left edge. The lighting is warm golden hour, casting long, dramatic shadows. The mood is idyllic and inviting, shot with high-end anamorphic lenses for a professional, glossy look." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuDvE7BfDRSAyVWUif55hkK4yBAamQkufi4dXw8BTi8HCpUNcCf_Aebn_rpqoHTxAt_E0NqRPMhTVFSmjCwNY-7z3biu0_d9TdM-nZ-8D35aKgDWZtIg5uwP1boZarkiyY0VLNvaOLNaIVchHs5D5qMT8VuwuISgoWiDkEEfUkj010UxmB_Bk9sfoB3XE3wjl1_kHHxxuKmJPi2jmLQlU_uAHbDaClkyZrUOe1QaUTUeJxDbtVIB1IDRlZ9vqCjCWB_9MUl2CYctKsK5');"></div>
+<div class="absolute bottom-0 left-0 w-full p-1 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-end">
+<span class="font-mono-code text-mono-code text-[10px] text-on-surface leading-none">00:14:22</span>
+</div>
+</div>
+<!-- Media Card 2 -->
+<div class="aspect-video bg-surface-container-highest relative group cursor-pointer border border-transparent hover:border-primary-container transition-colors">
+<div class="absolute inset-0 bg-cover bg-center opacity-70 group-hover:opacity-100 transition-opacity" data-alt="A close-up, high-speed tracking shot of a person surfing a massive wave. The water is a deep, rich blue with white foam spraying dynamically across the frame. The surfer is silhouetted slightly against the bright sky. The lighting is harsh midday sun, emphasizing the contrast and action. Shot with high shutter speed for absolute crispness and professional motion clarity." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuAOpnMThLR4JXAlJ7bntjcvmCL1LYMseGIv9StlmJFh7wbOYureL6aaZO7qoH-cVuX0OITk3i60SBM70JidLTcGtfPliHVIijJpcV0UOaElYTNmrhQW6_RLxlNynPgCMQSuD4JCFX7r3H14HWl5AZ6UTR9dFOb2vkdelt3hv3pgZZTvdCS0kB0W-A1PnRqmFI9MFABVRaMYLuArk93P-IoOQ3tnpqUMrazIc4jLqblMEExhRYocFWLoAK9nbgIGycB-l_TihkJM-tvX');"></div>
+<div class="absolute bottom-0 left-0 w-full p-1 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-end">
+<span class="font-mono-code text-mono-code text-[10px] text-on-surface leading-none">00:03:05</span>
+</div>
+</div>
+<!-- Media Card 3 -->
+<div class="aspect-video bg-surface-container-highest relative group cursor-pointer border border-transparent hover:border-primary-container transition-colors">
+<div class="absolute inset-0 bg-cover bg-center opacity-70 group-hover:opacity-100 transition-opacity" data-alt="A sweeping, drone-style aerial view of lush, jagged green mountains receding into a misty horizon. A winding river cuts through the valley floor. The lighting is moody and overcast, diffusing soft, cool light over the landscape. The colors are muted greens and grays, evoking a sense of scale and cinematic atmosphere, suitable for a documentary introduction." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuDcqpRdL1-ulvyyWfz-44iTqV6-g8V2jTaSKkgvXRuOtxdaxDbUsyL2OrhrIW1rAw2-sqeGaj16GJje6qcW8yp4y-fgdqTnYzBfBdY4BVV3GG5nKbrypDXS0wwnlZd-4Zo1uZ4VLpH5S6TAjZyfDE3ajNnhWWqPq_H9Dods-Xd-yEz7QXdUO7GCRdU-JxBeS6iCYdagScKJYj_y3qVpoFzLWG5h8PsJzD8eC0u-AFinH_aOQSHcDFX55zPzKGMNSUp1DaFX7dVqNIoY');"></div>
+<div class="absolute bottom-0 left-0 w-full p-1 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-end">
+<span class="font-mono-code text-mono-code text-[10px] text-on-surface leading-none">00:08:41</span>
+</div>
+</div>
+<!-- Audio Card -->
+<div class="aspect-video bg-surface-container-highest relative group cursor-pointer border border-transparent hover:border-primary-container transition-colors flex items-center justify-center">
+<span class="material-symbols-outlined text-secondary text-3xl opacity-50 group-hover:opacity-100 transition-opacity" data-icon="graphic_eq">graphic_eq</span>
+<div class="absolute bottom-0 left-0 w-full p-1 bg-gradient-to-t from-black/80 to-transparent flex justify-between items-end">
+<span class="font-mono-code text-mono-code text-[10px] text-on-surface leading-none">Ambient.wav</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Preview Monitor Panel -->
+<section class="flex-1 bg-surface-container-low flex flex-col min-w-0 rounded-none shadow-[inset_0_0_0_1px_#2E2E2E]">
+<!-- Monitor Area -->
+<div class="flex-1 bg-surface-container-lowest flex items-center justify-center relative overflow-hidden">
+<!-- The "Video" -->
+<div class="w-full max-w-5xl aspect-video bg-black relative shadow-2xl">
+<div class="absolute inset-0 bg-cover bg-center" data-alt="A cinematic, sun-drenched wide shot of a pristine tropical beach. The clear turquoise water gently laps against the white sand. Palm trees sway softly on the left edge. The lighting is warm golden hour, casting long, dramatic shadows. The mood is idyllic and inviting, shot with high-end anamorphic lenses for a professional, glossy look." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuBUN8GLnrvLF5rMhZ-ttoEA1S-X3zZexGUfNu0puOS9yU9Lv_Ibht9EmcntEm_Fpsi84hWpiykVAPaP9S6vIlhGEMiTsQqovttp9htlxwxzLDNR0h76DKdWINxJ_kWLsoNRHh8gutu1n9knPWgGX4TjSQrAgmGwkcS04TSDKdqNJPeD7ICkPLDopq9QGuJBhKxCeIvMKyqSWyfjmpmAQVpGFkV8vS_OknCcOJM6TsbBJKBSVCBqO8bYS3UdFXhvK0RLxnY6nas_isbV');"></div>
+<!-- Overlay Guides (Safe areas) -->
+<div class="absolute inset-[10%] border border-white/10 pointer-events-none"></div>
+<div class="absolute inset-[5%] border border-white/5 pointer-events-none"></div>
+<!-- AI Tracking Overlay Simulation -->
+<div class="absolute top-[30%] left-[45%] w-[10%] h-[20%] border border-secondary-container bg-secondary-container/10 pointer-events-none flex items-start justify-end p-1">
+<span class="bg-secondary-container text-on-secondary-container font-mono-code text-[8px] px-1 rounded-sm">Face: 98%</span>
+</div>
+</div>
+</div>
+<!-- Transport Controls -->
+<div class="h-12 bg-surface-container-low border-t border-surface-container flex items-center justify-between px-md">
+<div class="flex items-center gap-sm">
+<span class="font-mono-code text-mono-code text-primary bg-surface-container-highest px-2 py-1 rounded">01:00:14:22</span>
+</div>
+<div class="flex items-center gap-xs">
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="skip_previous">skip_previous</span>
+</button>
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="fast_rewind">fast_rewind</span>
+</button>
+<button class="w-10 h-10 flex items-center justify-center text-on-surface rounded-full hover:bg-surface-bright transition-colors bg-surface-container-highest shadow-sm">
+<span class="material-symbols-outlined text-[24px]" data-icon="play_arrow" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+</button>
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="fast_forward">fast_forward</span>
+</button>
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[20px]" data-icon="skip_next">skip_next</span>
+</button>
+</div>
+<div class="flex items-center gap-sm">
+<span class="font-mono-code text-mono-code text-on-surface-variant px-2 py-1">01:05:00:00</span>
+<button class="w-8 h-8 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright transition-colors">
+<span class="material-symbols-outlined text-[18px]" data-icon="fullscreen">fullscreen</span>
+</button>
+</div>
+</div>
+</section>
+<!-- Tools Panel (Inspector/AI) -->
+<section class="w-[280px] bg-surface-container-low flex flex-col min-h-0 rounded-none shadow-[inset_0_0_0_1px_#2E2E2E]">
+<header class="h-10 flex items-center justify-between px-sm border-b border-surface-container bg-surface-container-low">
+<h2 class="font-title-sm text-title-sm text-on-surface">Inspector</h2>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded hover:bg-surface-bright">
+<span class="material-symbols-outlined text-[18px]" data-icon="more_vert">more_vert</span>
+</button>
+</header>
+<div class="flex-1 overflow-y-auto flex flex-col">
+<!-- Transform Section -->
+<div class="p-sm border-b border-surface-container">
+<div class="flex items-center justify-between mb-sm cursor-pointer group">
+<h3 class="font-label-caps text-label-caps text-on-surface-variant group-hover:text-on-surface transition-colors">Transform</h3>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant" data-icon="expand_more">expand_more</span>
+</div>
+<div class="flex flex-col gap-sm pl-xs border-l border-surface-container-highest">
+<!-- Zoom Slider -->
+<div class="flex items-center gap-sm">
+<span class="font-body-sm text-body-sm text-on-surface-variant w-12">Zoom</span>
+<div class="flex-1 relative h-2 bg-surface-container-highest rounded-full flex items-center">
+<div class="absolute left-0 h-full bg-primary rounded-full w-[100%]"></div>
+<div class="w-3 h-3 bg-primary rounded-full absolute left-[100%] -translate-x-1.5 shadow"></div>
+</div>
+<input class="scrubbable bg-surface-container-highest border-none text-on-surface font-mono-code text-mono-code w-14 p-1 text-right rounded" step="0.001" type="number" value="1.000"/>
+</div>
+<!-- Position X/Y -->
+<div class="flex items-center gap-sm">
+<span class="font-body-sm text-body-sm text-on-surface-variant w-12">Pos</span>
+<div class="flex-1 flex gap-xs">
+<div class="flex-1 bg-surface-container-highest rounded flex items-center px-1">
+<span class="font-mono-code text-[10px] text-on-surface-variant select-none">X</span>
+<input class="scrubbable bg-transparent border-none text-on-surface font-mono-code text-mono-code w-full p-1 text-right" type="number" value="0.00"/>
+</div>
+<div class="flex-1 bg-surface-container-highest rounded flex items-center px-1">
+<span class="font-mono-code text-[10px] text-on-surface-variant select-none">Y</span>
+<input class="scrubbable bg-transparent border-none text-on-surface font-mono-code text-mono-code w-full p-1 text-right" type="number" value="0.00"/>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- AI Tools Section -->
+<div class="p-sm">
+<div class="flex items-center justify-between mb-sm">
+<h3 class="font-label-caps text-label-caps text-on-surface-variant flex items-center gap-xs">
+<span class="material-symbols-outlined text-[14px] text-secondary" data-icon="auto_awesome">auto_awesome</span>
+                                Neural Engine
+                            </h3>
+</div>
+<div class="flex flex-col gap-xs">
+<!-- Smart Cut -->
+<div class="bg-surface-container-highest p-sm rounded border border-transparent hover:border-outline-variant transition-colors flex items-center justify-between cursor-pointer">
+<div class="flex flex-col">
+<span class="font-body-sm text-body-sm text-on-surface">Smart Cut</span>
+<span class="font-label-caps text-[9px] text-on-surface-variant opacity-70">Auto-remove silence</span>
+</div>
+<div class="w-8 h-4 bg-surface-variant rounded-full relative">
+<div class="w-4 h-4 bg-outline rounded-full absolute left-0 top-0 shadow-sm transition-all"></div>
+</div>
+</div>
+<!-- Face Tracking -->
+<div class="bg-surface-container-highest p-sm rounded border border-primary-container/30 bg-primary-container/5 transition-colors flex items-center justify-between cursor-pointer">
+<div class="flex flex-col">
+<div class="flex items-center gap-xs">
+<span class="font-body-sm text-body-sm text-primary">Face Tracking</span>
+<span class="bg-secondary-container text-on-secondary-container font-label-caps text-[8px] px-1.5 py-0.5 rounded-full">ACTIVE</span>
+</div>
+<span class="font-label-caps text-[9px] text-on-surface-variant opacity-70">Lock crop to subject</span>
+</div>
+<div class="w-8 h-4 bg-primary rounded-full relative">
+<div class="w-4 h-4 bg-on-primary rounded-full absolute right-0 top-0 shadow-sm transition-all"></div>
+</div>
+</div>
+<button class="mt-xs w-full py-1.5 bg-surface-bright hover:bg-surface-variant text-on-surface font-body-sm text-body-sm rounded border border-outline-variant/30 transition-colors flex items-center justify-center gap-xs">
+<span class="material-symbols-outlined text-[16px]" data-icon="analytics">analytics</span>
+                                Analyze Clip
+                            </button>
+</div>
+</div>
+</div>
+</section>
+</div>
+<!-- Bottom Row: Multi-track Timeline -->
+<section class="h-[280px] bg-surface-container-low flex flex-col rounded-none shadow-[inset_0_0_0_1px_#2E2E2E] overflow-hidden shrink-0">
+<!-- Timeline Toolbar -->
+<header class="h-8 border-b border-surface-container bg-surface-container-low flex items-center justify-between px-sm">
+<div class="flex items-center gap-xs">
+<button class="w-6 h-6 flex items-center justify-center text-primary bg-primary-container/10 rounded">
+<span class="material-symbols-outlined text-[16px]" data-icon="arrow_selector_tool">arrow_selector_tool</span>
+</button>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-bright rounded">
+<span class="material-symbols-outlined text-[16px]" data-icon="content_cut">content_cut</span>
+</button>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-bright rounded">
+<span class="material-symbols-outlined text-[16px]" data-icon="swipe">swipe</span>
+</button>
+<div class="w-[1px] h-4 bg-outline-variant mx-xs"></div>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-bright rounded">
+<span class="material-symbols-outlined text-[16px]" data-icon="magnet">nest_cam_magnet_mount</span>
+</button>
+<button class="w-6 h-6 flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-bright rounded">
+<span class="material-symbols-outlined text-[16px]" data-icon="view_timeline">view_timeline</span>
+</button>
+</div>
+<!-- Time Ruler scale -->
+<div class="flex-1 flex justify-center">
+<div class="w-48 h-1 bg-surface-container-highest rounded-full relative">
+<div class="w-3 h-3 bg-outline rounded-full absolute top-1/2 -translate-y-1/2 left-[20%]"></div>
+</div>
+</div>
+<div class="flex items-center gap-xs">
+<span class="material-symbols-outlined text-[14px] text-on-surface-variant" data-icon="zoom_in">zoom_in</span>
+</div>
+</header>
+<!-- Time Ruler Header -->
+<div class="h-6 bg-surface-container-highest border-b border-surface-container relative flex items-end overflow-hidden select-none">
+<div class="absolute bottom-0 left-12 right-0 h-full flex font-mono-code text-[10px] text-on-surface-variant opacity-50">
+<div class="flex-1 border-l border-outline-variant/30 pl-1">01:00:00:00</div>
+<div class="flex-1 border-l border-outline-variant/30 pl-1">01:00:05:00</div>
+<div class="flex-1 border-l border-outline-variant/30 pl-1">01:00:10:00</div>
+<div class="flex-1 border-l border-outline-variant/30 pl-1 text-primary opacity-100 font-bold">01:00:14:22</div>
+<div class="flex-1 border-l border-outline-variant/30 pl-1">01:00:20:00</div>
+<div class="flex-1 border-l border-outline-variant/30 pl-1">01:00:25:00</div>
+</div>
+<!-- Playhead Marker -->
+<div class="absolute top-0 bottom-0 w-[1px] bg-primary z-20" style="left: 60%;">
+<div class="absolute -top-1 -translate-x-1/2 w-0 h-0 border-l-[6px] border-r-[6px] border-t-[8px] border-l-transparent border-r-transparent border-t-primary"></div>
+</div>
+</div>
+<!-- Tracks Area -->
+<div class="flex-1 overflow-y-auto bg-surface-container-lowest flex flex-col gap-[1px] relative">
+<!-- Playhead Line extending down -->
+<div class="absolute top-0 bottom-0 w-[1px] bg-primary z-20 pointer-events-none" style="left: 60%;"></div>
+<!-- V2 Track -->
+<div class="h-14 bg-surface-container flex group">
+<div class="w-12 shrink-0 bg-surface-container-low border-r border-surface-container-highest flex flex-col items-center justify-center gap-1">
+<span class="font-label-caps text-label-caps text-on-surface-variant">V2</span>
+<div class="flex gap-1">
+<span class="w-2 h-2 rounded-full bg-outline-variant hover:bg-outline cursor-pointer"></span>
+<span class="w-2 h-2 rounded-full bg-outline-variant hover:bg-outline cursor-pointer"></span>
+</div>
+</div>
+<div class="flex-1 relative">
+<!-- Clip -->
+<div class="absolute top-1 bottom-1 left-[20%] right-[55%] bg-primary-fixed-dim/80 border border-primary/50 rounded-sm overflow-hidden flex flex-col shadow-sm cursor-grab active:cursor-grabbing">
+<div class="h-3 bg-black/20 px-1 flex items-center justify-between">
+<span class="font-mono-code text-[8px] text-on-surface truncate">Text_Overlay.png</span>
+</div>
+<div class="flex-1 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPgo8cmVjdCB3aWR0aD0iNCIgaGVpZ2h0PSI0IiBmaWxsPSIjZmZmIiBmaWxsLW9wYWNpdHk9IjAuMDUiLz4KPC9zdmc+')]"></div>
+</div>
+</div>
+</div>
+<!-- V1 Track (Active) -->
+<div class="h-16 bg-surface-container flex group border-l-2 border-primary">
+<div class="w-[46px] shrink-0 bg-surface-container-low border-r border-surface-container-highest flex flex-col items-center justify-center gap-1">
+<span class="font-label-caps text-label-caps text-primary">V1</span>
+<div class="flex gap-1">
+<span class="w-2 h-2 rounded-full bg-primary cursor-pointer"></span>
+<span class="w-2 h-2 rounded-full bg-outline-variant hover:bg-outline cursor-pointer"></span>
+</div>
+</div>
+<div class="flex-1 relative">
+<!-- Clip 1 -->
+<div class="absolute top-1 bottom-1 left-[5%] right-[70%] bg-[#2f44f4]/40 border border-[#2f44f4] rounded-sm overflow-hidden flex flex-col shadow-sm cursor-grab active:cursor-grabbing">
+<div class="h-4 bg-black/30 px-1 flex items-center">
+<span class="font-mono-code text-[9px] text-on-surface truncate">Intro_Drone.mp4</span>
+</div>
+<div class="flex-1 flex gap-px opacity-30 px-px pb-px">
+<div class="flex-1 bg-surface"></div><div class="flex-1 bg-surface"></div><div class="flex-1 bg-surface"></div>
+</div>
+</div>
+<!-- Clip 2 (Selected) -->
+<div class="absolute top-1 bottom-1 left-[30%] right-[30%] bg-surface-tint/20 border-2 border-white rounded-sm overflow-hidden flex flex-col shadow-[0_0_0_1px_rgba(0,0,0,0.5)] z-10 cursor-grab active:cursor-grabbing">
+<div class="h-4 bg-black/40 px-1 flex items-center justify-between">
+<span class="font-mono-code text-[9px] text-white truncate">Beach_Wide_A_Cam.mov</span>
+<span class="material-symbols-outlined text-[10px] text-secondary" data-icon="auto_awesome">auto_awesome</span>
+</div>
+<div class="flex-1 flex gap-px opacity-50 px-px pb-px">
+<!-- Simulated film strip -->
+<div class="flex-1 bg-surface-bright"></div><div class="flex-1 bg-surface-bright"></div><div class="flex-1 bg-surface-bright"></div><div class="flex-1 bg-surface-bright"></div><div class="flex-1 bg-surface-bright"></div>
+</div>
+</div>
+</div>
+</div>
+<!-- Divider -->
+<div class="h-2 bg-surface-container-lowest"></div>
+<!-- A1 Track -->
+<div class="h-16 bg-surface-container flex group">
+<div class="w-12 shrink-0 bg-surface-container-low border-r border-surface-container-highest flex flex-col items-center justify-center gap-1">
+<span class="font-label-caps text-label-caps text-secondary">A1</span>
+<div class="flex gap-1">
+<span class="font-mono-code text-[8px] text-on-surface-variant hover:text-on-surface cursor-pointer">M</span>
+<span class="font-mono-code text-[8px] text-on-surface-variant hover:text-on-surface cursor-pointer">S</span>
+</div>
+</div>
+<div class="flex-1 relative">
+<!-- Audio Clip 1 -->
+<div class="absolute top-1 bottom-1 left-[5%] right-[70%] bg-secondary-container/30 border border-secondary/50 rounded-sm overflow-hidden flex flex-col shadow-sm">
+<div class="h-3 bg-black/20 px-1 flex items-center">
+<span class="font-mono-code text-[8px] text-on-surface truncate">Intro_Drone.wav</span>
+</div>
+<div class="flex-1 flex items-center px-1">
+<!-- Waveform simulation -->
+<div class="w-full h-1/2 border-t border-b border-secondary/30 relative">
+<svg class="absolute inset-0 w-full h-full text-secondary/60" preserveaspectratio="none" viewbox="0 0 100 10"><path d="M0,5 L10,3 L20,7 L30,2 L40,8 L50,4 L60,6 L70,1 L80,9 L90,5 L100,5" fill="none" stroke="currentColor" stroke-width="0.5" vector-effect="non-scaling-stroke"></path></svg>
+</div>
+</div>
+</div>
+<!-- Audio Clip 2 -->
+<div class="absolute top-1 bottom-1 left-[30%] right-[30%] bg-secondary-container/30 border border-secondary/50 rounded-sm overflow-hidden flex flex-col shadow-sm">
+<div class="h-3 bg-black/20 px-1 flex items-center">
+<span class="font-mono-code text-[8px] text-on-surface truncate">Beach_Audio_Mix.wav</span>
+</div>
+<div class="flex-1 flex items-center px-1">
+<!-- Waveform simulation -->
+<div class="w-full h-1/2 border-t border-b border-secondary/30 relative">
+<svg class="absolute inset-0 w-full h-full text-secondary/80" preserveaspectratio="none" viewbox="0 0 100 10"><path d="M0,5 L5,2 L10,8 L15,1 L20,9 L25,4 L30,6 L35,3 L40,7 L45,5 L50,2 L55,8 L60,4 L65,6 L70,3 L75,7 L80,1 L85,9 L90,5 L95,4 L100,5" fill="none" stroke="currentColor" stroke-width="0.5" vector-effect="non-scaling-stroke"></path></svg>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Status Bar -->
+<footer class="h-6 bg-surface border-t border-outline-variant/30 flex items-center justify-between px-sm shrink-0">
+<div class="flex items-center gap-sm">
+<div class="flex items-center gap-xs text-error">
+<span class="w-2 h-2 rounded-full bg-error animate-pulse"></span>
+<span class="font-mono-code text-[10px] uppercase tracking-wider">Offline Mode Active</span>
+</div>
+<div class="w-[1px] h-3 bg-outline-variant/50"></div>
+<span class="font-mono-code text-[10px] text-on-surface-variant">Auto-save: 2m ago</span>
+</div>
+<div class="flex items-center gap-sm">
+<span class="font-mono-code text-[10px] text-on-surface-variant">RAM: 14.2GB / 32GB</span>
+<span class="font-mono-code text-[10px] text-on-surface-variant">GPU: 68°C</span>
+</div>
+</footer>
+</main>
+</body></html>

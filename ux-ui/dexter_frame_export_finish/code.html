@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+
+<html class="dark" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Export &amp; Rendering - Dexter Frame</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+          darkMode: "class",
+          theme: {
+            extend: {
+              "colors": {
+                      "surface-variant": "#353534",
+                      "surface-container-lowest": "#0e0e0e",
+                      "surface-bright": "#3a3939",
+                      "tertiary-fixed-dim": "#ffb59c",
+                      "on-background": "#e5e2e1",
+                      "surface-tint": "#bdc2ff",
+                      "inverse-primary": "#2f44f4",
+                      "surface": "#131313",
+                      "primary-fixed": "#dfe0ff",
+                      "tertiary-fixed": "#ffdbcf",
+                      "on-primary-fixed-variant": "#0020dc",
+                      "on-primary-container": "#e9e9ff",
+                      "primary": "#bdc2ff",
+                      "on-tertiary": "#5c1a00",
+                      "surface-container-low": "#1c1b1b",
+                      "on-tertiary-fixed": "#380c00",
+                      "tertiary-container": "#bd3e00",
+                      "surface-dim": "#131313",
+                      "on-tertiary-fixed-variant": "#822800",
+                      "background": "#131313",
+                      "secondary-fixed-dim": "#ddb7ff",
+                      "on-error-container": "#ffdad6",
+                      "primary-container": "#3e52ff",
+                      "secondary-container": "#6f00be",
+                      "tertiary": "#ffb59c",
+                      "on-secondary-container": "#d6a9ff",
+                      "outline": "#8f8fa2",
+                      "inverse-surface": "#e5e2e1",
+                      "error-container": "#93000a",
+                      "on-error": "#690005",
+                      "error": "#ffb4ab",
+                      "secondary": "#ddb7ff",
+                      "secondary-fixed": "#f0dbff",
+                      "outline-variant": "#444656",
+                      "primary-fixed-dim": "#bdc2ff",
+                      "inverse-on-surface": "#313030",
+                      "on-secondary-fixed": "#2c0051",
+                      "surface-container": "#201f1f",
+                      "on-secondary": "#490080",
+                      "surface-container-highest": "#353534",
+                      "on-primary-fixed": "#000965",
+                      "on-secondary-fixed-variant": "#6900b3",
+                      "on-primary": "#00149e",
+                      "on-surface": "#e5e2e1",
+                      "surface-container-high": "#2a2a2a",
+                      "on-surface-variant": "#c5c5d9",
+                      "on-tertiary-container": "#ffe5dd"
+              },
+              "borderRadius": {
+                      "DEFAULT": "0.125rem",
+                      "lg": "0.25rem",
+                      "xl": "0.5rem",
+                      "full": "0.75rem"
+              },
+              "spacing": {
+                      "xs": "4px",
+                      "md": "16px",
+                      "xl": "48px",
+                      "toolbar-width": "56px",
+                      "base": "4px",
+                      "lg": "24px",
+                      "sidebar-width": "240px",
+                      "sm": "8px",
+                      "panel-gutter": "2px"
+              },
+              "fontFamily": {
+                      "mono-code": [
+                              "JetBrains Mono"
+                      ],
+                      "display-lg": [
+                              "Inter"
+                      ],
+                      "label-caps": [
+                              "Inter"
+                      ],
+                      "body-sm": [
+                              "Inter"
+                      ],
+                      "body-md": [
+                              "Inter"
+                      ],
+                      "headline-md": [
+                              "Inter"
+                      ],
+                      "title-sm": [
+                              "Inter"
+                      ]
+              },
+              "fontSize": {
+                      "mono-code": [
+                              "12px",
+                              {
+                                      "lineHeight": "16px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "display-lg": [
+                              "48px",
+                              {
+                                      "lineHeight": "56px",
+                                      "letterSpacing": "-0.02em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "label-caps": [
+                              "11px",
+                              {
+                                      "lineHeight": "16px",
+                                      "letterSpacing": "0.05em",
+                                      "fontWeight": "700"
+                              }
+                      ],
+                      "body-sm": [
+                              "13px",
+                              {
+                                      "lineHeight": "18px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "body-md": [
+                              "14px",
+                              {
+                                      "lineHeight": "20px",
+                                      "fontWeight": "400"
+                              }
+                      ],
+                      "headline-md": [
+                              "24px",
+                              {
+                                      "lineHeight": "32px",
+                                      "letterSpacing": "-0.01em",
+                                      "fontWeight": "600"
+                              }
+                      ],
+                      "title-sm": [
+                              "16px",
+                              {
+                                      "lineHeight": "24px",
+                                      "fontWeight": "600"
+                              }
+                      ]
+              }
+      },
+          },
+        }
+    </script>
+<style>
+        body {
+            background-color: theme('colors.surface-container-lowest');
+            color: theme('colors.on-surface');
+            overflow: hidden;
+        }
+        
+        .panel-depth {
+            background-color: theme('colors.surface');
+            box-shadow: inset 0 0 0 1px theme('colors.outline-variant');
+        }
+
+        .circular-progress {
+            position: relative;
+            width: 240px;
+            height: 240px;
+        }
+
+        .circular-progress circle {
+            fill: none;
+            stroke-width: 8;
+            stroke-linecap: round;
+        }
+
+        .circular-progress .bg {
+            stroke: theme('colors.surface-container-highest');
+        }
+
+        .circular-progress .fg {
+            stroke: theme('colors.primary');
+            stroke-dasharray: 628; /* 2 * pi * r (r=100) */
+            stroke-dashoffset: 219.8; /* 628 * (1 - 0.65) = 65% progress */
+            transition: stroke-dashoffset 0.5s ease;
+        }
+
+        /* Custom Scrollbar for tight spaces */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: theme('colors.surface-variant');
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: theme('colors.outline');
+        }
+    </style>
+</head>
+<body class="flex h-screen w-screen font-body-md text-body-md">
+<!-- SideNavBar -->
+<nav class="fixed left-0 top-0 h-full w-toolbar-width bg-surface dark:bg-surface border-r border-outline-variant flex flex-col items-center py-md z-50">
+<!-- Logo Area -->
+<div class="mb-xl flex items-center justify-center">
+<span class="material-symbols-outlined text-primary" data-icon="movie_edit" style="font-variation-settings: 'FILL' 1;">movie_edit</span>
+</div>
+<!-- Navigation Tabs -->
+<div class="flex flex-col gap-sm w-full px-xs">
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 group" href="#" title="Projects">
+<span class="material-symbols-outlined mb-xs group-hover:text-on-surface" data-icon="folder">folder</span>
+<span class="font-label-caps text-label-caps opacity-0 group-hover:opacity-100 transition-opacity">Projects</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 group" href="#" title="Editor">
+<span class="material-symbols-outlined mb-xs group-hover:text-on-surface" data-icon="movie_edit">movie_edit</span>
+<span class="font-label-caps text-label-caps opacity-0 group-hover:opacity-100 transition-opacity">Editor</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 group" href="#" title="AI Tools">
+<span class="material-symbols-outlined mb-xs group-hover:text-on-surface" data-icon="auto_awesome">auto_awesome</span>
+<span class="font-label-caps text-label-caps opacity-0 group-hover:opacity-100 transition-opacity">AI Tools</span>
+</a>
+<!-- Active Tab -->
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-primary bg-primary-container/10 border-l-2 border-primary scale-95 active:scale-90 duration-100" href="#" title="Export">
+<span class="material-symbols-outlined mb-xs" data-icon="download_for_offline" style="font-variation-settings: 'FILL' 1;">download_for_offline</span>
+<span class="font-label-caps text-label-caps">Export</span>
+</a>
+</div>
+<div class="mt-auto flex flex-col gap-sm w-full px-xs">
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 group" href="#" title="Settings">
+<span class="material-symbols-outlined group-hover:text-on-surface" data-icon="settings">settings</span>
+</a>
+<a class="w-full aspect-square flex flex-col items-center justify-center rounded-DEFAULT text-on-surface-variant hover:bg-surface-container-high transition-colors scale-95 active:scale-90 duration-100 group" href="#" title="Help">
+<span class="material-symbols-outlined group-hover:text-on-surface" data-icon="help">help</span>
+</a>
+</div>
+</nav>
+<!-- TopAppBar -->
+<header class="fixed top-0 right-0 w-[calc(100%-56px)] h-toolbar-width bg-surface-container dark:bg-surface-container border-b border-outline-variant flex justify-between items-center px-md z-40">
+<div class="flex items-center gap-md">
+<span class="font-title-sm text-title-sm font-black text-on-surface">Dexter Frame</span>
+<nav class="hidden md:flex items-center gap-sm ml-lg">
+<a class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-sm py-xs rounded-DEFAULT transition-all" href="#">File</a>
+<a class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-sm py-xs rounded-DEFAULT transition-all" href="#">Edit</a>
+<a class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-sm py-xs rounded-DEFAULT transition-all" href="#">View</a>
+<a class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-sm py-xs rounded-DEFAULT transition-all" href="#">Timeline</a>
+<a class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:bg-surface-bright/50 px-sm py-xs rounded-DEFAULT transition-all" href="#">Clip</a>
+</nav>
+</div>
+<div class="flex items-center gap-md">
+<button class="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer">
+<span class="material-symbols-outlined" data-icon="account_tree">account_tree</span>
+</button>
+<button class="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer relative">
+<span class="material-symbols-outlined" data-icon="notifications">notifications</span>
+<span class="absolute top-0 right-0 w-2 h-2 bg-primary rounded-full"></span>
+</button>
+<button class="bg-primary text-on-primary font-label-caps text-label-caps px-md py-xs rounded-DEFAULT hover:bg-primary-fixed transition-colors ml-sm shadow-sm">
+                Export
+            </button>
+</div>
+</header>
+<!-- Main Workspace -->
+<main class="ml-toolbar-width mt-toolbar-width w-full h-[calc(100vh-56px)] flex gap-panel-gutter p-panel-gutter box-border">
+<!-- Left Panel: Settings -->
+<section class="panel-depth w-[320px] rounded-lg flex flex-col overflow-y-auto">
+<div class="p-md border-b border-outline-variant flex justify-between items-center bg-surface-container-low sticky top-0 z-10">
+<h2 class="font-title-sm text-title-sm">Render Settings</h2>
+<span class="material-symbols-outlined text-on-surface-variant text-[18px]" data-icon="tune">tune</span>
+</div>
+<div class="p-md flex flex-col gap-lg">
+<!-- Notice -->
+<div class="bg-surface-container-high rounded-DEFAULT p-sm border border-outline-variant/50 flex items-start gap-sm">
+<span class="material-symbols-outlined text-primary text-[18px] mt-[2px]" data-icon="lock">lock</span>
+<div>
+<p class="font-body-sm text-body-sm text-on-surface">Local Rendering Active</p>
+<p class="font-label-caps text-label-caps text-on-surface-variant mt-xs">100% on device. No data sent to server.</p>
+</div>
+</div>
+<!-- Settings Group 1 -->
+<div class="flex flex-col gap-sm">
+<label class="font-label-caps text-label-caps text-on-surface-variant uppercase">Filename</label>
+<input class="bg-surface-container text-on-surface border border-outline-variant rounded-DEFAULT px-sm py-xs font-mono-code text-mono-code focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary w-full" type="text" value="Project_v1_Final"/>
+</div>
+<div class="flex flex-col gap-sm">
+<label class="font-label-caps text-label-caps text-on-surface-variant uppercase">Location</label>
+<div class="flex gap-xs">
+<input class="bg-surface-container text-on-surface border border-outline-variant rounded-DEFAULT px-sm py-xs font-mono-code text-mono-code focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary w-full truncate" readonly="" type="text" value="/Volumes/Drive_A/Exports/"/>
+<button class="bg-surface-container border border-outline-variant rounded-DEFAULT px-sm hover:bg-surface-bright transition-colors flex items-center justify-center">
+<span class="material-symbols-outlined text-[18px]" data-icon="folder_open">folder_open</span>
+</button>
+</div>
+</div>
+<hr class="border-outline-variant"/>
+<!-- Video Settings -->
+<div class="flex flex-col gap-sm">
+<label class="font-label-caps text-label-caps text-on-surface-variant uppercase">Resolution</label>
+<div class="grid grid-cols-2 gap-xs">
+<button class="bg-primary/20 border border-primary text-primary font-body-sm text-body-sm py-xs rounded-DEFAULT">4K UHD</button>
+<button class="bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface font-body-sm text-body-sm py-xs rounded-DEFAULT">1080p HD</button>
+</div>
+</div>
+<div class="flex flex-col gap-sm">
+<label class="font-label-caps text-label-caps text-on-surface-variant uppercase">Frame Rate</label>
+<select class="bg-surface-container text-on-surface border border-outline-variant rounded-DEFAULT px-sm py-xs font-mono-code text-mono-code focus:outline-none focus:border-primary">
+<option>23.976 fps</option>
+<option>24 fps</option>
+<option>25 fps</option>
+<option>29.97 fps</option>
+<option>30 fps</option>
+<option selected="">60 fps</option>
+</select>
+</div>
+<div class="flex flex-col gap-sm">
+<label class="font-label-caps text-label-caps text-on-surface-variant uppercase">Codec</label>
+<select class="bg-surface-container text-on-surface border border-outline-variant rounded-DEFAULT px-sm py-xs font-mono-code text-mono-code focus:outline-none focus:border-primary">
+<option>H.264</option>
+<option selected="">H.265 / HEVC</option>
+<option>ProRes 422 HQ</option>
+</select>
+</div>
+</div>
+<div class="mt-auto p-md border-t border-outline-variant bg-surface-container-low">
+<button class="w-full bg-surface-variant text-on-surface-variant font-title-sm text-title-sm py-sm rounded-DEFAULT opacity-50 cursor-not-allowed">
+                    Render in Progress...
+                </button>
+</div>
+</section>
+<!-- Right Panel: Progress Canvas -->
+<section class="panel-depth flex-1 rounded-lg flex flex-col relative overflow-hidden">
+<!-- Background Image -->
+<div class="absolute inset-0 opacity-20 bg-cover bg-center mix-blend-luminosity z-0" data-alt="A sophisticated, high-tech abstract visualization resembling a complex digital grid or rendering matrix. The scene uses deep blacks, surface-level grays, and precise, sharp geometric lines glowing subtly with primary electric blue. Lighting is minimalist and directional, creating a sleek, dark-mode corporate modern aesthetic fitting a high-fidelity workstation." style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuB7Su1uv4ea1xuC-xfrpW-07ceSeVN_G6xemMqX8vxZzrVIMGEhS4mFhDm1nQKVINF51TJXI2Mt395zJccyjII3gccBXcQG7dpU988a9X8aTBqa3azGEWyDD0aB9Y_ztgbiO3pPAtEsOvltAYKMV_qYQ6bWd-gyIV32Pz6R6hYgXhN5i7ugAhTIGqTmzNnkXIE4snR3RABdtWldqZBsZml-oQMY8uCZdXqQETki-51QyRXdwuBYDCAzRtKobOkVYBOMwhnVIG_qhOHd');"></div>
+<!-- Content overlay to ensure contrast -->
+<div class="absolute inset-0 bg-surface/80 z-0"></div>
+<div class="relative z-10 flex flex-col items-center justify-center flex-1 p-xl">
+<!-- Circular Gauge -->
+<div class="relative flex items-center justify-center mb-xl">
+<svg class="circular-progress transform -rotate-90" viewbox="0 0 240 240">
+<circle class="bg" cx="120" cy="120" r="100"></circle>
+<circle class="fg" cx="120" cy="120" r="100"></circle>
+</svg>
+<div class="absolute flex flex-col items-center justify-center">
+<span class="font-display-lg text-display-lg text-primary tracking-tighter">65<span class="text-[24px]">%</span></span>
+<span class="font-label-caps text-label-caps text-on-surface-variant mt-xs tracking-widest">Rendering</span>
+</div>
+<!-- Ambient Glow behind gauge -->
+<div class="absolute inset-0 bg-primary/5 rounded-full blur-2xl -z-10"></div>
+</div>
+<!-- Info Grid -->
+<div class="grid grid-cols-3 gap-xl max-w-2xl w-full border-t border-outline-variant/30 pt-lg mt-lg">
+<div class="flex flex-col items-center text-center">
+<span class="font-label-caps text-label-caps text-on-surface-variant mb-xs">Est. Time Remaining</span>
+<span class="font-mono-code text-mono-code text-on-surface text-[16px]">00:02:14</span>
+</div>
+<div class="flex flex-col items-center text-center border-x border-outline-variant/30">
+<span class="font-label-caps text-label-caps text-on-surface-variant mb-xs">Processing Speed</span>
+<span class="font-mono-code text-mono-code text-on-surface text-[16px]">84 fps</span>
+</div>
+<div class="flex flex-col items-center text-center">
+<span class="font-label-caps text-label-caps text-on-surface-variant mb-xs">Current Frame</span>
+<span class="font-mono-code text-mono-code text-on-surface text-[16px]">14,204 / 21,600</span>
+</div>
+</div>
+<!-- Task List -->
+<div class="mt-xl w-full max-w-2xl bg-surface-container/50 border border-outline-variant/30 rounded-lg p-md backdrop-blur-sm">
+<h3 class="font-label-caps text-label-caps text-on-surface-variant mb-md border-b border-outline-variant/30 pb-xs">Render Queue Details</h3>
+<div class="flex flex-col gap-sm">
+<!-- Completed Task -->
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary text-[16px]" data-icon="check_circle">check_circle</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Audio Mixdown (Stereo)</span>
+</div>
+<span class="font-mono-code text-mono-code text-on-surface-variant text-[10px]">100%</span>
+</div>
+<!-- Current Task -->
+<div class="flex items-center justify-between bg-surface-bright/20 px-sm py-xs -mx-sm rounded-DEFAULT border-l-2 border-primary">
+<div class="flex items-center gap-sm">
+<span class="material-symbols-outlined text-primary text-[16px] animate-spin" data-icon="progress_activity">progress_activity</span>
+<span class="font-body-sm text-body-sm text-on-surface">Video Encode (H.265 Pass 1)</span>
+</div>
+<span class="font-mono-code text-mono-code text-primary text-[10px]">65%</span>
+</div>
+<!-- Pending Task -->
+<div class="flex items-center justify-between opacity-50">
+<div class="flex items-center gap-sm">
+<span class="material-symbols-outlined text-on-surface-variant text-[16px]" data-icon="schedule">schedule</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Multiplexing &amp; Finalize</span>
+</div>
+<span class="font-mono-code text-mono-code text-on-surface-variant text-[10px]">Pending</span>
+</div>
+</div>
+</div>
+</div>
+</section>
+</main>
+<!-- Toast Notification (Hidden by default, shown for example styling) -->
+<!-- In a real app, this would be injected via JS. Styled here as per requirements -->
+<div class="fixed bottom-lg right-lg bg-surface-container-highest border border-outline-variant rounded-lg p-md shadow-2xl flex items-center gap-md z-50 transform translate-y-0 opacity-100 transition-all duration-300" style="display: none;">
+<div class="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center">
+<span class="material-symbols-outlined text-primary" data-icon="task_alt">task_alt</span>
+</div>
+<div>
+<p class="font-title-sm text-title-sm text-on-surface">Export Complete</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Project_v1_Final.mp4 saved locally.</p>
+</div>
+<button class="ml-sm text-primary font-label-caps text-label-caps hover:bg-surface-bright p-xs rounded-DEFAULT transition-colors">
+            Reveal
+        </button>
+<button class="text-on-surface-variant hover:text-on-surface">
+<span class="material-symbols-outlined text-[18px]" data-icon="close">close</span>
+</button>
+</div>
+</body></html>
