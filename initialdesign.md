@@ -76,14 +76,21 @@ integrations should not require an application backend.
   playback should follow the same playhead rather than letting a single video
   element drive timeline time. This keeps audio-only sections and background
   music usable.
-- Provide a first browser-only export path. The MVP exporter can use Canvas
-  composition, Web Audio, and MediaRecorder to produce a downloadable WebM file,
-  with clear disclosure that embedded video-file audio, deterministic MP4
-  output, and faster-than-realtime rendering are later milestones.
-- The export dialog should expose browser-supported format choices and output
-  dimensions, including a "keep original" option that uses the current timeline
-  settings. The first supported format is WebM because it matches the initial
-  MediaRecorder-based browser export path.
+- Provide a first browser-only export path. The MVP Fast Draft exporter can use
+  Canvas composition, Web Audio, and MediaRecorder to produce a downloadable
+  WebM file, with clear disclosure that embedded video-file audio,
+  deterministic MP4 output, and faster-than-realtime rendering are later
+  milestones.
+- Keep export implementations modular. The draft WebM path remains a
+  MediaRecorder-based exporter, while high-quality MP4 is a separate
+  WebCodecs-based exporter that reuses the shared timeline canvas renderer and
+  audio mix helper.
+- Use Mediabunny for MP4 muxing and WebCodecs-backed encoding. It replaces the
+  deprecated `mp4-muxer` path and can also support other containers, but actual
+  codec availability remains browser-dependent.
+- The export dialog should expose browser-supported export modes, output
+  dimensions, quality (`draft`, `good`, `high`), FPS, and bitrate. The timeline
+  size preset uses the current timeline dimensions without implying stream-copy.
 - Treat performance as part of the MVP definition. Media playback and timeline
   scheduling should remain usable with large local files and should not be tied
   to Vue component re-render frequency.

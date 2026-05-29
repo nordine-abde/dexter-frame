@@ -10,7 +10,9 @@ import StatusBar from './components/StatusBar.vue';
 import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
 import { EditorEngine, type EditorSnapshot, type MediaAsset, type TimelineClip, type TimelineTrack } from './engine';
-import { exportProjectToWebM, type BrowserExportProgress } from './export/browser-exporter';
+import { mediaRecorderWebMDraftExporter } from './export/media-recorder-webm-draft-exporter';
+import type { ProjectExporter, ProjectExportProgress } from './export/types';
+import { webCodecsMp4Exporter } from './export/webcodecs-mp4-exporter';
 import { TimelineAudioPlayback } from './playback/timeline-audio';
 import { loadProjectFromBrowser, saveProjectToBrowser } from './storage/project-store';
 import type { EditorAsset, EditorClip, EditorTrack, TransformState } from './types/editor';
@@ -23,19 +25,26 @@ const VIDEO_OVERLAY_TRACK_ID = 'track-video-2';
 const VIDEO_PRIMARY_TRACK_ID = 'track-video-1';
 const AUDIO_PRIMARY_TRACK_ID = 'track-audio-1';
 
-type ExportFormat = 'webm';
+type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
+type ExportQuality = 'draft' | 'good' | 'high';
 
 interface ExportSettings {
   readonly format: ExportFormat;
   readonly sizePreset: ExportSizePreset;
+  readonly quality: ExportQuality;
+  readonly fps: number;
+  readonly bitrate: number;
 }
 
 interface ExportFormatOption {
   readonly id: ExportFormat;
   readonly label: string;
+  readonly title: string;
+  readonly kicker: string;
   readonly extension: string;
   readonly mimeType?: string;
+  readonly exporter: ProjectExporter;
 }
 
 interface ExportSizeOption {
@@ -45,14 +54,66 @@ interface ExportSizeOption {
   readonly height?: number;
 }
 
-const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [{ id: 'webm', label: 'WebM', extension: 'webm' }];
+interface ExportQualityOption {
+  readonly id: ExportQuality;
+  readonly label: string;
+}
+
+interface ExportFpsOption {
+  readonly value: number;
+  readonly label: string;
+}
+
+interface ExportBitrateOption {
+  readonly value: number;
+  readonly label: string;
+}
+
+const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
+  {
+    id: 'webm-draft',
+    label: mediaRecorderWebMDraftExporter.label,
+    title: 'Export WebM Draft',
+    kicker: 'Fast Draft Export',
+    extension: mediaRecorderWebMDraftExporter.extension,
+    exporter: mediaRecorderWebMDraftExporter,
+  },
+  {
+    id: 'mp4-high-quality',
+    label: webCodecsMp4Exporter.label,
+    title: 'Export MP4',
+    kicker: 'High Quality Export',
+    extension: webCodecsMp4Exporter.extension,
+    exporter: webCodecsMp4Exporter,
+  },
+];
 const EXPORT_SIZE_OPTIONS: readonly ExportSizeOption[] = [
-  { id: 'original', label: 'Keep original' },
+  { id: 'original', label: 'Use timeline size' },
   { id: '1080p', label: '1920 x 1080', width: 1920, height: 1080 },
   { id: '720p', label: '1280 x 720', width: 1280, height: 720 },
   { id: 'vertical-1080', label: '1080 x 1920', width: 1080, height: 1920 },
   { id: 'square-1080', label: '1080 x 1080', width: 1080, height: 1080 },
 ];
+const EXPORT_QUALITY_OPTIONS: readonly ExportQualityOption[] = [
+  { id: 'draft', label: 'Draft' },
+  { id: 'good', label: 'Good' },
+  { id: 'high', label: 'High' },
+];
+const EXPORT_FPS_OPTIONS: readonly ExportFpsOption[] = [
+  { value: 24, label: '24 fps' },
+  { value: 30, label: '30 fps' },
+  { value: 60, label: '60 fps' },
+];
+const EXPORT_BITRATE_OPTIONS: readonly ExportBitrateOption[] = [
+  { value: 4_000_000, label: '4 Mbps' },
+  { value: 8_000_000, label: '8 Mbps' },
+  { value: 16_000_000, label: '16 Mbps' },
+];
+const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
+  draft: 4_000_000,
+  good: 8_000_000,
+  high: 16_000_000,
+};
 
 const engine = EditorEngine.create({
   name: 'Untitled Project',
@@ -77,7 +138,13 @@ const exportUrl = ref<string | null>(null);
 const exportSize = ref(0);
 const exportAudioIncluded = ref(false);
 const exportController = ref<AbortController | null>(null);
-const exportSettings = ref<ExportSettings>({ format: 'webm', sizePreset: 'original' });
+const exportSettings = ref<ExportSettings>({
+  format: 'webm-draft',
+  sizePreset: 'original',
+  quality: 'draft',
+  fps: 30,
+  bitrate: EXPORT_QUALITY_BITRATES.draft,
+});
 const projectStatus = ref('Unsaved');
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
@@ -512,7 +579,24 @@ function closeExportDialog() {
 }
 
 function updateExportSettings(settings: ExportSettings) {
-  exportSettings.value = settings;
+  const previousSettings = exportSettings.value;
+  exportSettings.value =
+    settings.format !== previousSettings.format
+      ? {
+          ...settings,
+          quality: settings.format === 'mp4-high-quality' ? 'high' : 'draft',
+          fps: 30,
+          bitrate:
+            settings.format === 'mp4-high-quality'
+              ? EXPORT_QUALITY_BITRATES.high
+              : EXPORT_QUALITY_BITRATES.draft,
+        }
+      : settings.quality === previousSettings.quality
+        ? settings
+        : {
+            ...settings,
+            bitrate: EXPORT_QUALITY_BITRATES[settings.quality],
+          };
   if (!isExporting.value) {
     resetExportResult();
   }
@@ -534,11 +618,12 @@ async function startExport() {
   const exportFormat = selectedExportFormat.value;
 
   try {
-    const result = await exportProjectToWebM({
-      project: project.value,
+    const result = await exportFormat.exporter.export(project.value, {
       width: exportDimensions.width,
       height: exportDimensions.height,
-      fps: Math.min(30, fps.value),
+      fps: exportSettings.value.fps,
+      bitrate: exportSettings.value.bitrate,
+      videoBitrate: exportSettings.value.bitrate,
       mimeType: exportFormat.mimeType,
       signal: controller.signal,
       onProgress: updateExportProgress,
@@ -561,7 +646,7 @@ function cancelExport() {
   exportController.value?.abort();
 }
 
-function updateExportProgress(progress: BrowserExportProgress) {
+function updateExportProgress(progress: ProjectExportProgress) {
   exportProgress.value = progress.progress;
   exportPhase.value = progress.phase === 'finalizing' ? 'Finalizing' : progress.phase === 'preparing' ? 'Preparing' : `Rendering ${progress.frame}/${progress.totalFrames}`;
 }
@@ -828,6 +913,9 @@ onBeforeUnmount(() => {
         :settings="exportSettings"
         :format-options="EXPORT_FORMAT_OPTIONS"
         :size-options="EXPORT_SIZE_OPTIONS"
+        :quality-options="EXPORT_QUALITY_OPTIONS"
+        :fps-options="EXPORT_FPS_OPTIONS"
+        :bitrate-options="EXPORT_BITRATE_OPTIONS"
         :resolved-width="selectedExportSize.width"
         :resolved-height="selectedExportSize.height"
         :download-name="exportDownloadName"
