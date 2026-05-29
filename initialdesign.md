@@ -13,6 +13,9 @@ integrations should not require an application backend.
 ## Current Product Direction
 
 - Build a complete video editor that runs only in the browser.
+- Prioritize a functional, performant editor MVP before AI workflows. The first
+  implementation target is the core editor workspace: media import, preview,
+  timeline editing, clip transforms, and a responsive pro-tool UI.
 - Include AI-powered features as first-class workflows, not as unrelated add-ons.
 - Keep the project friendly to open source users, contributors, and reviewers.
 - Avoid an application-owned backend in the initial architecture.
@@ -46,6 +49,58 @@ integrations should not require an application backend.
 - Cut, trim, split, crop, resize, position, and transform video clips.
 - Basic transitions, filters, text overlays, and audio controls.
 - Export edited videos from the browser.
+
+### First Editor MVP
+
+- Use the UX direction in `ux-ui` as the visual baseline for the editor
+  workspace: dark workstation layout, fixed left navigation, top app bar, media
+  pool, central preview monitor, inspector, timeline, and status bar.
+- Focus the first build on editor-only functionality. AI controls can appear as
+  reserved surfaces only when they do not distract from the core editor.
+- Keep timeline operations immediate and predictable: import media, add clips to
+  tracks, select clips, move clips, trim, split, seek, play, pause, adjust
+  transform/crop/volume, and inspect metadata.
+- Support basic multi-layer editing by allowing compatible clips to move between
+  timeline tracks. Video clips can move between video layers, while audio clips
+  stay on audio layers.
+- Crop controls should affect both preview and export. The engine remains the
+  source of truth for crop values, while Vue presents inspector controls and a
+  preview approximation.
+- Preview compositing should follow export semantics: active visual layers are
+  rendered bottom-to-top so overlapping video/image clips on V1/V2 do not
+  preview as a single opaque top clip.
+- Use a central timeline transport clock for playback. Video preview and audio
+  playback should follow the same playhead rather than letting a single video
+  element drive timeline time. This keeps audio-only sections and background
+  music usable.
+- Provide a first browser-only export path. The MVP exporter can use Canvas
+  composition, Web Audio, and MediaRecorder to produce a downloadable WebM file,
+  with clear disclosure that embedded video-file audio, deterministic MP4
+  output, and faster-than-realtime rendering are later milestones.
+- Treat performance as part of the MVP definition. Media playback and timeline
+  scheduling should remain usable with large local files and should not be tied
+  to Vue component re-render frequency.
+- Maintain a strict boundary between the Vue shell and the editor engine. Vue
+  renders panels and controls; the engine owns project state, timeline math,
+  playback-facing snapshots, and edit operations.
+- The initial implementation should use the editor engine as the single source
+  of truth for project and timeline state. Vue should derive view models from
+  engine snapshots and subscribe to explicit engine events, including separate
+  playhead events for high-frequency playback updates.
+- Timeline UI gestures should be validated before they reach engine operations.
+  Dragging trim handles or clips can produce transient pointer values outside
+  the valid media range; the UI should clamp those values and the engine should
+  remain free to reject invalid operations.
+- Preview playback must stay synchronized with timeline seeks even while media
+  is playing. User seeks should update the media element source time instead of
+  being overwritten by stale playback events.
+- During normal playback, preview media elements must not be re-seeked on every
+  transport tick. The preview should seek media only for explicit user seeks,
+  clip/layer changes, and real source-time discontinuities; otherwise the native
+  media clock should be allowed to advance to avoid browser seek thrashing.
+- If overlapping video clips exist, preview selection must be deterministic.
+  Higher visual tracks win first; clips with later start times win within the
+  same track until a stricter overlap policy is implemented.
 
 ### AI-Assisted Workflows
 
@@ -84,6 +139,10 @@ integrations should not require an application backend.
 
 - Support project files that can be saved, reopened, imported, and exported.
 - Keep the initial sharing model file-based and browser-side.
+- The first persistence path can store a single browser-local project in
+  IndexedDB, including media blobs and the engine project snapshot. This gives
+  users a real save/load loop before broader project file import/export is
+  designed.
 
 ## Technical Considerations
 
@@ -99,6 +158,20 @@ integrations should not require an application backend.
 - High-frequency media state should stay outside deep Vue reactive structures.
   Vue should receive explicit snapshots, events, and low-frequency state updates
   from the engine.
+- The engine API should expose dependency-free, browser-compatible operations
+  for media assets, tracks, clips, selection, playhead time, active clip lookup,
+  movement, trimming, splitting, deletion, transforms, crop, volume, and mute.
+- The first export implementation should consume immutable project/timeline
+  snapshots rather than driving the live editor playhead. Export rendering is a
+  separate browser service that resolves active clips for each frame and records
+  the composed canvas stream.
+- MediaRecorder export should pace frames against absolute recording deadlines
+  so per-frame decode/seek work is not added on top of every frame duration.
+- Audio-track export should be mixed separately from visual rendering. The first
+  path can decode browser-supported audio from timeline assets, render a mixed
+  buffer, and attach it to the MediaRecorder stream. Dedicated audio tracks are
+  the reliable MVP path; embedded audio inside video files depends on browser
+  decode support until a later, explicit demux/decode strategy exists.
 - The initial architecture should not include a required backend. Browser-side
   integrations may call external AI providers directly when the user configures
   their own credentials.

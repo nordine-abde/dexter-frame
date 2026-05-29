@@ -1,0 +1,962 @@
+import type {
+  ActiveTimelineClip,
+  AddClipInput,
+  AddMediaAssetInput,
+  AddTimelineTrackInput,
+  ClipAudio,
+  ClipCrop,
+  ClipTransform,
+  CreateProjectInput,
+  EditorProject,
+  MediaAsset,
+  MediaAssetId,
+  MoveClipInput,
+  ProjectOperationResult,
+  SelectClipsInput,
+  Seconds,
+  SplitClipInput,
+  Timeline,
+  TimelineClip,
+  TimelineClipId,
+  TimelineSettings,
+  TimelineTrack,
+  TimelineTrackId,
+  TrackKind,
+  TrimClipInput,
+} from "./types";
+
+export type EngineErrorCode =
+  | "asset_not_found"
+  | "clip_not_found"
+  | "duplicate_id"
+  | "invalid_input"
+  | "locked_track"
+  | "track_kind_mismatch"
+  | "track_not_found";
+
+export class EngineError extends Error {
+  readonly code: EngineErrorCode;
+
+  constructor(code: EngineErrorCode, message: string) {
+    super(message);
+    this.name = "EngineError";
+    this.code = code;
+  }
+}
+
+export const DEFAULT_TIMELINE_SETTINGS: TimelineSettings = {
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  sampleRate: 48000,
+};
+
+export const DEFAULT_TRANSFORM: ClipTransform = {
+  x: 0,
+  y: 0,
+  scaleX: 1,
+  scaleY: 1,
+  rotation: 0,
+  opacity: 1,
+};
+
+export const DEFAULT_CROP: ClipCrop = {
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+};
+
+export const DEFAULT_AUDIO: ClipAudio = {
+  volume: 1,
+  muted: false,
+};
+
+export const DEFAULT_IMAGE_DURATION_SECONDS = 5;
+export const MIN_CLIP_DURATION_SECONDS = 0.001;
+export const MAX_CLIP_VOLUME = 4;
+
+const TIME_EPSILON_SECONDS = 1e-9;
+
+let generatedIdCounter = 0;
+
+export function createEngineId(prefix: string): string {
+  const cryptoObject = globalThis.crypto;
+
+  if (cryptoObject && typeof cryptoObject.randomUUID === "function") {
+    return `${prefix}_${cryptoObject.randomUUID()}`;
+  }
+
+  generatedIdCounter += 1;
+  return `${prefix}_${Date.now().toString(36)}_${generatedIdCounter.toString(36)}`;
+}
+
+export function createProject(input: CreateProjectInput = {}): EditorProject {
+  const now = nowIso();
+  const settings = normalizeTimelineSettings(input.settings);
+
+  return {
+    id: input.id ?? createEngineId("project"),
+    name: normalizeName(input.name, "Untitled Project"),
+    mediaAssets: {},
+    mediaAssetOrder: [],
+    timeline: {
+      id: createEngineId("timeline"),
+      settings,
+      tracks: [],
+      selectedClipIds: [],
+    },
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  };
+}
+
+export function addMediaAsset(
+  project: EditorProject,
+  input: AddMediaAssetInput,
+): ProjectOperationResult<MediaAsset> {
+  const id = input.id ?? createEngineId("asset");
+
+  if (project.mediaAssets[id]) {
+    throw new EngineError("duplicate_id", `Media asset '${id}' already exists.`);
+  }
+
+  const now = nowIso();
+  const asset: MediaAsset = {
+    id,
+    kind: input.kind,
+    name: normalizeName(input.name, "Untitled media"),
+    src: normalizeRequiredString(input.src, "Media asset src is required."),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (input.duration !== undefined) {
+    assignOptional(asset, "duration", assertNonNegative(input.duration, "Media duration"));
+  }
+
+  if (input.intrinsicWidth !== undefined) {
+    assignOptional(asset, "intrinsicWidth", assertPositive(input.intrinsicWidth, "Intrinsic width"));
+  }
+
+  if (input.intrinsicHeight !== undefined) {
+    assignOptional(asset, "intrinsicHeight", assertPositive(input.intrinsicHeight, "Intrinsic height"));
+  }
+
+  if (input.frameRate !== undefined) {
+    assignOptional(asset, "frameRate", assertPositive(input.frameRate, "Frame rate"));
+  }
+
+  if (input.sampleRate !== undefined) {
+    assignOptional(asset, "sampleRate", assertPositive(input.sampleRate, "Sample rate"));
+  }
+
+  if (input.posterSrc !== undefined) {
+    assignOptional(asset, "posterSrc", normalizeRequiredString(input.posterSrc, "Poster src cannot be empty."));
+  }
+
+  if (input.metadata !== undefined) {
+    assignOptional(asset, "metadata", input.metadata);
+  }
+
+  return {
+    project: touchProject(project, {
+      mediaAssets: {
+        ...project.mediaAssets,
+        [id]: asset,
+      },
+      mediaAssetOrder: [...project.mediaAssetOrder, id],
+    }),
+    value: asset,
+  };
+}
+
+export function addTimelineTrack(
+  project: EditorProject,
+  input: AddTimelineTrackInput,
+): ProjectOperationResult<TimelineTrack> {
+  const id = input.id ?? createEngineId("track");
+
+  if (findTrack(project.timeline, id)) {
+    throw new EngineError("duplicate_id", `Timeline track '${id}' already exists.`);
+  }
+
+  const now = nowIso();
+  const track: TimelineTrack = {
+    id,
+    kind: input.kind,
+    name: normalizeName(input.name, defaultTrackName(project.timeline, input.kind)),
+    clips: [],
+    muted: input.muted ?? false,
+    locked: input.locked ?? false,
+    hidden: input.hidden ?? false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const tracks = [...project.timeline.tracks];
+  const index = input.index === undefined ? tracks.length : clampInteger(input.index, 0, tracks.length);
+  tracks.splice(index, 0, track);
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: track,
+  };
+}
+
+export function addClip(project: EditorProject, input: AddClipInput): ProjectOperationResult<TimelineClip> {
+  const asset = requireAsset(project, input.assetId);
+  const expectedTrackKind = trackKindForAsset(asset.kind);
+  const now = nowIso();
+  let tracks: readonly TimelineTrack[] = [...project.timeline.tracks];
+  let targetTrack = input.trackId ? requireTrack(project.timeline, input.trackId) : findFirstEditableTrack(project.timeline, expectedTrackKind);
+
+  if (targetTrack && targetTrack.kind !== expectedTrackKind) {
+    throw new EngineError(
+      "track_kind_mismatch",
+      `Cannot place ${asset.kind} asset '${asset.id}' on ${targetTrack.kind} track '${targetTrack.id}'.`,
+    );
+  }
+
+  if (!targetTrack) {
+    targetTrack = {
+      id: createEngineId("track"),
+      kind: expectedTrackKind,
+      name: defaultTrackName(project.timeline, expectedTrackKind),
+      clips: [],
+      muted: false,
+      locked: false,
+      hidden: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    tracks = [...tracks, targetTrack];
+  }
+
+  assertTrackEditable(targetTrack);
+
+  const id = input.id ?? createEngineId("clip");
+  if (findClip(project.timeline, id)) {
+    throw new EngineError("duplicate_id", `Timeline clip '${id}' already exists.`);
+  }
+
+  const sourceStart = assertNonNegative(input.sourceStart ?? 0, "Source start");
+  const start = assertNonNegative(input.start, "Clip start");
+  const duration = normalizeClipDuration(asset, sourceStart, input.duration);
+  const clip: TimelineClip = {
+    id,
+    assetId: asset.id,
+    trackId: targetTrack.id,
+    start,
+    duration,
+    sourceStart,
+    transform: normalizeTransform({ ...DEFAULT_TRANSFORM, ...input.transform }),
+    crop: normalizeCrop({ ...DEFAULT_CROP, ...input.crop }),
+    audio: normalizeAudio({ ...DEFAULT_AUDIO, ...input.audio }),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const clipName = input.name?.trim();
+  if (clipName) {
+    assignOptional(clip, "name", clipName);
+  }
+
+  if (input.metadata !== undefined) {
+    assignOptional(clip, "metadata", input.metadata);
+  }
+
+  assertClipFitsAsset(asset, clip);
+
+  tracks = replaceTrack(tracks, targetTrack.id, {
+    ...targetTrack,
+    clips: sortClips([...targetTrack.clips, clip]),
+    updatedAt: now,
+  });
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: clip,
+  };
+}
+
+export function selectClips(project: EditorProject, input: SelectClipsInput): EditorProject {
+  const mode = input.mode ?? "replace";
+  const incomingIds = normalizeClipIds(input.clipIds);
+
+  if (mode !== "clear") {
+    for (const clipId of incomingIds) {
+      requireClip(project.timeline, clipId);
+    }
+  }
+
+  let selectedClipIds: readonly TimelineClipId[];
+  const current = project.timeline.selectedClipIds;
+
+  if (mode === "clear") {
+    selectedClipIds = [];
+  } else if (mode === "replace") {
+    selectedClipIds = unique(incomingIds);
+  } else {
+    const selected = new Set(current);
+    for (const clipId of incomingIds) {
+      if (mode === "add") {
+        selected.add(clipId);
+      } else if (mode === "remove") {
+        selected.delete(clipId);
+      } else if (selected.has(clipId)) {
+        selected.delete(clipId);
+      } else {
+        selected.add(clipId);
+      }
+    }
+    selectedClipIds = [...selected];
+  }
+
+  if (sameIds(current, selectedClipIds)) {
+    return project;
+  }
+
+  return withTimeline(project, {
+    ...project.timeline,
+    selectedClipIds,
+  });
+}
+
+export function moveClip(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  input: MoveClipInput,
+): ProjectOperationResult<TimelineClip> {
+  if (input.start !== undefined && input.delta !== undefined) {
+    throw new EngineError("invalid_input", "Move clip with either start or delta, not both.");
+  }
+
+  const located = requireLocatedClip(project.timeline, clipId);
+  assertTrackEditable(located.track);
+
+  let targetTrack = located.track;
+  if (input.trackId !== undefined && input.trackId !== located.track.id) {
+    targetTrack = requireTrack(project.timeline, input.trackId);
+    assertTrackEditable(targetTrack);
+    const asset = requireAsset(project, located.clip.assetId);
+    const expectedKind = trackKindForAsset(asset.kind);
+    if (targetTrack.kind !== expectedKind) {
+      throw new EngineError(
+        "track_kind_mismatch",
+        `Cannot move clip '${clipId}' to ${targetTrack.kind} track '${targetTrack.id}'.`,
+      );
+    }
+  }
+
+  const rawStart = input.start ?? located.clip.start + (input.delta ?? 0);
+  const start = input.clampToZero === false ? assertNonNegative(rawStart, "Clip start") : Math.max(0, assertFiniteNumber(rawStart, "Clip start"));
+  const now = nowIso();
+  const movedClip: TimelineClip = {
+    ...located.clip,
+    trackId: targetTrack.id,
+    start,
+    updatedAt: now,
+  };
+
+  let tracks: readonly TimelineTrack[];
+  if (targetTrack.id === located.track.id) {
+    tracks = project.timeline.tracks.map((track) =>
+      track.id === located.track.id
+        ? {
+            ...track,
+            clips: sortClips(track.clips.map((clip) => (clip.id === clipId ? movedClip : clip))),
+            updatedAt: now,
+          }
+        : track,
+    );
+  } else {
+    tracks = project.timeline.tracks.map((track) => {
+      if (track.id === located.track.id) {
+        return {
+          ...track,
+          clips: track.clips.filter((clip) => clip.id !== clipId),
+          updatedAt: now,
+        };
+      }
+
+      if (track.id === targetTrack.id) {
+        return {
+          ...track,
+          clips: sortClips([...track.clips, movedClip]),
+          updatedAt: now,
+        };
+      }
+
+      return track;
+    });
+  }
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: movedClip,
+  };
+}
+
+export function removeClip(project: EditorProject, clipId: TimelineClipId): ProjectOperationResult<TimelineClip> {
+  const located = requireLocatedClip(project.timeline, clipId);
+  assertTrackEditable(located.track);
+
+  const now = nowIso();
+  const tracks = project.timeline.tracks.map((track) =>
+    track.id === located.track.id
+      ? {
+          ...track,
+          clips: track.clips.filter((clip) => clip.id !== clipId),
+          updatedAt: now,
+        }
+      : track,
+  );
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+      selectedClipIds: project.timeline.selectedClipIds.filter((selectedClipId) => selectedClipId !== clipId),
+    }),
+    value: located.clip,
+  };
+}
+
+export function trimClip(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  input: TrimClipInput,
+): ProjectOperationResult<TimelineClip> {
+  if (input.end !== undefined && input.duration !== undefined) {
+    throw new EngineError("invalid_input", "Trim clip with either end or duration, not both.");
+  }
+
+  const located = requireLocatedClip(project.timeline, clipId);
+  assertTrackEditable(located.track);
+
+  const asset = requireAsset(project, located.clip.assetId);
+  const minDuration = input.minDuration ?? MIN_CLIP_DURATION_SECONDS;
+  const previousStart = located.clip.start;
+  const previousSourceStart = located.clip.sourceStart;
+  const newStart = input.start === undefined ? previousStart : assertNonNegative(input.start, "Clip start");
+  const startDelta = newStart - previousStart;
+  const sourceStart =
+    input.sourceStart === undefined
+      ? assertNonNegative(previousSourceStart + startDelta, "Source start")
+      : assertNonNegative(input.sourceStart, "Source start");
+  const end = input.end ?? located.clip.start + located.clip.duration;
+  const duration =
+    input.duration === undefined
+      ? assertMinimum(end - newStart, minDuration, "Clip duration")
+      : assertMinimum(input.duration, minDuration, "Clip duration");
+  const now = nowIso();
+  const trimmedClip: TimelineClip = {
+    ...located.clip,
+    start: newStart,
+    duration,
+    sourceStart,
+    updatedAt: now,
+  };
+
+  assertClipFitsAsset(asset, trimmedClip);
+
+  const tracks = project.timeline.tracks.map((track) =>
+    track.id === located.track.id
+      ? {
+          ...track,
+          clips: sortClips(track.clips.map((clip) => (clip.id === clipId ? trimmedClip : clip))),
+          updatedAt: now,
+        }
+      : track,
+  );
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: trimmedClip,
+  };
+}
+
+export function splitClip(project: EditorProject, input: SplitClipInput): ProjectOperationResult<readonly [TimelineClip, TimelineClip]> {
+  const located = requireLocatedClip(project.timeline, input.clipId);
+  assertTrackEditable(located.track);
+
+  const minDuration = input.minDuration ?? MIN_CLIP_DURATION_SECONDS;
+  const splitTime = assertFiniteNumber(input.time, "Split time");
+  const offset = splitTime - located.clip.start;
+  const remainingDuration = located.clip.duration - offset;
+
+  assertMinimum(offset, minDuration, "Left split duration");
+  assertMinimum(remainingDuration, minDuration, "Right split duration");
+
+  const now = nowIso();
+  const rightClipId = input.newClipId ?? createEngineId("clip");
+  if (findClip(project.timeline, rightClipId)) {
+    throw new EngineError("duplicate_id", `Timeline clip '${rightClipId}' already exists.`);
+  }
+
+  const leftClip: TimelineClip = {
+    ...located.clip,
+    duration: offset,
+    updatedAt: now,
+  };
+  const rightClip: TimelineClip = {
+    ...located.clip,
+    id: rightClipId,
+    start: splitTime,
+    duration: remainingDuration,
+    sourceStart: located.clip.sourceStart + offset,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const asset = requireAsset(project, located.clip.assetId);
+  assertClipFitsAsset(asset, leftClip);
+  assertClipFitsAsset(asset, rightClip);
+
+  const tracks = project.timeline.tracks.map((track) =>
+    track.id === located.track.id
+      ? {
+          ...track,
+          clips: sortClips(track.clips.flatMap((clip) => (clip.id === input.clipId ? [leftClip, rightClip] : [clip]))),
+          updatedAt: now,
+        }
+      : track,
+  );
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: [leftClip, rightClip],
+  };
+}
+
+export function setClipTransform(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  transform: Partial<ClipTransform>,
+): ProjectOperationResult<TimelineClip> {
+  return updateClip(project, clipId, (clip) => ({
+    ...clip,
+    transform: normalizeTransform({ ...clip.transform, ...transform }),
+  }));
+}
+
+export function setClipCrop(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  crop: Partial<ClipCrop>,
+): ProjectOperationResult<TimelineClip> {
+  return updateClip(project, clipId, (clip) => ({
+    ...clip,
+    crop: normalizeCrop({ ...clip.crop, ...crop }),
+  }));
+}
+
+export function setClipVolume(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  volume: number,
+): ProjectOperationResult<TimelineClip> {
+  return updateClip(project, clipId, (clip) => ({
+    ...clip,
+    audio: {
+      ...clip.audio,
+      volume: clamp(assertFiniteNumber(volume, "Clip volume"), 0, MAX_CLIP_VOLUME),
+    },
+  }));
+}
+
+export function setClipMuted(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  muted: boolean,
+): ProjectOperationResult<TimelineClip> {
+  return updateClip(project, clipId, (clip) => ({
+    ...clip,
+    audio: {
+      ...clip.audio,
+      muted,
+    },
+  }));
+}
+
+export function computeTimelineDuration(input: EditorProject | Timeline): Seconds {
+  const timeline = timelineFrom(input);
+  let duration = 0;
+
+  for (const track of timeline.tracks) {
+    for (const clip of track.clips) {
+      duration = Math.max(duration, clip.start + clip.duration);
+    }
+  }
+
+  return duration;
+}
+
+export function findActiveClips(input: EditorProject | Timeline, time: Seconds): readonly ActiveTimelineClip[] {
+  const timeline = timelineFrom(input);
+  const playbackTime = assertNonNegative(time, "Playback time");
+  const activeClips: ActiveTimelineClip[] = [];
+
+  timeline.tracks.forEach((track, trackIndex) => {
+    for (const clip of track.clips) {
+      const clipEnd = clip.start + clip.duration;
+      if (playbackTime >= clip.start && playbackTime < clipEnd) {
+        const localTime = playbackTime - clip.start;
+        activeClips.push({
+          track,
+          clip,
+          trackIndex,
+          localTime,
+          sourceTime: clip.sourceStart + localTime,
+        });
+      }
+    }
+  });
+
+  return activeClips;
+}
+
+export function getMediaAsset(project: EditorProject, assetId: MediaAssetId): MediaAsset | undefined {
+  return project.mediaAssets[assetId];
+}
+
+export function getTimelineClip(timeline: Timeline, clipId: TimelineClipId): TimelineClip | undefined {
+  return findClip(timeline, clipId)?.clip;
+}
+
+export function getTimelineTrack(timeline: Timeline, trackId: TimelineTrackId): TimelineTrack | undefined {
+  return findTrack(timeline, trackId);
+}
+
+function updateClip(
+  project: EditorProject,
+  clipId: TimelineClipId,
+  updater: (clip: TimelineClip) => TimelineClip,
+): ProjectOperationResult<TimelineClip> {
+  const located = requireLocatedClip(project.timeline, clipId);
+  assertTrackEditable(located.track);
+
+  const now = nowIso();
+  const updatedClip = {
+    ...updater(located.clip),
+    updatedAt: now,
+  };
+  const tracks = project.timeline.tracks.map((track) =>
+    track.id === located.track.id
+      ? {
+          ...track,
+          clips: sortClips(track.clips.map((clip) => (clip.id === clipId ? updatedClip : clip))),
+          updatedAt: now,
+        }
+      : track,
+  );
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks,
+    }),
+    value: updatedClip,
+  };
+}
+
+function touchProject(project: EditorProject, patch: Partial<EditorProject>): EditorProject {
+  return {
+    ...project,
+    ...patch,
+    updatedAt: nowIso(),
+    version: project.version + 1,
+  };
+}
+
+function withTimeline(project: EditorProject, timeline: Timeline): EditorProject {
+  return touchProject(project, { timeline });
+}
+
+function timelineFrom(input: EditorProject | Timeline): Timeline {
+  return "timeline" in input ? input.timeline : input;
+}
+
+function requireAsset(project: EditorProject, assetId: MediaAssetId): MediaAsset {
+  const asset = project.mediaAssets[assetId];
+  if (!asset) {
+    throw new EngineError("asset_not_found", `Media asset '${assetId}' was not found.`);
+  }
+
+  return asset;
+}
+
+function requireTrack(timeline: Timeline, trackId: TimelineTrackId): TimelineTrack {
+  const track = findTrack(timeline, trackId);
+  if (!track) {
+    throw new EngineError("track_not_found", `Timeline track '${trackId}' was not found.`);
+  }
+
+  return track;
+}
+
+function requireClip(timeline: Timeline, clipId: TimelineClipId): TimelineClip {
+  const located = findClip(timeline, clipId);
+  if (!located) {
+    throw new EngineError("clip_not_found", `Timeline clip '${clipId}' was not found.`);
+  }
+
+  return located.clip;
+}
+
+function requireLocatedClip(timeline: Timeline, clipId: TimelineClipId): LocatedClip {
+  const located = findClip(timeline, clipId);
+  if (!located) {
+    throw new EngineError("clip_not_found", `Timeline clip '${clipId}' was not found.`);
+  }
+
+  return located;
+}
+
+interface LocatedClip {
+  readonly track: TimelineTrack;
+  readonly clip: TimelineClip;
+  readonly trackIndex: number;
+  readonly clipIndex: number;
+}
+
+function findClip(timeline: Timeline, clipId: TimelineClipId): LocatedClip | undefined {
+  for (let trackIndex = 0; trackIndex < timeline.tracks.length; trackIndex += 1) {
+    const track = timeline.tracks[trackIndex];
+    const clipIndex = track.clips.findIndex((clip) => clip.id === clipId);
+    if (clipIndex !== -1) {
+      return {
+        track,
+        clip: track.clips[clipIndex],
+        trackIndex,
+        clipIndex,
+      };
+    }
+  }
+
+  return undefined;
+}
+
+function findTrack(timeline: Timeline, trackId: TimelineTrackId): TimelineTrack | undefined {
+  return timeline.tracks.find((track) => track.id === trackId);
+}
+
+function findFirstEditableTrack(timeline: Timeline, kind: TrackKind): TimelineTrack | undefined {
+  return timeline.tracks.find((track) => track.kind === kind && !track.locked);
+}
+
+function replaceTrack(tracks: readonly TimelineTrack[], trackId: TimelineTrackId, replacement: TimelineTrack): readonly TimelineTrack[] {
+  return tracks.map((track) => (track.id === trackId ? replacement : track));
+}
+
+function assertTrackEditable(track: TimelineTrack): void {
+  if (track.locked) {
+    throw new EngineError("locked_track", `Timeline track '${track.id}' is locked.`);
+  }
+}
+
+function trackKindForAsset(kind: MediaAsset["kind"]): TrackKind {
+  return kind === "audio" ? "audio" : "video";
+}
+
+function normalizeClipDuration(asset: MediaAsset, sourceStart: Seconds, duration: Seconds | undefined): Seconds {
+  if (duration !== undefined) {
+    return assertMinimum(duration, MIN_CLIP_DURATION_SECONDS, "Clip duration");
+  }
+
+  if (asset.kind === "image") {
+    return DEFAULT_IMAGE_DURATION_SECONDS;
+  }
+
+  if (asset.duration === undefined) {
+    throw new EngineError("invalid_input", `Clip duration is required for media asset '${asset.id}' without known duration.`);
+  }
+
+  return assertMinimum(asset.duration - sourceStart, MIN_CLIP_DURATION_SECONDS, "Clip duration");
+}
+
+function assertClipFitsAsset(asset: MediaAsset, clip: TimelineClip): void {
+  if (clip.sourceStart < 0) {
+    throw new EngineError("invalid_input", "Clip source start cannot be negative.");
+  }
+
+  if (clip.duration < MIN_CLIP_DURATION_SECONDS) {
+    throw new EngineError("invalid_input", `Clip duration must be at least ${MIN_CLIP_DURATION_SECONDS} seconds.`);
+  }
+
+  if (asset.kind === "image" || asset.duration === undefined) {
+    return;
+  }
+
+  const sourceEnd = clip.sourceStart + clip.duration;
+  if (sourceEnd > asset.duration + TIME_EPSILON_SECONDS) {
+    throw new EngineError(
+      "invalid_input",
+      `Clip '${clip.id}' exceeds media asset '${asset.id}' duration (${asset.duration}s).`,
+    );
+  }
+}
+
+function normalizeTimelineSettings(settings: Partial<TimelineSettings> | undefined): TimelineSettings {
+  const merged = {
+    ...DEFAULT_TIMELINE_SETTINGS,
+    ...settings,
+  };
+
+  return {
+    width: assertPositive(merged.width, "Timeline width"),
+    height: assertPositive(merged.height, "Timeline height"),
+    fps: assertPositive(merged.fps, "Timeline fps"),
+    sampleRate: assertPositive(merged.sampleRate, "Timeline sample rate"),
+  };
+}
+
+function normalizeTransform(transform: ClipTransform): ClipTransform {
+  const scaleX = assertFiniteNumber(transform.scaleX, "Transform scaleX");
+  const scaleY = assertFiniteNumber(transform.scaleY, "Transform scaleY");
+
+  if (scaleX === 0 || scaleY === 0) {
+    throw new EngineError("invalid_input", "Transform scale cannot be zero.");
+  }
+
+  return {
+    x: assertFiniteNumber(transform.x, "Transform x"),
+    y: assertFiniteNumber(transform.y, "Transform y"),
+    scaleX,
+    scaleY,
+    rotation: assertFiniteNumber(transform.rotation, "Transform rotation"),
+    opacity: clamp(assertFiniteNumber(transform.opacity, "Transform opacity"), 0, 1),
+  };
+}
+
+function normalizeCrop(crop: ClipCrop): ClipCrop {
+  const normalized = {
+    top: clamp(assertFiniteNumber(crop.top, "Crop top"), 0, 1),
+    right: clamp(assertFiniteNumber(crop.right, "Crop right"), 0, 1),
+    bottom: clamp(assertFiniteNumber(crop.bottom, "Crop bottom"), 0, 1),
+    left: clamp(assertFiniteNumber(crop.left, "Crop left"), 0, 1),
+  };
+
+  if (normalized.left + normalized.right >= 1 || normalized.top + normalized.bottom >= 1) {
+    throw new EngineError("invalid_input", "Crop cannot remove the full clip width or height.");
+  }
+
+  return normalized;
+}
+
+function normalizeAudio(audio: ClipAudio): ClipAudio {
+  return {
+    volume: clamp(assertFiniteNumber(audio.volume, "Clip volume"), 0, MAX_CLIP_VOLUME),
+    muted: audio.muted,
+  };
+}
+
+function normalizeClipIds(input: TimelineClipId | readonly TimelineClipId[] | undefined): readonly TimelineClipId[] {
+  if (input === undefined) {
+    return [];
+  }
+
+  return typeof input === "string" ? [input] : input;
+}
+
+function unique(ids: readonly TimelineClipId[]): readonly TimelineClipId[] {
+  return [...new Set(ids)];
+}
+
+function sameIds(a: readonly TimelineClipId[], b: readonly TimelineClipId[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function sortClips(clips: readonly TimelineClip[]): readonly TimelineClip[] {
+  return [...clips].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+}
+
+function defaultTrackName(timeline: Timeline, kind: TrackKind): string {
+  const count = timeline.tracks.filter((track) => track.kind === kind).length + 1;
+  return kind === "video" ? `Video ${count}` : `Audio ${count}`;
+}
+
+function normalizeName(value: string | undefined, fallback: string): string {
+  const normalized = value?.trim();
+  return normalized ? normalized : fallback;
+}
+
+function normalizeRequiredString(value: string, message: string): string {
+  const normalized = value.trim();
+  if (!normalized) {
+    throw new EngineError("invalid_input", message);
+  }
+
+  return normalized;
+}
+
+function assertPositive(value: number, label: string): number {
+  const finite = assertFiniteNumber(value, label);
+  if (finite <= 0) {
+    throw new EngineError("invalid_input", `${label} must be greater than zero.`);
+  }
+
+  return finite;
+}
+
+function assertNonNegative(value: number, label: string): number {
+  const finite = assertFiniteNumber(value, label);
+  if (finite < 0) {
+    throw new EngineError("invalid_input", `${label} cannot be negative.`);
+  }
+
+  return finite;
+}
+
+function assertMinimum(value: number, minimum: number, label: string): number {
+  const finite = assertFiniteNumber(value, label);
+  if (finite < minimum) {
+    throw new EngineError("invalid_input", `${label} must be at least ${minimum}.`);
+  }
+
+  return finite;
+}
+
+function assertFiniteNumber(value: number, label: string): number {
+  if (!Number.isFinite(value)) {
+    throw new EngineError("invalid_input", `${label} must be a finite number.`);
+  }
+
+  return value;
+}
+
+function clampInteger(value: number, min: number, max: number): number {
+  return Math.trunc(clamp(assertFiniteNumber(value, "Index"), min, max));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function assignOptional<TObject extends object, TKey extends keyof TObject>(
+  object: TObject,
+  key: TKey,
+  value: TObject[TKey],
+): void {
+  Object.assign(object, { [key]: value });
+}

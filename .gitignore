@@ -1,1 +1,15 @@
 *:Zone.Identifier
+node_modules/
+dist/
+.vite/
+.playwright-mcp/
+*.local
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+/dexter-frame-*.png
+/video-test.mp4
+/vite.config.d.ts
+/vite.config.js
