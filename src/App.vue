@@ -18,9 +18,41 @@ import { formatTimecode, framesToSeconds, secondsToFrames } from './utils/timeco
 
 const FPS = 30;
 const MIN_INTERACTIVE_CLIP_SECONDS = 0.5;
+const PREVIEW_BOUNDARY_BRIDGE_SECONDS = 1 / FPS;
 const VIDEO_OVERLAY_TRACK_ID = 'track-video-2';
 const VIDEO_PRIMARY_TRACK_ID = 'track-video-1';
 const AUDIO_PRIMARY_TRACK_ID = 'track-audio-1';
+
+type ExportFormat = 'webm';
+type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
+
+interface ExportSettings {
+  readonly format: ExportFormat;
+  readonly sizePreset: ExportSizePreset;
+}
+
+interface ExportFormatOption {
+  readonly id: ExportFormat;
+  readonly label: string;
+  readonly extension: string;
+  readonly mimeType?: string;
+}
+
+interface ExportSizeOption {
+  readonly id: ExportSizePreset;
+  readonly label: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [{ id: 'webm', label: 'WebM', extension: 'webm' }];
+const EXPORT_SIZE_OPTIONS: readonly ExportSizeOption[] = [
+  { id: 'original', label: 'Keep original' },
+  { id: '1080p', label: '1920 x 1080', width: 1920, height: 1080 },
+  { id: '720p', label: '1280 x 720', width: 1280, height: 720 },
+  { id: 'vertical-1080', label: '1080 x 1920', width: 1080, height: 1920 },
+  { id: 'square-1080', label: '1080 x 1080', width: 1080, height: 1080 },
+];
 
 const engine = EditorEngine.create({
   name: 'Untitled Project',
@@ -45,6 +77,7 @@ const exportUrl = ref<string | null>(null);
 const exportSize = ref(0);
 const exportAudioIncluded = ref(false);
 const exportController = ref<AbortController | null>(null);
+const exportSettings = ref<ExportSettings>({ format: 'webm', sizePreset: 'original' });
 const projectStatus = ref('Unsaved');
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
@@ -100,8 +133,18 @@ const activeVideo = computed(() => {
 const activeVisualLayers = computed(() => {
   snapshot.value.revision;
 
-  return engine
-    .findActiveClips(playheadTime.value)
+  const layers = visualLayersAt(playheadTime.value);
+  if (layers.length > 0 || !isPlaying.value) {
+    return layers;
+  }
+
+  const bridgedTime = previewBoundaryBridgeTime(playheadTime.value);
+  return bridgedTime === null ? layers : visualLayersAt(bridgedTime);
+});
+
+function visualLayersAt(time: number) {
+  const layers = engine
+    .findActiveClips(time)
     .filter(({ track }) => track.kind === 'video' && !track.hidden && !track.muted)
     .sort((a, b) => b.trackIndex - a.trackIndex || a.clip.start - b.clip.start)
     .map((active) => {
@@ -110,19 +153,81 @@ const activeVisualLayers = computed(() => {
       return asset && clip
         ? {
             id: active.clip.id,
+            mediaElementId: `${active.track.id}:${active.clip.assetId}`,
             asset,
             clip,
             sourceSeconds: active.sourceTime,
           }
         : null;
     })
-    .filter((layer): layer is { id: string; asset: EditorAsset; clip: EditorClip; sourceSeconds: number } => Boolean(layer));
-});
+    .filter((layer): layer is { id: string; mediaElementId: string; asset: EditorAsset; clip: EditorClip; sourceSeconds: number } => Boolean(layer));
+
+  const mediaElementCounts = new Map<string, number>();
+  for (const layer of layers) {
+    mediaElementCounts.set(layer.mediaElementId, (mediaElementCounts.get(layer.mediaElementId) ?? 0) + 1);
+  }
+
+  return layers.map((layer) =>
+    mediaElementCounts.get(layer.mediaElementId) === 1
+      ? layer
+      : {
+          ...layer,
+          mediaElementId: `${layer.mediaElementId}:${layer.id}`,
+        },
+  );
+}
+
+function previewBoundaryBridgeTime(time: number) {
+  const tolerance = Math.min(PREVIEW_BOUNDARY_BRIDGE_SECONDS, 1 / fps.value);
+  let nearestIncomingStart = Number.POSITIVE_INFINITY;
+  let nearestOutgoingEnd = Number.NEGATIVE_INFINITY;
+
+  for (const track of timeline.value.tracks) {
+    if (track.kind !== 'video' || track.hidden || track.muted) {
+      continue;
+    }
+
+    for (const clip of track.clips) {
+      const clipEnd = clip.start + clip.duration;
+      const distanceToStart = clip.start - time;
+      const distanceFromEnd = time - clipEnd;
+
+      if (distanceToStart > 0 && distanceToStart <= tolerance) {
+        nearestIncomingStart = Math.min(nearestIncomingStart, clip.start);
+      }
+
+      if (distanceFromEnd >= 0 && distanceFromEnd <= tolerance) {
+        nearestOutgoingEnd = Math.max(nearestOutgoingEnd, clipEnd);
+      }
+    }
+  }
+
+  if (Number.isFinite(nearestIncomingStart)) {
+    return nearestIncomingStart;
+  }
+
+  if (Number.isFinite(nearestOutgoingEnd)) {
+    return Math.max(0, nearestOutgoingEnd - 0.001);
+  }
+
+  return null;
+}
 
 const currentTimecode = computed(() => formatTimecode(currentFrame.value, fps.value));
 const totalTimecode = computed(() => formatTimecode(totalFrames.value, fps.value));
 const isExporting = computed(() => exportController.value !== null);
 const canPlayTimeline = computed(() => snapshot.value.duration > 0);
+const selectedExportFormat = computed(
+  () => EXPORT_FORMAT_OPTIONS.find((option) => option.id === exportSettings.value.format) ?? EXPORT_FORMAT_OPTIONS[0],
+);
+const selectedExportSize = computed(() => {
+  const preset = EXPORT_SIZE_OPTIONS.find((option) => option.id === exportSettings.value.sizePreset) ?? EXPORT_SIZE_OPTIONS[0];
+  return {
+    width: preset.width ?? timeline.value.settings.width,
+    height: preset.height ?? timeline.value.settings.height,
+  };
+});
+const exportDownloadName = computed(() => `dexter-frame-export.${selectedExportFormat.value.extension}`);
 
 async function importFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList);
@@ -406,27 +511,35 @@ function closeExportDialog() {
   exportOpen.value = false;
 }
 
+function updateExportSettings(settings: ExportSettings) {
+  exportSettings.value = settings;
+  if (!isExporting.value) {
+    resetExportResult();
+  }
+}
+
 async function startExport() {
   if (isExporting.value || snapshot.value.duration <= 0) {
     return;
   }
 
-  revokeExportUrl();
+  resetExportResult();
   isPlaying.value = false;
   timelineAudio.stop();
   stopTransportClock();
-  exportError.value = null;
-  exportProgress.value = 0;
   exportPhase.value = 'Preparing';
-  exportSize.value = 0;
-  exportAudioIncluded.value = false;
   const controller = new AbortController();
   exportController.value = controller;
+  const exportDimensions = selectedExportSize.value;
+  const exportFormat = selectedExportFormat.value;
 
   try {
     const result = await exportProjectToWebM({
       project: project.value,
+      width: exportDimensions.width,
+      height: exportDimensions.height,
       fps: Math.min(30, fps.value),
+      mimeType: exportFormat.mimeType,
       signal: controller.signal,
       onProgress: updateExportProgress,
     });
@@ -458,6 +571,15 @@ function revokeExportUrl() {
     URL.revokeObjectURL(exportUrl.value);
     exportUrl.value = null;
   }
+}
+
+function resetExportResult() {
+  revokeExportUrl();
+  exportProgress.value = 0;
+  exportPhase.value = 'Ready';
+  exportError.value = null;
+  exportSize.value = 0;
+  exportAudioIncluded.value = false;
 }
 
 function errorMessage(error: unknown) {
@@ -703,9 +825,16 @@ onBeforeUnmount(() => {
         :output-size="exportSize"
         :audio-included="exportAudioIncluded"
         :error="exportError"
+        :settings="exportSettings"
+        :format-options="EXPORT_FORMAT_OPTIONS"
+        :size-options="EXPORT_SIZE_OPTIONS"
+        :resolved-width="selectedExportSize.width"
+        :resolved-height="selectedExportSize.height"
+        :download-name="exportDownloadName"
         @close="closeExportDialog"
         @start="startExport"
         @cancel="cancelExport"
+        @update:settings="updateExportSettings"
       />
     </main>
   </div>

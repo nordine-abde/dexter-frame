@@ -81,7 +81,7 @@ export async function exportProjectToWebM(options: BrowserExportOptions): Promis
     throw new BrowserExportError('Canvas 2D rendering is not available.');
   }
 
-  const stream = canvas.captureStream(0);
+  const stream = canvas.captureStream(fps);
   const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
   if (!videoTrack) {
     throw new BrowserExportError('Canvas capture stream could not be created.');
@@ -126,13 +126,39 @@ export async function exportProjectToWebM(options: BrowserExportOptions): Promis
       activeRecorder.onerror = () => reject(new BrowserExportError('MediaRecorder failed during export.'));
     });
 
-    activeRecorder.start();
+    await drawTimelineFrame({
+      project: options.project,
+      sources,
+      context,
+      width,
+      height,
+      time: 0,
+      signal: options.signal,
+    });
+    await presentCanvasFrame(videoTrack, options.signal);
+
+    activeRecorder.start(1000);
+    videoTrack.requestFrame();
     await audioMix?.start();
     const recordingStartedAt = performance.now();
 
-    for (let frame = 0; frame < totalFrames; frame += 1) {
+    options.onProgress?.({
+      frame: 1,
+      totalFrames,
+      time: 0,
+      duration,
+      progress: 1 / totalFrames,
+      phase: 'rendering',
+    });
+
+    let nextFrame = 1;
+    while (nextFrame < totalFrames) {
       throwIfAborted(options.signal);
 
+      await delayUntil(recordingStartedAt + nextFrame * frameDurationMs, options.signal);
+
+      const elapsedFrames = Math.floor(Math.max(0, performance.now() - recordingStartedAt) / frameDurationMs);
+      const frame = Math.min(totalFrames - 1, Math.max(nextFrame, elapsedFrames));
       const time = Math.min(frame / fps, duration);
       await drawTimelineFrame({
         project: options.project,
@@ -144,7 +170,8 @@ export async function exportProjectToWebM(options: BrowserExportOptions): Promis
         signal: options.signal,
       });
 
-      videoTrack.requestFrame();
+      await presentCanvasFrame(videoTrack, options.signal);
+      nextFrame = frame + 1;
       options.onProgress?.({
         frame: frame + 1,
         totalFrames,
@@ -153,10 +180,9 @@ export async function exportProjectToWebM(options: BrowserExportOptions): Promis
         progress: (frame + 1) / totalFrames,
         phase: 'rendering',
       });
-
-      const nextFrameDeadline = recordingStartedAt + (frame + 1) * frameDurationMs;
-      await delayUntil(nextFrameDeadline, options.signal);
     }
+
+    await delayUntil(recordingStartedAt + duration * 1000, options.signal);
 
     options.onProgress?.({
       frame: totalFrames,
@@ -347,11 +373,6 @@ async function drawTimelineFrame(input: {
   signal?: AbortSignal;
 }) {
   const { context, width, height } = input;
-  context.save();
-  context.fillStyle = '#000';
-  context.fillRect(0, 0, width, height);
-  context.restore();
-
   const activeClips = findActiveClips(input.project, input.time)
     .filter(({ track }) => track.kind === 'video' && !track.hidden && !track.muted)
     .sort(compareCompositeOrder);
@@ -365,6 +386,21 @@ async function drawTimelineFrame(input: {
 
     if (source.asset.kind === 'video') {
       await seekVideo(source.element as HTMLVideoElement, active.sourceTime, input.signal);
+    }
+  }
+
+  // The capture stream may sample while async media seeks are pending, so the
+  // previous frame stays on the canvas until all sources are ready to draw.
+  context.save();
+  context.fillStyle = '#000';
+  context.fillRect(0, 0, width, height);
+  context.restore();
+
+  for (const active of activeClips) {
+    throwIfAborted(input.signal);
+    const source = input.sources.get(active.clip.assetId);
+    if (!source) {
+      continue;
     }
 
     drawRenderable(context, source.element, active, width, height);
@@ -423,13 +459,24 @@ function loadVideo(src: string, signal?: AbortSignal) {
 
     const cleanup = () => {
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('loadeddata', onLoadedData);
+      video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
     };
-    const onLoadedMetadata = () => {
-      cleanup();
-      resolve(video);
+    const resolveIfReady = () => {
+      if (
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0
+      ) {
+        cleanup();
+        resolve(video);
+      }
     };
+    const onLoadedMetadata = () => resolveIfReady();
+    const onLoadedData = () => resolveIfReady();
+    const onCanPlay = () => resolveIfReady();
     const onError = () => {
       cleanup();
       reject(new BrowserExportError(`Could not load video source: ${src}`));
@@ -440,6 +487,8 @@ function loadVideo(src: string, signal?: AbortSignal) {
     };
 
     video.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
+    video.addEventListener('loadeddata', onLoadedData, { once: true });
+    video.addEventListener('canplay', onCanPlay, { once: true });
     video.addEventListener('error', onError, { once: true });
     signal?.addEventListener('abort', onAbort, { once: true });
     video.src = src;
@@ -477,22 +526,29 @@ function loadImage(src: string, signal?: AbortSignal) {
   });
 }
 
-function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortSignal) {
+async function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortSignal) {
   const safeTime = Math.min(Math.max(time, 0), Math.max(0, (video.duration || time) - 0.001));
   if (Math.abs(video.currentTime - safeTime) < 0.01 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-    return Promise.resolve();
+    return;
   }
 
-  return new Promise<void>((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const cleanup = () => {
       video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('loadeddata', onLoadedData);
+      video.removeEventListener('canplay', onCanPlay);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
     };
-    const onSeeked = () => {
-      cleanup();
-      resolve();
+    const resolveIfReady = () => {
+      if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        cleanup();
+        resolve();
+      }
     };
+    const onSeeked = () => resolveIfReady();
+    const onLoadedData = () => resolveIfReady();
+    const onCanPlay = () => resolveIfReady();
     const onError = () => {
       cleanup();
       reject(new BrowserExportError('Video seek failed during export.'));
@@ -503,10 +559,144 @@ function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortSignal) 
     };
 
     video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('loadeddata', onLoadedData, { once: true });
+    video.addEventListener('canplay', onCanPlay, { once: true });
     video.addEventListener('error', onError, { once: true });
     signal?.addEventListener('abort', onAbort, { once: true });
     video.currentTime = safeTime;
+    resolveIfReady();
   });
+
+  await waitForDecodedVideoFrame(video, signal);
+}
+
+async function waitForDecodedVideoFrame(video: HTMLVideoElement, signal?: AbortSignal) {
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+    await waitForCurrentVideoData(video, signal);
+  }
+
+  if (supportsVideoFrameCallback(video)) {
+    await waitForVideoFrameCallback(video, signal);
+    return;
+  }
+
+  await nextAnimationFrame(signal);
+}
+
+function waitForCurrentVideoData(video: HTMLVideoElement, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('canplay', onReady);
+      video.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onReady = () => {
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        cleanup();
+        resolve();
+      }
+    };
+    const onError = () => {
+      cleanup();
+      reject(new BrowserExportError('Video frame data was not available during export.'));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Export aborted.', 'AbortError'));
+    };
+
+    video.addEventListener('loadeddata', onReady, { once: true });
+    video.addEventListener('canplay', onReady, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    onReady();
+  });
+}
+
+interface VideoFrameCallbackVideo extends HTMLVideoElement {
+  requestVideoFrameCallback: HTMLVideoElement['requestVideoFrameCallback'];
+  cancelVideoFrameCallback: HTMLVideoElement['cancelVideoFrameCallback'];
+}
+
+function supportsVideoFrameCallback(video: HTMLVideoElement): video is VideoFrameCallbackVideo {
+  return typeof (video as Partial<VideoFrameCallbackVideo>).requestVideoFrameCallback === 'function';
+}
+
+function waitForVideoFrameCallback(video: VideoFrameCallbackVideo, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let frameCallbackHandle: number | null = null;
+    let timeoutId: number | null = null;
+
+    const cleanup = () => {
+      if (frameCallbackHandle !== null) {
+        video.cancelVideoFrameCallback(frameCallbackHandle);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(new DOMException('Export aborted.', 'AbortError'));
+    };
+
+    frameCallbackHandle = video.requestVideoFrameCallback((_now, _metadata) => finish());
+    timeoutId = window.setTimeout(() => finish(), 250);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function nextAnimationFrame(signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let requestId = 0;
+
+    const cleanup = () => {
+      if (requestId) {
+        window.cancelAnimationFrame(requestId);
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(new DOMException('Export aborted.', 'AbortError'));
+    };
+
+    requestId = window.requestAnimationFrame(() => finish());
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function presentCanvasFrame(track: CanvasCaptureMediaStreamTrack, signal?: AbortSignal) {
+  await nextAnimationFrame(signal);
+  track.requestFrame();
 }
 
 function delay(ms: number, signal?: AbortSignal) {

@@ -1058,6 +1058,45 @@ button:disabled {
   padding: 10px;
 }
 
+.export-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.export-settings.is-disabled {
+  opacity: 0.7;
+}
+
+.export-field {
+  display: grid;
+  gap: 6px;
+}
+
+.export-field span {
+  color: #c5c5d9;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.export-field select {
+  width: 100%;
+  border: 1px solid #444656;
+  border-radius: 4px;
+  background: #1c1b1b;
+  color: #e5e2e1;
+  font: inherit;
+  font-size: 13px;
+  height: 36px;
+  padding: 0 10px;
+}
+
+.export-field select:disabled {
+  cursor: not-allowed;
+}
+
 .export-actions {
   border-top: 1px solid #444656;
 }
@@ -1076,6 +1115,12 @@ button:disabled {
 
 .secondary-action:hover {
   background: #353534;
+}
+
+.export-action-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .export-download,
@@ -1126,5 +1171,9 @@ button:disabled {
   .export-body {
     grid-template-columns: 1fr;
     justify-items: center;
+  }
+
+  .export-settings {
+    grid-template-columns: 1fr;
   }
 }

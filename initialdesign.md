@@ -63,6 +63,9 @@ integrations should not require an application backend.
 - Support basic multi-layer editing by allowing compatible clips to move between
   timeline tracks. Video clips can move between video layers, while audio clips
   stay on audio layers.
+- Clips on the same timeline track must not overlap in the canonical engine
+  state. Adjacent clips may touch at exact boundaries, and visual overlap should
+  be represented by using separate video tracks/layers.
 - Crop controls should affect both preview and export. The engine remains the
   source of truth for crop values, while Vue presents inspector controls and a
   preview approximation.
@@ -77,6 +80,10 @@ integrations should not require an application backend.
   composition, Web Audio, and MediaRecorder to produce a downloadable WebM file,
   with clear disclosure that embedded video-file audio, deterministic MP4
   output, and faster-than-realtime rendering are later milestones.
+- The export dialog should expose browser-supported format choices and output
+  dimensions, including a "keep original" option that uses the current timeline
+  settings. The first supported format is WebM because it matches the initial
+  MediaRecorder-based browser export path.
 - Treat performance as part of the MVP definition. Media playback and timeline
   scheduling should remain usable with large local files and should not be tied
   to Vue component re-render frequency.
@@ -98,9 +105,15 @@ integrations should not require an application backend.
   transport tick. The preview should seek media only for explicit user seeks,
   clip/layer changes, and real source-time discontinuities; otherwise the native
   media clock should be allowed to advance to avoid browser seek thrashing.
-- If overlapping video clips exist, preview selection must be deterministic.
-  Higher visual tracks win first; clips with later start times win within the
-  same track until a stricter overlap policy is implemented.
+- Preview empty states must describe the project state, not transient playback
+  state. Import prompts should not appear during playable timelines, clip
+  boundaries, or intentional visual gaps.
+- Preview layer identity should be stable across adjacent edits that reuse the
+  same source media on the same timeline track. Clip-id changes alone should not
+  force browser media elements to reload at cuts.
+- If visual clips overlap across separate video tracks, preview selection and
+  export compositing must be deterministic. Higher visual tracks render above
+  lower tracks.
 
 ### AI-Assisted Workflows
 
@@ -167,11 +180,23 @@ integrations should not require an application backend.
   the composed canvas stream.
 - MediaRecorder export should pace frames against absolute recording deadlines
   so per-frame decode/seek work is not added on top of every frame duration.
+- Export video rendering should wait for source videos to expose decoded frame
+  data before drawing them into the canvas; a seeked media element without a
+  decoded frame must not be treated as render-ready.
+- The export renderer should avoid clearing the canvas before asynchronous
+  source seeks complete. The previous valid frame should remain visible while
+  media sources prepare so the capture stream never records transient black
+  frames caused by renderer bookkeeping.
 - Audio-track export should be mixed separately from visual rendering. The first
   path can decode browser-supported audio from timeline assets, render a mixed
   buffer, and attach it to the MediaRecorder stream. Dedicated audio tracks are
   the reliable MVP path; embedded audio inside video files depends on browser
   decode support until a later, explicit demux/decode strategy exists.
+- FFmpeg.wasm should not be part of the initial application bundle. The current
+  upstream core is large enough that it should only be considered as an optional
+  lazy-loaded advanced export/transcode fallback, not as the default MP4 export
+  path. Prefer a WebCodecs plus MP4 muxer path first for serious browser-only
+  MP4 export.
 - The initial architecture should not include a required backend. Browser-side
   integrations may call external AI providers directly when the user configures
   their own credentials.

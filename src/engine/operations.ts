@@ -27,6 +27,7 @@ import type {
 
 export type EngineErrorCode =
   | "asset_not_found"
+  | "clip_overlap"
   | "clip_not_found"
   | "duplicate_id"
   | "invalid_input"
@@ -270,6 +271,7 @@ export function addClip(project: EditorProject, input: AddClipInput): ProjectOpe
   }
 
   assertClipFitsAsset(asset, clip);
+  assertClipDoesNotOverlap(targetTrack, clip);
 
   tracks = replaceTrack(tracks, targetTrack.id, {
     ...targetTrack,
@@ -364,6 +366,8 @@ export function moveClip(
     start,
     updatedAt: now,
   };
+
+  assertClipDoesNotOverlap(targetTrack, movedClip, clipId);
 
   let tracks: readonly TimelineTrack[];
   if (targetTrack.id === located.track.id) {
@@ -469,6 +473,7 @@ export function trimClip(
   };
 
   assertClipFitsAsset(asset, trimmedClip);
+  assertClipDoesNotOverlap(located.track, trimmedClip, clipId);
 
   const tracks = project.timeline.tracks.map((track) =>
     track.id === located.track.id
@@ -811,6 +816,32 @@ function assertClipFitsAsset(asset: MediaAsset, clip: TimelineClip): void {
       `Clip '${clip.id}' exceeds media asset '${asset.id}' duration (${asset.duration}s).`,
     );
   }
+}
+
+function assertClipDoesNotOverlap(
+  track: TimelineTrack,
+  candidate: TimelineClip,
+  excludedClipId?: TimelineClipId,
+): void {
+  const overlappingClip = track.clips.find(
+    (clip) => clip.id !== excludedClipId && clipsOverlap(clip, candidate),
+  );
+
+  if (!overlappingClip) {
+    return;
+  }
+
+  throw new EngineError(
+    "clip_overlap",
+    `Clip '${candidate.id}' overlaps clip '${overlappingClip.id}' on timeline track '${track.id}'.`,
+  );
+}
+
+function clipsOverlap(a: TimelineClip, b: TimelineClip): boolean {
+  const aEnd = a.start + a.duration;
+  const bEnd = b.start + b.duration;
+
+  return a.start < bEnd - TIME_EPSILON_SECONDS && aEnd > b.start + TIME_EPSILON_SECONDS;
 }
 
 function normalizeTimelineSettings(settings: Partial<TimelineSettings> | undefined): TimelineSettings {

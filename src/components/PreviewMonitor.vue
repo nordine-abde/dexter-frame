@@ -6,6 +6,7 @@ import type { EditorAsset, EditorClip } from '../types/editor';
 
 interface PreviewLayer {
   id: string;
+  mediaElementId: string;
   asset: EditorAsset;
   clip: EditorClip;
   sourceSeconds: number;
@@ -28,13 +29,14 @@ const mediaRefs = new Map<string, HTMLVideoElement>();
 const mediaRefCallbacks = new Map<string, (element: Element | unknown) => void>();
 const lastLayerSourceSeconds = new Map<string, number>();
 const ready = ref(false);
-const topLayerId = computed(() => props.layers[props.layers.length - 1]?.id ?? null);
+const topLayerId = computed(() => props.layers[props.layers.length - 1]?.mediaElementId ?? null);
+const showImportPrompt = computed(() => props.layers.length === 0 && !props.canPlay);
 const PAUSED_SYNC_TOLERANCE_SECONDS = 0.03;
 const PLAYING_SYNC_TOLERANCE_SECONDS = 0.35;
 const PLAYING_SOURCE_JUMP_SYNC_SECONDS = 0.5;
 
 watch(
-  () => props.layers.map((layer) => `${layer.id}:${layer.asset.url}`).join('|'),
+  () => props.layers.map((layer) => `${layer.mediaElementId}:${layer.asset.url}`).join('|'),
   async () => {
     ready.value = false;
     await nextTick();
@@ -48,12 +50,12 @@ watch(
 );
 
 watch(
-  () => props.layers.map((layer) => `${layer.id}:${layer.sourceSeconds}`).join('|'),
+  () => props.layers.map((layer) => `${layer.mediaElementId}:${layer.sourceSeconds}`).join('|'),
   () => syncChangedVideoTimes(),
 );
 
 watch(
-  () => props.layers.map((layer) => `${layer.id}:${layer.clip.volume}:${layer.clip.muted}`).join('|'),
+  () => props.layers.map((layer) => `${layer.mediaElementId}:${layer.clip.volume}:${layer.clip.muted}`).join('|'),
   () => applyAllAudioState(),
 );
 
@@ -125,7 +127,7 @@ function videoRefFor(layerId: string) {
 
 function syncVideoTime(layerId: string, force: boolean) {
   const video = mediaRefs.get(layerId);
-  const layer = props.layers.find((item) => item.id === layerId);
+  const layer = props.layers.find((item) => item.mediaElementId === layerId);
   if (!video || !layer) {
     return;
   }
@@ -156,7 +158,7 @@ function syncVideoTime(layerId: string, force: boolean) {
 
 function syncAllVideoTimes(force: boolean) {
   for (const layer of props.layers) {
-    syncVideoTime(layer.id, force);
+    syncVideoTime(layer.mediaElementId, force);
   }
 }
 
@@ -164,17 +166,17 @@ function syncChangedVideoTimes() {
   const activeLayerIds = new Set<string>();
 
   for (const layer of props.layers) {
-    activeLayerIds.add(layer.id);
-    const previousSourceSeconds = lastLayerSourceSeconds.get(layer.id);
-    lastLayerSourceSeconds.set(layer.id, layer.sourceSeconds);
+    activeLayerIds.add(layer.mediaElementId);
+    const previousSourceSeconds = lastLayerSourceSeconds.get(layer.mediaElementId);
+    lastLayerSourceSeconds.set(layer.mediaElementId, layer.sourceSeconds);
 
     if (!props.isPlaying) {
-      syncVideoTime(layer.id, false);
+      syncVideoTime(layer.mediaElementId, false);
       continue;
     }
 
     if (previousSourceSeconds === undefined || Math.abs(layer.sourceSeconds - previousSourceSeconds) > PLAYING_SOURCE_JUMP_SYNC_SECONDS) {
-      syncVideoTime(layer.id, true);
+      syncVideoTime(layer.mediaElementId, true);
     }
   }
 
@@ -188,34 +190,34 @@ function syncChangedVideoTimes() {
 function rememberLayerSourceTimes() {
   lastLayerSourceSeconds.clear();
   for (const layer of props.layers) {
-    lastLayerSourceSeconds.set(layer.id, layer.sourceSeconds);
+    lastLayerSourceSeconds.set(layer.mediaElementId, layer.sourceSeconds);
   }
 }
 
 function applyAudioState(layerId: string) {
   const video = mediaRefs.get(layerId);
-  const layer = props.layers.find((item) => item.id === layerId);
+  const layer = props.layers.find((item) => item.mediaElementId === layerId);
   if (!video) {
     return;
   }
 
   video.volume = Math.min(Math.max(layer?.clip.volume ?? 1, 0), 1);
-  video.muted = layer?.id !== topLayerId.value || (layer?.clip.muted ?? false);
+  video.muted = layer?.mediaElementId !== topLayerId.value || (layer?.clip.muted ?? false);
 }
 
 function applyAllAudioState() {
   for (const layer of props.layers) {
-    applyAudioState(layer.id);
+    applyAudioState(layer.mediaElementId);
   }
 }
 
 async function playCurrentVideos() {
-  await Promise.all(props.layers.map((layer) => playLayerVideo(layer.id)));
+  await Promise.all(props.layers.map((layer) => playLayerVideo(layer.mediaElementId)));
 }
 
 async function playLayerVideo(layerId: string, align = true) {
   const video = mediaRefs.get(layerId);
-  const layer = props.layers.find((item) => item.id === layerId);
+  const layer = props.layers.find((item) => item.mediaElementId === layerId);
   if (!video || !layer || layer.asset.kind !== 'video') {
     return;
   }
@@ -276,23 +278,23 @@ function onTimeUpdate(event: Event) {
   <section class="panel preview-panel">
     <div class="monitor-stage">
       <div class="video-frame">
-        <div v-for="layer in layers" :key="layer.id" class="preview-layer" :style="layerTransformStyle(layer)">
+        <div v-for="layer in layers" :key="layer.mediaElementId" class="preview-layer" :style="layerTransformStyle(layer)">
           <video
             v-if="layer.asset.kind === 'video'"
-            :ref="videoRefFor(layer.id)"
+            :ref="videoRefFor(layer.mediaElementId)"
             :src="layer.asset.url"
             class="preview-media"
             :style="mediaCropStyle(layer)"
             playsinline
             preload="metadata"
-            @loadedmetadata="onVideoMetadata(layer.id)"
-            @canplay="onVideoCanPlay(layer.id)"
+            @loadedmetadata="onVideoMetadata(layer.mediaElementId)"
+            @canplay="onVideoCanPlay(layer.mediaElementId)"
             @timeupdate="onTimeUpdate"
           />
           <img v-else class="preview-media" :style="mediaCropStyle(layer)" :src="layer.asset.url" alt="" @load="ready = true" />
         </div>
 
-        <div v-if="layers.length === 0" class="preview-empty">
+        <div v-if="showImportPrompt" class="preview-empty">
           <span>Import a video to preview the edit</span>
         </div>
 

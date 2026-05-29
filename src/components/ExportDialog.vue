@@ -1,9 +1,29 @@
 <script setup lang="ts">
-import { Download, Loader2, TriangleAlert, X } from '@lucide/vue';
+import { Download, Loader2, RefreshCw, TriangleAlert, X } from '@lucide/vue';
 
 import { formatDuration } from '../utils/timecode';
 
-defineProps<{
+type ExportFormat = 'webm';
+type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
+
+interface ExportSettings {
+  readonly format: ExportFormat;
+  readonly sizePreset: ExportSizePreset;
+}
+
+interface ExportFormatOption {
+  readonly id: ExportFormat;
+  readonly label: string;
+}
+
+interface ExportSizeOption {
+  readonly id: ExportSizePreset;
+  readonly label: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+const props = defineProps<{
   open: boolean;
   isExporting: boolean;
   progress: number;
@@ -13,14 +33,31 @@ defineProps<{
   outputSize: number;
   audioIncluded: boolean;
   error: string | null;
+  settings: ExportSettings;
+  formatOptions: readonly ExportFormatOption[];
+  sizeOptions: readonly ExportSizeOption[];
+  resolvedWidth: number;
+  resolvedHeight: number;
+  downloadName: string;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   close: [];
   start: [];
   cancel: [];
   download: [];
+  'update:settings': [settings: ExportSettings];
 }>();
+
+function updateFormat(event: Event) {
+  const target = event.target as HTMLSelectElement;
+  emit('update:settings', { ...props.settings, format: target.value as ExportFormat });
+}
+
+function updateSizePreset(event: Event) {
+  const target = event.target as HTMLSelectElement;
+  emit('update:settings', { ...props.settings, sizePreset: target.value as ExportSizePreset });
+}
 </script>
 
 <template>
@@ -52,7 +89,11 @@ defineEmits<{
           <dl>
             <div>
               <dt>Format</dt>
-              <dd>WebM video</dd>
+              <dd>{{ formatOptions.find((option) => option.id === settings.format)?.label ?? 'WebM' }} video</dd>
+            </div>
+            <div>
+              <dt>Size</dt>
+              <dd>{{ resolvedWidth }} x {{ resolvedHeight }}</dd>
             </div>
             <div>
               <dt>Duration</dt>
@@ -60,7 +101,7 @@ defineEmits<{
             </div>
             <div>
               <dt>Audio</dt>
-              <dd>{{ audioIncluded ? 'Timeline audio is mixed into the export.' : 'No decodable timeline audio was included.' }}</dd>
+              <dd>{{ outputUrl ? (audioIncluded ? 'Timeline audio is mixed into the export.' : 'No decodable timeline audio was included.') : 'Evaluated during export.' }}</dd>
             </div>
             <div v-if="outputUrl">
               <dt>Output</dt>
@@ -72,6 +113,26 @@ defineEmits<{
             <TriangleAlert :size="16" />
             {{ error }}
           </p>
+
+          <div class="export-settings" :class="{ 'is-disabled': isExporting }">
+            <label class="export-field">
+              <span>Format</span>
+              <select :value="settings.format" :disabled="isExporting" @change="updateFormat">
+                <option v-for="option in formatOptions" :key="option.id" :value="option.id">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+
+            <label class="export-field">
+              <span>Dimensions</span>
+              <select :value="settings.sizePreset" :disabled="isExporting" @change="updateSizePreset">
+                <option v-for="option in sizeOptions" :key="option.id" :value="option.id">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -79,14 +140,17 @@ defineEmits<{
         <button v-if="isExporting" class="secondary-action" type="button" @click="$emit('cancel')">Cancel</button>
         <button v-else class="secondary-action" type="button" @click="$emit('close')">Close</button>
 
-        <a v-if="outputUrl" class="primary-action export-download" :href="outputUrl" download="dexter-frame-export.webm" @click="$emit('download')">
-          <Download :size="16" />
-          Download
-        </a>
-        <button v-else class="primary-action export-start" type="button" :disabled="isExporting" @click="$emit('start')">
-          <Loader2 v-if="isExporting" :size="16" class="spin" />
-          <span>{{ isExporting ? 'Rendering' : 'Start Export' }}</span>
-        </button>
+        <div class="export-action-group">
+          <a v-if="outputUrl" class="secondary-action export-download" :href="outputUrl" :download="downloadName" @click="$emit('download')">
+            <Download :size="16" />
+            Download
+          </a>
+          <button class="primary-action export-start" type="button" :disabled="isExporting" @click="$emit('start')">
+            <Loader2 v-if="isExporting" :size="16" class="spin" />
+            <RefreshCw v-else-if="outputUrl" :size="16" />
+            <span>{{ isExporting ? 'Rendering' : outputUrl ? 'Export Again' : 'Start Export' }}</span>
+          </button>
+        </div>
       </footer>
     </section>
   </div>
