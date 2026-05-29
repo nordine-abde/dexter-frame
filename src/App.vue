@@ -9,12 +9,22 @@ import SideNav from './components/SideNav.vue';
 import StatusBar from './components/StatusBar.vue';
 import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
+import TranscriptionPanel from './components/TranscriptionPanel.vue';
 import { EditorEngine, type EditorSnapshot, type MediaAsset, type TimelineClip, type TimelineTrack } from './engine';
 import { mediaRecorderWebMDraftExporter } from './export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from './export/types';
 import { webCodecsMp4Exporter } from './export/webcodecs-mp4-exporter';
 import { TimelineAudioPlayback } from './playback/timeline-audio';
 import { loadProjectFromBrowser, saveProjectToBrowser } from './storage/project-store';
+import {
+  TranscriptionError,
+  getTranscriptionProvider,
+  transcriptionProviderIds,
+  type TranscriptDocument,
+  type TranscriptionProgress,
+  type TranscriptionProviderCapabilities,
+  type TranscriptionProviderId,
+} from './transcription';
 import type { EditorAsset, EditorClip, EditorTrack, TransformState } from './types/editor';
 import { formatTimecode, framesToSeconds, secondsToFrames } from './utils/timecode';
 
@@ -127,6 +137,7 @@ engine.addTrack({ id: AUDIO_PRIMARY_TRACK_ID, kind: 'audio', name: 'A1' });
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
 const playheadTime = ref(snapshot.value.playheadTime);
 const activeTool = ref<'select' | 'blade' | 'hand'>('select');
+const selectedMediaAssetId = ref<string | null>(null);
 const timelineZoom = ref(1);
 const isPlaying = ref(false);
 const dragActive = ref(false);
@@ -138,6 +149,19 @@ const exportUrl = ref<string | null>(null);
 const exportSize = ref(0);
 const exportAudioIncluded = ref(false);
 const exportController = ref<AbortController | null>(null);
+const transcriptionProviderId = ref<TranscriptionProviderId>('openai-whisper');
+const transcriptionApiKeys = ref<Record<TranscriptionProviderId, string>>({
+  'openai-whisper': '',
+  assemblyai: '',
+});
+const transcriptionLanguage = ref('');
+const transcriptionPrompt = ref('');
+const transcriptionSpeakerDiarization = ref(false);
+const transcriptionExpectedSpeakers = ref<number | null>(null);
+const transcriptionProgress = ref<TranscriptionProgress | null>(null);
+const transcriptionError = ref<string | null>(null);
+const transcriptionController = ref<AbortController | null>(null);
+const transcriptSearchQuery = ref('');
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -185,6 +209,29 @@ const selectedClip = computed(() => (selectedClipId.value ? toViewClip(findEngin
 const selectedAsset = computed(() =>
   selectedClip.value ? assets.value.find((asset) => asset.id === selectedClip.value?.assetId) ?? null : null,
 );
+const selectedTranscriptionAsset = computed(() => {
+  const selectedId = selectedMediaAssetId.value ?? selectedAsset.value?.id ?? null;
+  return selectedId ? assets.value.find((asset) => asset.id === selectedId) ?? null : selectedAsset.value;
+});
+const selectedTranscript = computed(() => {
+  const assetId = selectedTranscriptionAsset.value?.id;
+  if (!assetId) {
+    return null;
+  }
+
+  const transcripts = project.value.transcripts ?? {};
+  return (
+    (project.value.transcriptOrder ?? [])
+      .map((transcriptId) => transcripts[transcriptId])
+      .find((transcript): transcript is TranscriptDocument => Boolean(transcript && transcript.sourceAssetId === assetId)) ?? null
+  );
+});
+const transcriptionProviderOptions = computed<TranscriptionProviderCapabilities[]>(() =>
+  transcriptionProviderIds.map((providerId) => getTranscriptionProvider(providerId).capabilities),
+);
+const selectedTranscriptionProvider = computed(() => getTranscriptionProvider(transcriptionProviderId.value));
+const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcriptionProviderId.value]);
+const isTranscribing = computed(() => transcriptionController.value !== null);
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -320,6 +367,7 @@ async function importFiles(fileList: FileList | File[]) {
 
     const viewAsset = toViewAsset(asset);
     assetFiles.set(asset.id, file);
+    selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
     }
@@ -329,10 +377,7 @@ async function importFiles(fileList: FileList | File[]) {
 
 function addClipForAsset(asset: EditorAsset) {
   const trackId = asset.kind === 'audio' ? AUDIO_PRIMARY_TRACK_ID : VIDEO_PRIMARY_TRACK_ID;
-  const track = timeline.value.tracks.find((item) => item.id === trackId);
-  const start = track
-    ? track.clips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), track.clips.length > 0 ? 1 : 0)
-    : 0;
+  const start = appendStartForTrack(trackId);
 
   const clip = engine.addClip({
     assetId: asset.id,
@@ -345,9 +390,18 @@ function addClipForAsset(asset: EditorAsset) {
 
   engine.selectClip(clip.id);
   engine.setPlayheadTime(clip.start);
+  selectedMediaAssetId.value = asset.id;
+}
+
+function selectMediaAsset(asset: EditorAsset) {
+  selectedMediaAssetId.value = asset.id;
 }
 
 function selectClip(clipId: string) {
+  const clip = findEngineClip(clipId);
+  if (clip) {
+    selectedMediaAssetId.value = clip.assetId;
+  }
   engine.selectClip(clipId);
 }
 
@@ -559,6 +613,7 @@ async function loadSavedProject() {
       ...loaded.project,
       mediaAssets,
     });
+    selectedMediaAssetId.value = selectedClip.value?.assetId ?? loaded.project.mediaAssetOrder[0] ?? null;
     projectStatus.value = 'Loaded from browser';
   } catch (error) {
     projectStatus.value = errorMessage(error);
@@ -646,6 +701,176 @@ function cancelExport() {
   exportController.value?.abort();
 }
 
+function updateTranscriptionProvider(providerId: TranscriptionProviderId) {
+  transcriptionProviderId.value = providerId;
+  transcriptionProgress.value = null;
+  transcriptionError.value = null;
+
+  const provider = getTranscriptionProvider(providerId).capabilities;
+  if (!provider.supportsSpeakerDiarization) {
+    transcriptionSpeakerDiarization.value = false;
+    transcriptionExpectedSpeakers.value = null;
+  }
+  if (!provider.supportsPrompt) {
+    transcriptionPrompt.value = '';
+  }
+}
+
+function updateTranscriptionApiKey(apiKey: string) {
+  transcriptionApiKeys.value = {
+    ...transcriptionApiKeys.value,
+    [transcriptionProviderId.value]: apiKey,
+  };
+}
+
+async function startTranscription() {
+  if (isTranscribing.value) {
+    return;
+  }
+
+  const asset = selectedTranscriptionAsset.value;
+  if (!asset || asset.kind === 'image') {
+    transcriptionError.value = 'Select a video or audio asset.';
+    return;
+  }
+
+  const file = assetFiles.get(asset.id);
+  if (!file) {
+    transcriptionError.value = 'The original media blob is not available in this browser session.';
+    return;
+  }
+
+  if (!transcriptionApiKey.value.trim()) {
+    transcriptionError.value = `${selectedTranscriptionProvider.value.capabilities.label} requires an API key.`;
+    return;
+  }
+
+  transcriptionError.value = null;
+  transcriptionProgress.value = {
+    jobId: createBrowserJobId('transcription'),
+    phase: 'validating',
+    progress: 0,
+  };
+  const controller = new AbortController();
+  transcriptionController.value = controller;
+  updatePlaybackState(false);
+
+  try {
+    const transcript = await selectedTranscriptionProvider.value.transcribe(
+      {
+        jobId: transcriptionProgress.value.jobId,
+        sourceAssetId: asset.id,
+        sourceAssetName: asset.name,
+        sourceDuration: asset.duration,
+        file,
+        apiKey: transcriptionApiKey.value,
+        language: transcriptionLanguage.value.trim() || undefined,
+        prompt: transcriptionPrompt.value.trim() || undefined,
+        speakerDiarization: transcriptionSpeakerDiarization.value,
+        expectedSpeakers: transcriptionExpectedSpeakers.value ?? undefined,
+      },
+      {
+        signal: controller.signal,
+        onProgress: (progress) => {
+          transcriptionProgress.value = progress;
+        },
+      },
+    );
+
+    if (selectedTranscript.value) {
+      engine.replaceTranscript({ existingTranscriptId: selectedTranscript.value.id, transcript });
+    } else {
+      engine.addTranscript({ transcript });
+    }
+    transcriptionProgress.value = {
+      jobId: transcript.id,
+      phase: 'completed',
+      progress: 1,
+    };
+    transcriptSearchQuery.value = '';
+    projectStatus.value = 'Unsaved changes';
+  } catch (error) {
+    transcriptionError.value = transcriptionErrorMessage(error);
+    transcriptionProgress.value =
+      error instanceof TranscriptionError && error.code === 'cancelled'
+        ? { jobId: transcriptionProgress.value?.jobId ?? 'transcription', phase: 'cancelled', progress: 0 }
+        : { jobId: transcriptionProgress.value?.jobId ?? 'transcription', phase: 'failed', progress: transcriptionProgress.value?.progress ?? 0 };
+  } finally {
+    transcriptionController.value = null;
+  }
+}
+
+function cancelTranscription() {
+  transcriptionController.value?.abort();
+}
+
+function deleteSelectedTranscript() {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  engine.removeTranscript(transcript.id);
+  transcriptionProgress.value = null;
+  transcriptionError.value = null;
+  transcriptSearchQuery.value = '';
+  projectStatus.value = 'Unsaved changes';
+}
+
+function seekTranscriptSource(payload: { assetId: string; sourceTime: number }) {
+  const located = findTimelineTimeForSource(payload.assetId, payload.sourceTime);
+  if (!located) {
+    projectStatus.value = 'Transcript time is not on the timeline';
+    return;
+  }
+
+  engine.selectClip(located.clipId);
+  engine.setPlayheadTime(located.timelineTime);
+}
+
+function addTranscriptRangeToTimeline(payload: { assetId: string; start: number; end: number; label: string }) {
+  const asset = assets.value.find((item) => item.id === payload.assetId);
+  if (!asset || asset.kind === 'image') {
+    return;
+  }
+
+  const sourceStart = clamp(payload.start, 0, Math.max(0, asset.duration - 1 / fps.value));
+  const sourceEnd = clamp(payload.end, sourceStart, asset.duration || payload.end);
+  const duration = sourceEnd - sourceStart;
+  if (duration <= 1 / fps.value) {
+    return;
+  }
+
+  const trackId = asset.kind === 'audio' ? AUDIO_PRIMARY_TRACK_ID : VIDEO_PRIMARY_TRACK_ID;
+  const clip = engine.addClip({
+    assetId: asset.id,
+    trackId,
+    name: payload.label,
+    start: appendStartForTrack(trackId),
+    duration,
+    sourceStart,
+  });
+  engine.selectClip(clip.id);
+  engine.setPlayheadTime(clip.start);
+  selectedMediaAssetId.value = asset.id;
+  projectStatus.value = 'Unsaved changes';
+}
+
+function downloadTranscriptCaptions() {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  const blob = new Blob([transcriptToVtt(transcript)], { type: 'text/vtt;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${safeFileStem(transcript.sourceAssetName)}.vtt`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 function updateExportProgress(progress: ProjectExportProgress) {
   exportProgress.value = progress.progress;
   exportPhase.value = progress.phase === 'finalizing' ? 'Finalizing' : progress.phase === 'preparing' ? 'Preparing' : `Rendering ${progress.frame}/${progress.totalFrames}`;
@@ -669,6 +894,75 @@ function resetExportResult() {
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Export failed.';
+}
+
+function transcriptionErrorMessage(error: unknown) {
+  if (error instanceof TranscriptionError) {
+    return error.message;
+  }
+
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return 'Transcription cancelled.';
+  }
+
+  return error instanceof Error ? error.message : 'Transcription failed.';
+}
+
+function appendStartForTrack(trackId: string) {
+  const track = timeline.value.tracks.find((item) => item.id === trackId);
+  return track ? track.clips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), track.clips.length > 0 ? 1 : 0) : 0;
+}
+
+function findTimelineTimeForSource(assetId: string, sourceTime: number) {
+  for (const track of timeline.value.tracks) {
+    for (const clip of track.clips) {
+      if (clip.assetId !== assetId) {
+        continue;
+      }
+
+      const sourceEnd = clip.sourceStart + clip.duration;
+      if (sourceTime >= clip.sourceStart && sourceTime <= sourceEnd) {
+        return {
+          clipId: clip.id,
+          timelineTime: clip.start + sourceTime - clip.sourceStart,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function transcriptToVtt(transcript: TranscriptDocument) {
+  const lines = ['WEBVTT', ''];
+  transcript.segments.forEach((segment, index) => {
+    lines.push(String(index + 1));
+    lines.push(`${formatVttTimestamp(segment.start)} --> ${formatVttTimestamp(segment.end)}`);
+    lines.push(segment.text);
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+
+function formatVttTimestamp(seconds: number) {
+  const safeSeconds = Math.max(0, seconds);
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const wholeSeconds = Math.floor(safeSeconds % 60);
+  const milliseconds = Math.round((safeSeconds - Math.floor(safeSeconds)) * 1000);
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
+}
+
+function safeFileStem(name: string) {
+  return name.replace(/\.[^.]+$/, '').replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'transcript';
+}
+
+function createBrowserJobId(prefix: string) {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return `${prefix}_${globalThis.crypto.randomUUID()}`;
+  }
+
+  return `${prefix}_${Date.now().toString(36)}`;
 }
 
 function startTransportClock() {
@@ -817,6 +1111,7 @@ function clamp(value: number, min: number, max: number) {
 onBeforeUnmount(() => {
   unsubscribe();
   cancelExport();
+  cancelTranscription();
   revokeExportUrl();
   timelineAudio.destroy();
   for (const url of objectUrls) {
@@ -853,7 +1148,13 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="workspace-top">
-        <MediaPool :assets="assets" :selected-asset-id="selectedAsset?.id ?? null" @import="importFiles" @add-to-timeline="addClipForAsset" />
+        <MediaPool
+          :assets="assets"
+          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
+          @select-asset="selectMediaAsset"
+          @import="importFiles"
+          @add-to-timeline="addClipForAsset"
+        />
 
         <PreviewMonitor
           :layers="activeVisualLayers"
@@ -863,6 +1164,35 @@ onBeforeUnmount(() => {
           :can-play="canPlayTimeline"
           @seek-source="updateFromPreview"
           @playback-change="updatePlaybackState"
+        />
+
+        <TranscriptionPanel
+          :asset="selectedTranscriptionAsset"
+          :transcript="selectedTranscript"
+          :providers="transcriptionProviderOptions"
+          :provider-id="transcriptionProviderId"
+          :api-key="transcriptionApiKey"
+          :language="transcriptionLanguage"
+          :prompt="transcriptionPrompt"
+          :speaker-diarization="transcriptionSpeakerDiarization"
+          :expected-speakers="transcriptionExpectedSpeakers"
+          :progress="transcriptionProgress"
+          :is-transcribing="isTranscribing"
+          :error="transcriptionError"
+          :search-query="transcriptSearchQuery"
+          @update:provider-id="updateTranscriptionProvider"
+          @update:api-key="updateTranscriptionApiKey"
+          @update:language="transcriptionLanguage = $event"
+          @update:prompt="transcriptionPrompt = $event"
+          @update:speaker-diarization="transcriptionSpeakerDiarization = $event"
+          @update:expected-speakers="transcriptionExpectedSpeakers = $event"
+          @update:search-query="transcriptSearchQuery = $event"
+          @start="startTranscription"
+          @cancel="cancelTranscription"
+          @delete="deleteSelectedTranscript"
+          @seek="seekTranscriptSource"
+          @add-range="addTranscriptRangeToTimeline"
+          @download-captions="downloadTranscriptCaptions"
         />
 
         <InspectorPanel

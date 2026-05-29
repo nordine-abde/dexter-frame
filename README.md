@@ -4,7 +4,9 @@ Dexter Frame is an open source, browser-only video editor. The first milestone
 focuses on a functional, performant editor workspace: local media import, video
 preview, timeline editing, clip selection, trim/split/move operations, timeline
 audio playback, crop/transform controls, browser-local project persistence, and
-browser-side export paths for draft WebM and higher-quality MP4 output.
+browser-side export paths for draft WebM and higher-quality MP4 output. The
+first transcription workflow supports user-provided OpenAI Whisper and
+AssemblyAI API keys directly in the browser.
 
 The application is built with Vue and TypeScript, while the editor engine is a
 separate TypeScript layer under `src/engine`. Vue renders the shell and panels;
@@ -38,3 +40,9 @@ the shared timeline canvas renderer with WebCodecs and Mediabunny, so codec
 availability still depends on the user's browser. Dedicated audio tracks are
 the most reliable path; embedded audio from video clips is included only when
 the browser can decode and encode it through the available browser APIs.
+
+The Transcript panel can transcribe imported video or audio assets with OpenAI
+Whisper or AssemblyAI, normalize the result into project transcript data, search
+segments, seek timeline media by transcript time, add transcript ranges back to
+the timeline, and download VTT captions. Provider API keys are session-only UI
+state and are not stored in saved projects.

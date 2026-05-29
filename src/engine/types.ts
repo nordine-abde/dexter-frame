@@ -1,3 +1,5 @@
+import type { TranscriptDocument, TranscriptDocumentId } from "../transcription";
+
 export type Seconds = number;
 export type ProjectId = string;
 export type MediaAssetId = string;
@@ -92,6 +94,8 @@ export interface EditorProject {
   readonly name: string;
   readonly mediaAssets: Readonly<Record<MediaAssetId, MediaAsset>>;
   readonly mediaAssetOrder: readonly MediaAssetId[];
+  readonly transcripts: Readonly<Record<TranscriptDocumentId, TranscriptDocument>>;
+  readonly transcriptOrder: readonly TranscriptDocumentId[];
   readonly timeline: Timeline;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -140,6 +144,15 @@ export interface AddClipInput {
   readonly crop?: Partial<ClipCrop>;
   readonly audio?: Partial<ClipAudio>;
   readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface AddTranscriptInput {
+  readonly transcript: TranscriptDocument;
+}
+
+export interface ReplaceTranscriptInput {
+  readonly transcript: TranscriptDocument;
+  readonly existingTranscriptId?: TranscriptDocumentId;
 }
 
 export type ClipSelectionMode = "replace" | "add" | "remove" | "toggle" | "clear";
@@ -196,6 +209,9 @@ export interface EditorSnapshot {
 export type EditorOperationName =
   | "project:loaded"
   | "media:add"
+  | "transcript:add"
+  | "transcript:remove"
+  | "transcript:replace"
   | "track:add"
   | "clip:add"
   | "clip:remove"

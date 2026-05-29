@@ -155,6 +155,41 @@ integrations should not require an application backend.
   later, but the initial AI workflows should maximize leverage from
   transcription, timestamps, speaker turns, pauses, and detected edit commands.
 
+### Transcription Architecture
+
+- Transcription should be implemented as a provider-agnostic browser service.
+  The editor should depend on a common transcript contract, not on provider
+  response shapes.
+- The first transcription scope supports only OpenAI Whisper (`whisper-1`) and
+  AssemblyAI async transcription. Detailed provider and data-model requirements
+  live in `transcriptiondesign.md`.
+- Local browser transcription is deferred. Transformers.js, WebGPU,
+  `whisper.cpp`, and related local ASR options remain research topics, but they
+  are not part of the first transcription milestone.
+- Do not use the browser Web Speech API as the canonical transcript engine. It
+  can be useful for lightweight voice commands, but local processing support is
+  experimental and browser behavior is not consistent enough for editable video
+  transcripts.
+- All transcription providers must normalize into the same internal model:
+  segments, words, start/end times, confidence when available, speaker labels
+  when available, source asset id, source time offsets, language, provider id,
+  model id, and alignment quality.
+- Source media should be transcribed against original asset time, not against
+  the current rendered export. Timeline clips then reference transcript ranges
+  through source asset ids and source time offsets. This keeps transcript-based
+  edits stable as the timeline changes.
+- Long media should be chunked in the browser for provider limits, memory
+  control, retry behavior, and progress reporting. Chunk boundaries should
+  preserve global source timestamps so provider results can be merged without
+  losing edit precision.
+- Cloud transcription must be explicit about privacy and cost. With the initial
+  no-backend architecture, user-provided API keys are browser-side credentials
+  and uploaded audio is sent directly from the browser to the selected provider
+  when that provider supports the required browser calls.
+- Provider adapters should expose capability metadata before a job starts:
+  word timestamps, speaker diarization, streaming support, supported languages,
+  provider limits, async job behavior, and whether audio leaves the browser.
+
 ### Project Files and Sharing
 
 - Support project files that can be saved, reopened, imported, and exported.
@@ -225,6 +260,13 @@ integrations should not require an application backend.
   should preserve word-level or phrase-level timestamps when available, speaker
   labels when available, confidence metadata, silence ranges, and links back to
   source media timecodes.
+- The transcription engine should run outside Vue. Audio extraction, chunking,
+  provider calls, transcript merging, and alignment should live in engine
+  services or workers and report progress through typed events.
+- Browser-local transcription is a future enhancement, not an initial
+  requirement. The first implementation should focus on the provider abstraction,
+  OpenAI Whisper, AssemblyAI, transcript storage, and transcript-based editing
+  primitives.
 - AI actions should be represented as proposed edit operations against the
   project model, not only as rendered outputs. This enables review, undo/redo,
   reproducibility, and transparent debugging.

@@ -1,0 +1,170 @@
+export type TranscriptionProviderId = "openai-whisper" | "assemblyai";
+
+export type TranscriptDocumentId = string;
+export type TranscriptSegmentId = string;
+export type TranscriptWordId = string;
+export type TranscriptSpeakerId = string;
+export type TranscriptSourceChunkId = string;
+
+export type TranscriptDocumentStatus = "completed" | "partial" | "failed";
+
+export interface TranscriptDocument {
+  readonly id: TranscriptDocumentId;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly sourceDuration: number;
+  readonly providerId: TranscriptionProviderId;
+  readonly modelId: string;
+  readonly language?: string;
+  readonly detectedLanguage?: string;
+  readonly createdAt: string;
+  readonly status: TranscriptDocumentStatus;
+  readonly text: string;
+  readonly segments: readonly TranscriptSegment[];
+  readonly words: readonly TranscriptWord[];
+  readonly speakers: readonly TranscriptSpeaker[];
+  readonly warnings: readonly TranscriptWarning[];
+  readonly sourceChunks: readonly TranscriptSourceChunk[];
+}
+
+export interface TranscriptSegment {
+  readonly id: TranscriptSegmentId;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+  readonly speakerId?: TranscriptSpeakerId;
+  readonly confidence?: number;
+  readonly wordIds: readonly TranscriptWordId[];
+}
+
+export interface TranscriptWord {
+  readonly id: TranscriptWordId;
+  readonly segmentId?: TranscriptSegmentId;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+  readonly normalizedText: string;
+  readonly speakerId?: TranscriptSpeakerId;
+  readonly confidence?: number;
+}
+
+export interface TranscriptSpeaker {
+  readonly id: TranscriptSpeakerId;
+  readonly label: string;
+}
+
+export interface TranscriptWarning {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface TranscriptSourceChunk {
+  readonly id: TranscriptSourceChunkId;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly providerJobId?: string;
+}
+
+export interface TranscriptionProviderCapabilities {
+  readonly id: TranscriptionProviderId;
+  readonly label: string;
+  readonly kind: "remote";
+  readonly requiresApiKey: true;
+  readonly audioLeavesBrowser: true;
+  readonly supportsWordTimestamps: boolean;
+  readonly supportsSegmentTimestamps: boolean;
+  readonly supportsSpeakerDiarization: boolean;
+  readonly supportsLanguageDetection: boolean;
+  readonly supportsLanguageHint: boolean;
+  readonly supportsPrompt: boolean;
+  readonly supportsAsyncJobs: boolean;
+  readonly supportsCancellation: boolean;
+  readonly maxUploadBytes?: number;
+  readonly supportedInputMimeTypes?: readonly string[];
+}
+
+export type TranscriptionJobPhase =
+  | "validating"
+  | "extracting-audio"
+  | "uploading"
+  | "queued"
+  | "transcribing"
+  | "polling"
+  | "normalizing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface TranscriptionProgress {
+  readonly jobId: string;
+  readonly phase: TranscriptionJobPhase;
+  readonly progress: number;
+  readonly message?: string;
+  readonly uploadedBytes?: number;
+  readonly totalBytes?: number;
+  readonly providerJobId?: string;
+}
+
+export interface TranscriptionRequest {
+  readonly jobId: string;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly sourceDuration: number;
+  readonly file: File | Blob;
+  readonly apiKey: string;
+  readonly language?: string;
+  readonly prompt?: string;
+  readonly speakerDiarization?: boolean;
+  readonly expectedSpeakers?: number;
+}
+
+export interface TranscriptionProviderOptions {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: TranscriptionProgress) => void;
+}
+
+export interface TranscriptionProvider {
+  readonly capabilities: TranscriptionProviderCapabilities;
+
+  transcribe(
+    request: TranscriptionRequest,
+    options?: TranscriptionProviderOptions,
+  ): Promise<TranscriptDocument>;
+}
+
+export type TranscriptionErrorCode =
+  | "missing-api-key"
+  | "unsupported-file-type"
+  | "file-too-large"
+  | "browser-upload-blocked"
+  | "provider-auth-failed"
+  | "provider-rate-limited"
+  | "provider-job-failed"
+  | "network-error"
+  | "cancelled"
+  | "normalization-failed";
+
+export interface TranscriptionErrorOptions {
+  readonly providerId?: TranscriptionProviderId;
+  readonly providerJobId?: string;
+  readonly technicalDetails?: unknown;
+  readonly originalError?: unknown;
+}
+
+export class TranscriptionError extends Error {
+  readonly code: TranscriptionErrorCode;
+  readonly providerId?: TranscriptionProviderId;
+  readonly providerJobId?: string;
+  readonly technicalDetails?: unknown;
+  readonly originalError?: unknown;
+
+  constructor(code: TranscriptionErrorCode, message: string, options: TranscriptionErrorOptions = {}) {
+    super(message);
+    this.name = "TranscriptionError";
+    this.code = code;
+    this.providerId = options.providerId;
+    this.providerJobId = options.providerJobId;
+    this.technicalDetails = options.technicalDetails;
+    this.originalError = options.originalError;
+  }
+}

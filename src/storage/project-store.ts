@@ -1,4 +1,5 @@
 import type { EditorProject, MediaAsset } from '../engine';
+import { normalizeTranscriptDocument, type TranscriptDocument } from '../transcription';
 
 const DB_NAME = 'dexter-frame-projects';
 const DB_VERSION = 1;
@@ -71,7 +72,7 @@ export async function loadProjectFromBrowser(): Promise<LoadedProject | null> {
   db.close();
 
   return {
-    project: projectRecord.project,
+    project: hydrateStoredProject(projectRecord.project),
     assets,
   };
 }
@@ -95,10 +96,72 @@ function serializeProjectForStorage(project: EditorProject): EditorProject {
     };
   }
 
+  const transcriptStorage = serializeTranscriptsForStorage(project);
+
   return {
     ...project,
     mediaAssets,
+    transcripts: transcriptStorage.transcripts,
+    transcriptOrder: transcriptStorage.transcriptOrder,
   };
+}
+
+function serializeTranscriptsForStorage(
+  project: EditorProject,
+): Pick<EditorProject, 'transcripts' | 'transcriptOrder'> {
+  const transcripts: Record<string, TranscriptDocument> = {};
+  const transcriptOrder: string[] = [];
+
+  for (const transcriptId of orderedTranscriptIds(project, project.transcripts ?? {})) {
+    const transcript = project.transcripts?.[transcriptId];
+    if (!transcript) {
+      continue;
+    }
+
+    const normalizedTranscript = normalizeTranscriptDocument(transcript);
+    transcripts[normalizedTranscript.id] = normalizedTranscript;
+    if (!transcriptOrder.includes(normalizedTranscript.id)) {
+      transcriptOrder.push(normalizedTranscript.id);
+    }
+  }
+
+  return {
+    transcripts,
+    transcriptOrder,
+  };
+}
+
+function hydrateStoredProject(project: EditorProject): EditorProject {
+  const transcripts = project.transcripts ?? {};
+
+  return {
+    ...project,
+    transcripts,
+    transcriptOrder: orderedTranscriptIds(project, transcripts),
+  };
+}
+
+function orderedTranscriptIds(
+  project: EditorProject,
+  transcripts: Readonly<Record<string, TranscriptDocument>>,
+): readonly string[] {
+  const seen = new Set<string>();
+  const transcriptOrder: string[] = [];
+
+  for (const transcriptId of project.transcriptOrder ?? Object.keys(transcripts)) {
+    if (!seen.has(transcriptId) && transcripts[transcriptId]) {
+      seen.add(transcriptId);
+      transcriptOrder.push(transcriptId);
+    }
+  }
+
+  for (const transcriptId of Object.keys(transcripts)) {
+    if (!seen.has(transcriptId)) {
+      transcriptOrder.push(transcriptId);
+    }
+  }
+
+  return transcriptOrder;
 }
 
 function mediaAssetMimeFallback(asset: MediaAsset) {

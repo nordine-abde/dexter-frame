@@ -3,6 +3,7 @@ import type {
   AddClipInput,
   AddMediaAssetInput,
   AddTimelineTrackInput,
+  AddTranscriptInput,
   ClipAudio,
   ClipCrop,
   ClipTransform,
@@ -12,6 +13,7 @@ import type {
   MediaAssetId,
   MoveClipInput,
   ProjectOperationResult,
+  ReplaceTranscriptInput,
   SelectClipsInput,
   Seconds,
   SplitClipInput,
@@ -24,6 +26,8 @@ import type {
   TrackKind,
   TrimClipInput,
 } from "./types";
+import { normalizeTranscriptDocument } from "../transcription/normalization";
+import type { TranscriptDocument, TranscriptDocumentId } from "../transcription/types";
 
 export type EngineErrorCode =
   | "asset_not_found"
@@ -32,6 +36,7 @@ export type EngineErrorCode =
   | "duplicate_id"
   | "invalid_input"
   | "locked_track"
+  | "transcript_not_found"
   | "track_kind_mismatch"
   | "track_not_found";
 
@@ -101,6 +106,8 @@ export function createProject(input: CreateProjectInput = {}): EditorProject {
     name: normalizeName(input.name, "Untitled Project"),
     mediaAssets: {},
     mediaAssetOrder: [],
+    transcripts: {},
+    transcriptOrder: [],
     timeline: {
       id: createEngineId("timeline"),
       settings,
@@ -170,6 +177,98 @@ export function addMediaAsset(
       mediaAssetOrder: [...project.mediaAssetOrder, id],
     }),
     value: asset,
+  };
+}
+
+export function addTranscript(
+  project: EditorProject,
+  input: AddTranscriptInput,
+): ProjectOperationResult<TranscriptDocument> {
+  const transcript = normalizeTranscriptForProject(project, input.transcript);
+  const transcripts = projectTranscripts(project);
+
+  if (transcripts[transcript.id]) {
+    throw new EngineError("duplicate_id", `Transcript '${transcript.id}' already exists.`);
+  }
+
+  const existingTranscriptId = findTranscriptIdForAsset(project, transcript.sourceAssetId);
+  if (existingTranscriptId !== undefined) {
+    throw new EngineError(
+      "invalid_input",
+      `Media asset '${transcript.sourceAssetId}' already has transcript '${existingTranscriptId}'.`,
+    );
+  }
+
+  return {
+    project: touchProject(project, {
+      transcripts: {
+        ...transcripts,
+        [transcript.id]: transcript,
+      },
+      transcriptOrder: [...projectTranscriptOrder(project), transcript.id],
+    }),
+    value: transcript,
+  };
+}
+
+export function replaceTranscript(
+  project: EditorProject,
+  input: ReplaceTranscriptInput,
+): ProjectOperationResult<TranscriptDocument> {
+  const transcript = normalizeTranscriptForProject(project, input.transcript);
+  const transcripts = projectTranscripts(project);
+  const existingTranscriptId =
+    input.existingTranscriptId ?? (transcripts[transcript.id] ? transcript.id : findTranscriptIdForAsset(project, transcript.sourceAssetId));
+
+  if (existingTranscriptId === undefined || transcripts[existingTranscriptId] === undefined) {
+    throw new EngineError("transcript_not_found", `Transcript for media asset '${transcript.sourceAssetId}' was not found.`);
+  }
+
+  if (existingTranscriptId !== transcript.id && transcripts[transcript.id]) {
+    throw new EngineError("duplicate_id", `Transcript '${transcript.id}' already exists.`);
+  }
+
+  const conflictingTranscriptId = findTranscriptIdForAsset(project, transcript.sourceAssetId, existingTranscriptId);
+  if (conflictingTranscriptId !== undefined) {
+    throw new EngineError(
+      "invalid_input",
+      `Media asset '${transcript.sourceAssetId}' already has transcript '${conflictingTranscriptId}'.`,
+    );
+  }
+
+  const nextTranscripts = { ...transcripts };
+  delete nextTranscripts[existingTranscriptId];
+  nextTranscripts[transcript.id] = transcript;
+
+  return {
+    project: touchProject(project, {
+      transcripts: nextTranscripts,
+      transcriptOrder: projectTranscriptOrder(project).map((transcriptId) =>
+        transcriptId === existingTranscriptId ? transcript.id : transcriptId,
+      ),
+    }),
+    value: transcript,
+  };
+}
+
+export function removeTranscript(
+  project: EditorProject,
+  transcriptId: TranscriptDocumentId,
+): ProjectOperationResult<TranscriptDocument> {
+  const transcript = projectTranscripts(project)[transcriptId];
+  if (!transcript) {
+    throw new EngineError("transcript_not_found", `Transcript '${transcriptId}' was not found.`);
+  }
+
+  const transcripts = { ...projectTranscripts(project) };
+  delete transcripts[transcriptId];
+
+  return {
+    project: touchProject(project, {
+      transcripts,
+      transcriptOrder: projectTranscriptOrder(project).filter((orderedTranscriptId) => orderedTranscriptId !== transcriptId),
+    }),
+    value: transcript,
   };
 }
 
@@ -641,12 +740,73 @@ export function getMediaAsset(project: EditorProject, assetId: MediaAssetId): Me
   return project.mediaAssets[assetId];
 }
 
+export function getTranscript(project: EditorProject, transcriptId: TranscriptDocumentId): TranscriptDocument | undefined {
+  return projectTranscripts(project)[transcriptId];
+}
+
+export function getTranscriptsForAsset(project: EditorProject, assetId: MediaAssetId): readonly TranscriptDocument[] {
+  const transcripts = projectTranscripts(project);
+
+  return projectTranscriptOrder(project)
+    .map((transcriptId) => transcripts[transcriptId])
+    .filter((transcript): transcript is TranscriptDocument => transcript !== undefined && transcript.sourceAssetId === assetId);
+}
+
 export function getTimelineClip(timeline: Timeline, clipId: TimelineClipId): TimelineClip | undefined {
   return findClip(timeline, clipId)?.clip;
 }
 
 export function getTimelineTrack(timeline: Timeline, trackId: TimelineTrackId): TimelineTrack | undefined {
   return findTrack(timeline, trackId);
+}
+
+function normalizeTranscriptForProject(project: EditorProject, transcript: TranscriptDocument): TranscriptDocument {
+  const normalized = normalizeTranscriptDocument(transcript);
+  const asset = requireAsset(project, normalized.sourceAssetId);
+
+  if (asset.kind === "image") {
+    throw new EngineError("invalid_input", `Cannot attach transcript '${normalized.id}' to image asset '${asset.id}'.`);
+  }
+
+  return normalized;
+}
+
+function findTranscriptIdForAsset(
+  project: EditorProject,
+  assetId: MediaAssetId,
+  excludedTranscriptId?: TranscriptDocumentId,
+): TranscriptDocumentId | undefined {
+  const transcripts = projectTranscripts(project);
+
+  return projectTranscriptOrder(project).find((transcriptId) => {
+    const transcript = transcripts[transcriptId];
+    return transcriptId !== excludedTranscriptId && transcript?.sourceAssetId === assetId;
+  });
+}
+
+function projectTranscripts(project: EditorProject): Readonly<Record<TranscriptDocumentId, TranscriptDocument>> {
+  return project.transcripts ?? {};
+}
+
+function projectTranscriptOrder(project: EditorProject): readonly TranscriptDocumentId[] {
+  const transcripts = projectTranscripts(project);
+  const seen = new Set<TranscriptDocumentId>();
+  const transcriptOrder: TranscriptDocumentId[] = [];
+
+  for (const transcriptId of project.transcriptOrder ?? Object.keys(transcripts)) {
+    if (!seen.has(transcriptId) && transcripts[transcriptId] !== undefined) {
+      seen.add(transcriptId);
+      transcriptOrder.push(transcriptId);
+    }
+  }
+
+  for (const transcriptId of Object.keys(transcripts)) {
+    if (!seen.has(transcriptId)) {
+      transcriptOrder.push(transcriptId);
+    }
+  }
+
+  return transcriptOrder;
 }
 
 function updateClip(

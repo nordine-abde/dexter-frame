@@ -10,6 +10,7 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
+  selectAsset: [asset: EditorAsset];
   import: [files: FileList | File[]];
   addToTimeline: [asset: EditorAsset];
 }>();
@@ -50,6 +51,7 @@ function openFiles(event: Event) {
         class="asset-card"
         :class="{ selected: asset.id === selectedAssetId }"
         type="button"
+        @click="emit('selectAsset', asset)"
         @dblclick="emit('addToTimeline', asset)"
       >
         <div class="asset-thumb">

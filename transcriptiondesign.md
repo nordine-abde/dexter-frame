@@ -1,0 +1,534 @@
+# Dexter Frame Transcription Design
+
+This document is the source of truth for the first transcription milestone in
+Dexter Frame.
+
+## Implementation Status
+
+The first transcription milestone is implemented in the browser editor.
+
+Implemented:
+
+- Provider abstraction and normalized transcript model under `src/transcription`.
+- Project-level transcript storage with browser persistence.
+- OpenAI Whisper adapter using `whisper-1`, `verbose_json`, and word plus
+  segment timestamp requests.
+- AssemblyAI adapter using upload, async transcript creation, polling, word
+  timestamps, and optional speaker labels.
+- Transcript panel with provider selection, session-only API key entry,
+  language hints, Whisper prompt, AssemblyAI diarization settings, progress,
+  errors, transcript search, source-time seeking, timeline range creation, and
+  VTT download.
+- API keys remain browser UI state and are not stored in saved projects.
+
+Known limits in the current implementation:
+
+- Large media is uploaded as the original browser `File` or `Blob`; browser-side
+  audio extraction, compression, and chunking are still future work.
+- Direct provider requests depend on each provider's current browser/CORS
+  behavior.
+- Transcript correction, transcript diffing, and manual caption editing are not
+  implemented yet.
+- Transcript-based AI edit proposals are not implemented yet; the current
+  workflow exposes reviewable transcript ranges that can be added to the
+  timeline.
+
+## Scope
+
+The first transcription implementation supports only two remote providers:
+
+- OpenAI Whisper through the OpenAI audio transcription endpoint, using
+  `whisper-1` as the initial model.
+- AssemblyAI asynchronous transcription.
+
+The implementation remains browser-only. Dexter Frame does not introduce an
+application-owned backend for this milestone. Users provide their own provider
+API keys in the browser when they choose a remote transcription provider.
+
+## Non-Goals
+
+- No local browser speech recognition in the first implementation.
+- No Web Speech API transcript engine.
+- No OpenAI non-Whisper transcription models in the first implementation.
+- No realtime microphone transcription.
+- No app-owned proxy server for provider requests.
+- No automatic LLM timeline editing without a user-reviewable transcript model.
+
+Local Whisper, Transformers.js, WebGPU, `whisper.cpp`, and other local ASR
+paths remain future research tracks, but they are explicitly outside the first
+transcription build.
+
+## Product Goals
+
+- Let users transcribe imported video or audio assets.
+- Use transcripts as the semantic foundation for AI clipping, transcript-based
+  editing, silence removal, captions, and recording-aware edit commands.
+- Keep transcript data tied to original source media time, not to the current
+  rendered timeline.
+- Make provider choice, cost, privacy, upload behavior, and feature tradeoffs
+  visible before a transcription job starts.
+- Normalize provider-specific responses into a single internal transcript model
+  so editing features do not depend on provider response shapes.
+
+## Architecture Principles
+
+- The transcription system is an engine service, not a Vue component.
+- Vue renders provider selection, settings, progress, results, errors, and
+  review controls.
+- Provider adapters own API-specific request and response handling.
+- The editor engine owns normalized transcript documents and transcript-linked
+  edit operations.
+- Long-running work runs outside high-frequency Vue reactivity. Use typed
+  progress events and abort signals.
+- Provider API keys are never committed, bundled, logged, or sent to Dexter
+  Frame infrastructure.
+
+## Provider Strategy
+
+### OpenAI Whisper
+
+Use OpenAI `whisper-1` first because it provides a stable Whisper-compatible
+cloud path and supports transcript output formats useful for an editor.
+
+Initial settings:
+
+- Provider id: `openai-whisper`
+- Model id: `whisper-1`
+- Endpoint: OpenAI audio transcriptions
+- Request shape: multipart form data
+- Output format: `verbose_json`
+- Timestamp granularity: request both `segment` and `word` timestamps when
+  supported
+- Optional language hint: ISO-639-1 code when the user chooses a known language
+- Optional prompt: short vocabulary/context hint for names, product terms, or
+  creator-specific terminology
+
+Expected strengths:
+
+- Good general-purpose transcription quality.
+- Word and segment timestamps through `verbose_json`.
+- Useful SRT/VTT compatibility if captions need a provider-generated baseline.
+- Simple request/response flow for bounded files.
+
+Known constraints:
+
+- File uploads are bounded by the OpenAI audio endpoint limits.
+- The first Whisper path is not realtime.
+- Speaker diarization is not part of the initial Whisper adapter.
+- Large source media may require browser-side audio extraction, compression, or
+  chunking before upload.
+
+### AssemblyAI
+
+Use AssemblyAI for richer transcript metadata, especially word timing and
+speaker-oriented workflows.
+
+Initial settings:
+
+- Provider id: `assemblyai`
+- Model id: provider default unless the user chooses a supported model setting
+- Flow: upload audio or provide an accessible media URL, then create an async
+  transcript job and poll until completion
+- Enable word-level timestamps
+- Enable speaker labels when the user requests diarization
+- Enable language detection when the user does not provide a language
+- Store utterances when returned so speaker turns can be reconstructed
+
+Expected strengths:
+
+- Word-level timestamps.
+- Speaker diarization and speaker turns.
+- Async job flow that is suitable for longer media.
+- Rich metadata that can feed clipping, silence detection, captions, and
+  transcript review.
+
+Known constraints:
+
+- Audio leaves the browser and is processed by AssemblyAI.
+- Direct browser usage must be validated against current provider CORS and
+  upload behavior. If direct browser calls are blocked, this creates a product
+  decision because the initial architecture does not include a Dexter Frame
+  backend.
+- Async polling and upload progress need clear UI feedback.
+
+## Browser-Only Credential Model
+
+Users provide API keys in the browser. This is a conscious tradeoff of the
+no-backend architecture.
+
+Requirements:
+
+- Keys must never be hardcoded.
+- Keys must never be logged.
+- Keys must never be stored in exported project files.
+- The UI must clearly state that remote provider transcription sends audio to
+  the selected provider.
+- The user should be able to choose temporary session-only keys.
+- Persistent local key storage can be offered later, but must be explicit and
+  reversible.
+- Any provider SDK that warns about browser-side use should be evaluated before
+  adoption. Direct `fetch` adapters may be preferable to avoid bundling broad
+  SDK behavior into the editor.
+
+## Capability Model
+
+Each provider adapter exposes capabilities before a job starts:
+
+```ts
+export interface TranscriptionProviderCapabilities {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: 'remote';
+  readonly requiresApiKey: true;
+  readonly audioLeavesBrowser: true;
+  readonly supportsWordTimestamps: boolean;
+  readonly supportsSegmentTimestamps: boolean;
+  readonly supportsSpeakerDiarization: boolean;
+  readonly supportsLanguageDetection: boolean;
+  readonly supportsLanguageHint: boolean;
+  readonly supportsPrompt: boolean;
+  readonly supportsAsyncJobs: boolean;
+  readonly supportsCancellation: boolean;
+  readonly maxUploadBytes?: number;
+  readonly supportedInputMimeTypes?: readonly string[];
+}
+```
+
+Initial capability expectations:
+
+| Capability | OpenAI Whisper | AssemblyAI |
+| --- | --- | --- |
+| Word timestamps | Yes | Yes |
+| Segment timestamps | Yes | Yes, normalized from utterances or words |
+| Speaker diarization | No for first adapter | Yes |
+| Language hint | Yes | Yes when supported by selected settings |
+| Language detection | Limited/provider dependent | Yes |
+| Prompt/context hint | Yes | No initial requirement |
+| Async job polling | No | Yes |
+| Realtime | No | No initial requirement |
+
+## Internal Transcript Model
+
+All provider responses normalize into one model. Internal times are stored in
+seconds as numbers.
+
+```ts
+export interface TranscriptDocument {
+  readonly id: string;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly sourceDuration: number;
+  readonly providerId: 'openai-whisper' | 'assemblyai';
+  readonly modelId: string;
+  readonly language?: string;
+  readonly detectedLanguage?: string;
+  readonly createdAt: string;
+  readonly status: 'completed' | 'partial' | 'failed';
+  readonly text: string;
+  readonly segments: readonly TranscriptSegment[];
+  readonly words: readonly TranscriptWord[];
+  readonly speakers: readonly TranscriptSpeaker[];
+  readonly warnings: readonly TranscriptWarning[];
+  readonly sourceChunks: readonly TranscriptSourceChunk[];
+}
+
+export interface TranscriptSegment {
+  readonly id: string;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+  readonly speakerId?: string;
+  readonly confidence?: number;
+  readonly wordIds: readonly string[];
+}
+
+export interface TranscriptWord {
+  readonly id: string;
+  readonly segmentId?: string;
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+  readonly normalizedText: string;
+  readonly speakerId?: string;
+  readonly confidence?: number;
+}
+
+export interface TranscriptSpeaker {
+  readonly id: string;
+  readonly label: string;
+}
+
+export interface TranscriptWarning {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface TranscriptSourceChunk {
+  readonly id: string;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly providerJobId?: string;
+}
+```
+
+Normalization rules:
+
+- Preserve original provider text where possible.
+- Generate stable ids for segments and words.
+- Store all transcript times relative to the original source asset.
+- Convert provider millisecond timestamps to seconds.
+- Trim impossible negative times.
+- Clamp transcript times to source duration when duration is known.
+- Preserve confidence only when the provider returns it.
+- Preserve speaker labels only when the provider returns them.
+- Store provider-specific raw responses only in a debug-only optional field if
+  needed; do not make the editor depend on raw provider data.
+
+## Source-Time Contract
+
+Transcription is attached to source media assets, not timeline clips.
+
+Example:
+
+- Source video `asset-123` is 40 minutes long.
+- The user places 10 seconds from source time `120.0` to `130.0` on the
+  timeline.
+- Transcript words from `asset-123` whose source times overlap `120.0-130.0`
+  become visible for that clip.
+
+This keeps transcript-based editing stable when the timeline changes.
+
+## Job Lifecycle
+
+The engine should expose a transcription job lifecycle:
+
+```ts
+export type TranscriptionJobPhase =
+  | 'validating'
+  | 'extracting-audio'
+  | 'uploading'
+  | 'queued'
+  | 'transcribing'
+  | 'polling'
+  | 'normalizing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+```
+
+Progress events:
+
+```ts
+export interface TranscriptionProgress {
+  readonly jobId: string;
+  readonly phase: TranscriptionJobPhase;
+  readonly progress: number;
+  readonly message?: string;
+  readonly uploadedBytes?: number;
+  readonly totalBytes?: number;
+  readonly providerJobId?: string;
+}
+```
+
+Abort behavior:
+
+- The UI must be able to cancel local preparation and upload.
+- AssemblyAI provider jobs may continue server-side if the provider does not
+  support hard cancellation through the browser path.
+- Cancelled jobs should not mutate the project transcript state.
+
+## Audio Preparation
+
+Initial implementation can upload the original browser `File` or `Blob` when it
+is supported by the selected provider and within provider limits.
+
+When the source file is too large or not accepted:
+
+- Extract or render an audio-only file in the browser.
+- Prefer mono speech-oriented audio for transcription jobs.
+- Preserve a chunk offset map so transcript timestamps can be converted back to
+  source media time.
+- Keep audio preparation off the Vue render path.
+
+Chunking requirements:
+
+- Chunk by source time, not timeline time.
+- Preserve `sourceStart` and `sourceEnd` for each chunk.
+- Add a small overlap between chunks only if needed for word boundary quality.
+- De-duplicate overlapping words during merge.
+- Retain provider job ids per chunk for debugging and retry.
+
+## Provider Adapters
+
+Provider adapters should implement this shape:
+
+```ts
+export interface TranscriptionProvider {
+  readonly capabilities: TranscriptionProviderCapabilities;
+
+  transcribe(
+    request: TranscriptionRequest,
+    options?: TranscriptionProviderOptions,
+  ): Promise<TranscriptDocument>;
+}
+
+export interface TranscriptionRequest {
+  readonly jobId: string;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly sourceDuration: number;
+  readonly file: File | Blob;
+  readonly apiKey: string;
+  readonly language?: string;
+  readonly prompt?: string;
+  readonly speakerDiarization?: boolean;
+  readonly expectedSpeakers?: number;
+}
+
+export interface TranscriptionProviderOptions {
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: TranscriptionProgress) => void;
+}
+```
+
+The engine should call providers through a registry:
+
+```ts
+export const transcriptionProviders = {
+  'openai-whisper': openAIWhisperTranscriptionProvider,
+  assemblyai: assemblyAITranscriptionProvider,
+} as const;
+```
+
+## UI Requirements
+
+Initial UI surfaces:
+
+- A transcript panel or side panel entry per selected media asset.
+- Provider selector: `OpenAI Whisper` or `AssemblyAI`.
+- API key input for the selected provider.
+- Language selector with `Auto` plus common language codes.
+- Optional prompt/context field for Whisper.
+- Speaker diarization toggle for AssemblyAI.
+- Transcription progress state with phase-specific text.
+- Error state with retry.
+- Completed transcript view with searchable text.
+- Word or phrase selection that can seek the preview to source/timeline time.
+
+Provider disclosure:
+
+- OpenAI Whisper: "Audio is sent to OpenAI using your browser-provided API key."
+- AssemblyAI: "Audio is uploaded to AssemblyAI using your browser-provided API
+  key."
+- Both: "Dexter Frame does not run a server for this request."
+
+## Editing Integration
+
+The first transcript-powered editor operations should be built on the normalized
+model:
+
+- Click a transcript segment to seek.
+- Select transcript text and create a timeline range from matching source word
+  times.
+- Search transcript text across source assets.
+- Generate captions from transcript segments.
+- Detect silence from gaps between words and propose cuts.
+- Use speaker labels from AssemblyAI to filter or isolate speakers.
+
+AI-generated edits must be proposals before they mutate the timeline.
+
+## Storage
+
+Transcript documents should be stored with project data in browser-local
+storage.
+
+Requirements:
+
+- Store normalized transcript documents.
+- Do not store provider API keys.
+- Store enough provider metadata to know how the transcript was generated.
+- Allow replacing a transcript for an asset.
+- Allow deleting transcripts independently from media assets.
+- Preserve transcript ids so future caption and edit proposals can reference
+  them.
+
+## Error Handling
+
+Normalize provider and browser errors into user-facing codes:
+
+- `missing-api-key`
+- `unsupported-file-type`
+- `file-too-large`
+- `browser-upload-blocked`
+- `provider-auth-failed`
+- `provider-rate-limited`
+- `provider-job-failed`
+- `network-error`
+- `cancelled`
+- `normalization-failed`
+
+Errors should preserve technical details for developer debugging without
+showing raw secrets or full provider payloads in the UI.
+
+## Testing Requirements
+
+Unit tests:
+
+- Normalize OpenAI Whisper `verbose_json` into `TranscriptDocument`.
+- Normalize AssemblyAI words and utterances into `TranscriptDocument`.
+- Convert millisecond provider timestamps to seconds.
+- Merge chunked transcripts with offsets.
+- Remove duplicate words from overlapped chunks.
+- Preserve speaker ids where available.
+- Reject invalid provider responses with useful errors.
+
+Integration tests:
+
+- Mock provider fetch calls.
+- Verify progress event ordering.
+- Verify abort behavior.
+- Verify API keys are passed only in provider request headers and never stored
+  in project snapshots.
+
+Manual browser tests:
+
+- Transcribe `video-test.mp4` with mocked provider responses.
+- Import transcript, search text, seek from transcript, and create a clip range.
+- Verify refresh/reload keeps transcript data but not API keys.
+
+## Implementation Milestones
+
+1. Define transcript model and provider interfaces.
+2. Add transcript storage to project persistence without API keys.
+3. Add mock transcription provider for UI and engine tests.
+4. Implement OpenAI Whisper adapter.
+5. Implement AssemblyAI adapter.
+6. Add provider settings UI.
+7. Add transcript result panel with search and seek.
+8. Add text-range-to-timeline-range operation.
+9. Add caption generation from transcript segments.
+10. Add silence-gap detection from word timestamps.
+
+## Open Questions
+
+- Should persistent API keys be allowed, or should the first UI be session-only?
+- Which browser audio extraction path should be used first for oversized files:
+  Web Audio render, WebCodecs demux/decode, or a lazy-loaded media utility?
+- How should transcript correction work in the UI?
+- Should captions reference transcript segments directly or copy text into
+  independent caption clips?
+- What is the minimum transcript precision required for acceptable cut points:
+  word-level only, or word-level plus silence padding controls?
+- If a provider blocks direct browser calls, do we defer that provider, require
+  user-supplied proxy configuration, or reconsider the no-backend constraint?
+
+## Reference Links
+
+- OpenAI speech-to-text guide:
+  https://developers.openai.com/api/docs/guides/speech-to-text
+- OpenAI audio transcriptions reference:
+  https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create
+- AssemblyAI speech-to-text documentation:
+  https://www.assemblyai.com/docs/speech-to-text
+- AssemblyAI speaker diarization:
+  https://www.assemblyai.com/docs/speech-to-text/speaker-diarization
