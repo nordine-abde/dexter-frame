@@ -146,9 +146,9 @@ integrations should not require an application backend.
 - AI clipping: extract multiple short-form candidates from long-form source
   material. The first implementation should use transcript-backed AI proposals
   with one or more source ranges per candidate, let users inspect and seek those
-  ranges, and append selected candidates to the timeline as editable clips.
-  Batch export of each candidate as a separate video is a later exporter
-  milestone.
+  ranges, append selected candidates to the timeline as editable clips, and
+  export one candidate or all candidates as separate rendered video files from a
+  dedicated Clips workspace.
 - Transcript-based editing: use granular speech transcription as the main
   semantic index for spoken-word video.
 - Transcript highlighting: let users drag across words like a highlighter,

@@ -46,11 +46,12 @@ Known limits in the current implementation:
   Chat Completions-compatible request. The proposal output resolves to normal
   transcript selections so users can review, preview, and apply the rough cut
   through the existing pre-edit workflow.
-- AI clipping proposals are implemented in the transcription workspace through a
+- AI clipping proposals are implemented in a dedicated Clips workspace through a
   browser-side Chat Completions-compatible request. The selected completed
   transcript drives multiple short-form candidates; each candidate exposes
-  seekable source ranges and can be appended as editable timeline clips on the
-  source asset's primary video or audio track. Batch export is deferred.
+  seekable source ranges, can be appended as editable timeline clips on the
+  source asset's primary video or audio track, and can be exported individually
+  or as a sequential batch of separate rendered files.
 - Generated caption tracks are implemented as non-editable project data. Users
   can generate or replace captions from a transcript, see caption cues in the
   timeline, preview active captions over video, download VTT/SRT sidecars, and
@@ -664,11 +665,14 @@ Validation follows the AI editing rules:
 - Keep range labels based on transcript text; model reasons are metadata and
   may be displayed separately.
 
-The first UI milestone lives in the transcription workspace. Users can generate
-clip candidates, inspect titles/summaries/reasons, seek each source range, and
-append one candidate or all candidates to the timeline as editable clips on the
-source asset's primary video or audio track. Batch exporting each candidate as a
-separate rendered file is a later exporter feature.
+The first UI milestone lives in a dedicated Clips workspace beside the
+transcription workspace. Users can generate clip candidates, inspect
+titles/summaries/reasons, seek each source range, append one candidate or all
+candidates to the timeline as editable clips on the source asset's primary video
+or audio track, and export one candidate or all candidates as separate rendered
+files. Candidate exports reuse the normal project exporters by rendering a
+temporary transcript-backed project for each candidate, and batch export runs
+sequentially so each candidate produces its own downloadable result.
 
 ## Captions And Subtitles
 

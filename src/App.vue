@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, ref } from 'vue';
 
 import ExportDialog from './components/ExportDialog.vue';
+import ClipsPanel from './components/ClipsPanel.vue';
 import InspectorPanel from './components/InspectorPanel.vue';
 import MediaPool from './components/MediaPool.vue';
 import PreviewMonitor from './components/PreviewMonitor.vue';
@@ -18,6 +19,7 @@ import {
 } from './ai-editing';
 import {
   AiClippingError,
+  buildAiClipExportProject,
   createChatCompletionsAiClipProposal,
   type AiClipResolvedCandidate,
   type AiClipResolvedRange,
@@ -89,7 +91,7 @@ const AI_CLIP_CANDIDATE_GAP_SECONDS = 0.75;
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
-type WorkspaceId = 'projects' | 'editor' | 'transcription';
+type WorkspaceId = 'projects' | 'editor' | 'transcription' | 'clips';
 type CaptionDownloadFormat = 'vtt' | 'srt';
 
 interface TranscriptSelectionDraft {
@@ -138,6 +140,18 @@ interface ExportFpsOption {
 interface ExportBitrateOption {
   readonly value: number;
   readonly label: string;
+}
+
+interface AiClipExportResultView {
+  readonly candidateId: string;
+  readonly title: string;
+  readonly downloadName: string;
+  readonly url: string;
+  readonly size: number;
+  readonly duration: number;
+  readonly width: number;
+  readonly height: number;
+  readonly audioIncluded: boolean;
 }
 
 const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
@@ -262,6 +276,19 @@ const aiClipPrompt = ref('Find the strongest standalone short-form clips. Priori
 const aiClipProposal = ref<AiClipValidatedProposal | null>(null);
 const aiClipError = ref<string | null>(null);
 const aiClipController = ref<AbortController | null>(null);
+const aiClipExportSettings = ref<ExportSettings>({
+  format: 'webm-draft',
+  sizePreset: 'vertical-1080',
+  quality: 'draft',
+  fps: 30,
+  bitrate: EXPORT_QUALITY_BITRATES.draft,
+});
+const aiClipExportController = ref<AbortController | null>(null);
+const aiClipExportProgress = ref(0);
+const aiClipExportPhase = ref('Ready');
+const aiClipExportError = ref<string | null>(null);
+const aiClipExportResults = ref<AiClipExportResultView[]>([]);
+const aiClipExportCandidateId = ref<string | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -383,6 +410,7 @@ const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcript
 const isTranscribing = computed(() => transcriptionController.value !== null);
 const isAiEditing = computed(() => aiEditController.value !== null);
 const isAiClipping = computed(() => aiClipController.value !== null);
+const isAiClipExporting = computed(() => aiClipExportController.value !== null);
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -516,6 +544,16 @@ const selectedExportFormat = computed(
 );
 const selectedExportSize = computed(() => {
   const preset = EXPORT_SIZE_OPTIONS.find((option) => option.id === exportSettings.value.sizePreset) ?? EXPORT_SIZE_OPTIONS[0];
+  return {
+    width: preset.width ?? timeline.value.settings.width,
+    height: preset.height ?? timeline.value.settings.height,
+  };
+});
+const selectedAiClipExportFormat = computed(
+  () => EXPORT_FORMAT_OPTIONS.find((option) => option.id === aiClipExportSettings.value.format) ?? EXPORT_FORMAT_OPTIONS[0],
+);
+const selectedAiClipExportSize = computed(() => {
+  const preset = EXPORT_SIZE_OPTIONS.find((option) => option.id === aiClipExportSettings.value.sizePreset) ?? EXPORT_SIZE_OPTIONS[0];
   return {
     width: preset.width ?? timeline.value.settings.width,
     height: preset.height ?? timeline.value.settings.height,
@@ -913,6 +951,30 @@ function updateExportSettings(settings: ExportSettings) {
   }
 }
 
+function updateAiClipExportSettings(settings: ExportSettings) {
+  const previousSettings = aiClipExportSettings.value;
+  aiClipExportSettings.value =
+    settings.format !== previousSettings.format
+      ? {
+          ...settings,
+          quality: settings.format === 'mp4-high-quality' ? 'high' : 'draft',
+          fps: 30,
+          bitrate:
+            settings.format === 'mp4-high-quality'
+              ? EXPORT_QUALITY_BITRATES.high
+              : EXPORT_QUALITY_BITRATES.draft,
+        }
+      : settings.quality === previousSettings.quality
+        ? settings
+        : {
+            ...settings,
+            bitrate: EXPORT_QUALITY_BITRATES[settings.quality],
+          };
+  if (!isAiClipExporting.value) {
+    resetAiClipExportProgress();
+  }
+}
+
 async function startExport() {
   if (isExporting.value || snapshot.value.duration <= 0) {
     return;
@@ -1256,6 +1318,7 @@ async function startAiClipProposal() {
 
   aiClipError.value = null;
   aiClipProposal.value = null;
+  clearAiClipExportResults();
   const controller = new AbortController();
   aiClipController.value = controller;
   updatePlaybackState(false);
@@ -1294,6 +1357,7 @@ function cancelAiClipProposal() {
 function clearAiClipProposal() {
   aiClipProposal.value = null;
   aiClipError.value = null;
+  clearAiClipExportResults();
 }
 
 function addAiClipCandidateToTimeline(candidateId: string) {
@@ -1312,6 +1376,114 @@ function addAllAiClipCandidatesToTimeline() {
   }
 
   addAiClipCandidatesToTimeline(candidates);
+}
+
+async function startAiClipCandidateExport(candidateId: string) {
+  const candidate = aiClipProposal.value?.clips.find((clip) => clip.id === candidateId);
+  if (candidate) {
+    await exportAiClipCandidates([candidate]);
+  }
+}
+
+async function startAllAiClipCandidateExports() {
+  const candidates = aiClipProposal.value?.clips ?? [];
+  if (candidates.length > 0) {
+    await exportAiClipCandidates(candidates);
+  }
+}
+
+async function exportAiClipCandidates(candidates: readonly AiClipResolvedCandidate[]) {
+  if (isAiClipExporting.value) {
+    return;
+  }
+
+  const transcript = selectedTranscript.value;
+  const asset = selectedTranscriptionAsset.value;
+  if (!transcript || !asset || asset.kind === 'image') {
+    aiClipExportError.value = 'Select a transcribed video or audio asset before exporting AI clips.';
+    return;
+  }
+  if (transcript.status !== 'completed') {
+    aiClipExportError.value = 'Wait for the selected transcript to finish before exporting AI clips.';
+    return;
+  }
+
+  clearAiClipExportResults();
+  resetAiClipExportProgress();
+  updatePlaybackState(false);
+  timelineAudio.stop();
+  stopTransportClock();
+
+  const controller = new AbortController();
+  aiClipExportController.value = controller;
+  const exportDimensions = selectedAiClipExportSize.value;
+  const exportFormat = selectedAiClipExportFormat.value;
+  const generatedAt = new Date().toISOString();
+
+  try {
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      aiClipExportCandidateId.value = candidate.id;
+      aiClipExportPhase.value = `Preparing ${candidate.title}`;
+
+      const exportProject = buildAiClipExportProject({
+        project: project.value,
+        source: asset.id,
+        transcriptId: transcript.id,
+        candidate,
+        generatedAt,
+      });
+
+      const result = await exportFormat.exporter.export(exportProject.project, {
+        width: exportDimensions.width,
+        height: exportDimensions.height,
+        fps: aiClipExportSettings.value.fps,
+        bitrate: aiClipExportSettings.value.bitrate,
+        videoBitrate: aiClipExportSettings.value.bitrate,
+        mimeType: exportFormat.mimeType,
+        signal: controller.signal,
+        onProgress: (progress) => updateAiClipExportProgress(progress, index, candidates.length, candidate.title),
+      });
+
+      const url = URL.createObjectURL(result.blob);
+      aiClipExportResults.value = [
+        ...aiClipExportResults.value,
+        {
+          candidateId: candidate.id,
+          title: candidate.title,
+          downloadName: `${exportProject.filenameStem}.${exportFormat.extension}`,
+          url,
+          size: result.blob.size,
+          duration: result.duration,
+          width: result.width,
+          height: result.height,
+          audioIncluded: result.audioIncluded,
+        },
+      ];
+      aiClipExportProgress.value = (index + 1) / candidates.length;
+      aiClipExportPhase.value = `Finished ${index + 1}/${candidates.length}`;
+    }
+
+    aiClipExportProgress.value = 1;
+    aiClipExportPhase.value = 'Ready';
+    projectStatus.value = `Exported ${candidates.length} AI clip${candidates.length === 1 ? '' : 's'}`;
+  } catch (error) {
+    aiClipExportError.value = error instanceof DOMException && error.name === 'AbortError' ? 'AI clip export cancelled.' : errorMessage(error);
+    aiClipExportPhase.value = 'Stopped';
+  } finally {
+    aiClipExportController.value = null;
+    aiClipExportCandidateId.value = null;
+  }
+}
+
+function cancelAiClipExport() {
+  aiClipExportController.value?.abort();
+}
+
+function updateAiClipExportProgress(progress: ProjectExportProgress, candidateIndex: number, candidateCount: number, candidateTitle: string) {
+  aiClipExportProgress.value = clamp((candidateIndex + progress.progress) / candidateCount, 0, 1);
+  const phase = progress.phase === 'finalizing' ? 'Finalizing' : progress.phase === 'preparing' ? 'Preparing' : `Rendering ${progress.frame}/${progress.totalFrames}`;
+  aiClipExportPhase.value = `${phase} ${candidateIndex + 1}/${candidateCount}: ${candidateTitle}`;
 }
 
 function addAiClipCandidatesToTimeline(candidates: readonly AiClipResolvedCandidate[]) {
@@ -1627,6 +1799,12 @@ function revokeExportUrl() {
   }
 }
 
+function revokeAiClipExportUrls() {
+  for (const result of aiClipExportResults.value) {
+    URL.revokeObjectURL(result.url);
+  }
+}
+
 function resetExportResult() {
   revokeExportUrl();
   exportProgress.value = 0;
@@ -1634,6 +1812,19 @@ function resetExportResult() {
   exportError.value = null;
   exportSize.value = 0;
   exportAudioIncluded.value = false;
+}
+
+function resetAiClipExportProgress() {
+  aiClipExportProgress.value = 0;
+  aiClipExportPhase.value = 'Ready';
+  aiClipExportError.value = null;
+  aiClipExportCandidateId.value = null;
+}
+
+function clearAiClipExportResults() {
+  revokeAiClipExportUrls();
+  aiClipExportResults.value = [];
+  resetAiClipExportProgress();
 }
 
 function isDirtyProjectOperation(operation: EditorOperationName) {
@@ -2089,7 +2280,9 @@ onBeforeUnmount(() => {
   cancelTranscription();
   cancelAiEditProposal();
   cancelAiClipProposal();
+  cancelAiClipExport();
   revokeExportUrl();
+  revokeAiClipExportUrls();
   timelineAudio.destroy();
   for (const url of objectUrls) {
     URL.revokeObjectURL(url);
@@ -2166,7 +2359,7 @@ onBeforeUnmount(() => {
         />
       </div>
 
-      <div v-else class="workspace-top transcription-workspace-top">
+      <div v-else-if="activeWorkspace === 'transcription'" class="workspace-top transcription-workspace-top">
         <MediaPool
           :assets="assets"
           :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
@@ -2203,10 +2396,6 @@ onBeforeUnmount(() => {
           :ai-edit-proposal="aiEditProposal"
           :is-ai-editing="isAiEditing"
           :ai-edit-error="aiEditError"
-          :ai-clip-prompt="aiClipPrompt"
-          :ai-clip-proposal="aiClipProposal"
-          :is-ai-clipping="isAiClipping"
-          :ai-clip-error="aiClipError"
           @update:provider-id="updateTranscriptionProvider"
           @update:api-key="updateTranscriptionApiKey"
           @update:language="transcriptionLanguage = $event"
@@ -2236,15 +2425,77 @@ onBeforeUnmount(() => {
           @cancel-ai-edit="cancelAiEditProposal"
           @use-ai-edit-proposal="useAiEditProposal"
           @clear-ai-edit-proposal="clearAiEditProposal"
+          @generate-captions="generateSelectedCaptionTrack"
+          @remove-captions="removeSelectedCaptionTrack"
+          @download-captions="downloadTranscriptCaptions"
+        />
+
+        <PreviewMonitor
+          :layers="activeVisualLayers"
+          :active-captions="activeCaptionCues"
+          :current-timecode="currentTimecode"
+          :total-timecode="totalTimecode"
+          :is-playing="isPlaying"
+          :can-play="canPlayTimeline"
+          @seek-source="updateFromPreview"
+          @playback-change="updatePlaybackState"
+        />
+      </div>
+
+      <div v-else class="workspace-top clips-workspace-top">
+        <MediaPool
+          :assets="assets"
+          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
+          @select-asset="selectMediaAsset"
+          @import="importFiles"
+          @add-to-timeline="addClipForAsset"
+        />
+
+        <ClipsPanel
+          :asset="selectedTranscriptionAsset"
+          :transcript="selectedTranscript"
+          :ai-edit-base-url="aiEditBaseUrl"
+          :ai-edit-model="aiEditModel"
+          :ai-edit-api-key="aiEditApiKey"
+          :ai-clip-prompt="aiClipPrompt"
+          :ai-edit-temperature="normalizedAiEditTemperature"
+          :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+          :ai-edit-json-mode="aiEditJsonMode"
+          :ai-clip-proposal="aiClipProposal"
+          :is-ai-clipping="isAiClipping"
+          :ai-clip-error="aiClipError"
+          :export-settings="aiClipExportSettings"
+          :export-format-options="EXPORT_FORMAT_OPTIONS"
+          :export-size-options="EXPORT_SIZE_OPTIONS"
+          :export-quality-options="EXPORT_QUALITY_OPTIONS"
+          :export-fps-options="EXPORT_FPS_OPTIONS"
+          :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
+          :export-resolved-width="selectedAiClipExportSize.width"
+          :export-resolved-height="selectedAiClipExportSize.height"
+          :is-exporting="isAiClipExporting"
+          :export-progress="aiClipExportProgress"
+          :export-phase="aiClipExportPhase"
+          :export-error="aiClipExportError"
+          :export-results="aiClipExportResults"
+          :export-candidate-id="aiClipExportCandidateId"
+          @update:ai-edit-base-url="aiEditBaseUrl = $event"
+          @update:ai-edit-model="aiEditModel = $event"
+          @update:ai-edit-api-key="aiEditApiKey = $event"
           @update:ai-clip-prompt="aiClipPrompt = $event"
+          @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+          @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+          @update:ai-edit-json-mode="aiEditJsonMode = $event"
+          @update:export-settings="updateAiClipExportSettings"
           @start-ai-clip="startAiClipProposal"
           @cancel-ai-clip="cancelAiClipProposal"
           @clear-ai-clip-proposal="clearAiClipProposal"
           @add-ai-clip-candidate="addAiClipCandidateToTimeline"
           @add-all-ai-clip-candidates="addAllAiClipCandidatesToTimeline"
-          @generate-captions="generateSelectedCaptionTrack"
-          @remove-captions="removeSelectedCaptionTrack"
-          @download-captions="downloadTranscriptCaptions"
+          @export-ai-clip-candidate="startAiClipCandidateExport"
+          @export-all-ai-clip-candidates="startAllAiClipCandidateExports"
+          @cancel-ai-clip-export="cancelAiClipExport"
+          @clear-ai-clip-export-results="clearAiClipExportResults"
+          @seek="seekTranscriptSource"
         />
 
         <PreviewMonitor
