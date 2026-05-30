@@ -12,6 +12,14 @@ import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
 import TranscriptionPanel from './components/TranscriptionPanel.vue';
 import {
+  serializeCaptionTrackToSrt,
+  serializeCaptionTrackToWebVtt,
+  serializeTranscriptDocumentToSrt,
+  serializeTranscriptDocumentToWebVtt,
+} from './captions';
+import {
+  type CaptionTrack,
+  type CaptionTrackId,
   EditorEngine,
   type EditorOperationName,
   type EditorSnapshot,
@@ -43,7 +51,15 @@ import {
   type TranscriptionProviderCapabilities,
   type TranscriptionProviderId,
 } from './transcription';
-import type { EditorAsset, EditorClip, EditorTrack, TimelineSourceHighlight, TransformState } from './types/editor';
+import type {
+  EditorAsset,
+  EditorCaptionTrack,
+  EditorClip,
+  EditorTrack,
+  PreviewCaption,
+  TimelineSourceHighlight,
+  TransformState,
+} from './types/editor';
 import { formatTimecode, framesToSeconds, secondsToFrames } from './utils/timecode';
 
 const FPS = 30;
@@ -58,6 +74,7 @@ type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
 type WorkspaceId = 'projects' | 'editor' | 'transcription';
+type CaptionDownloadFormat = 'vtt' | 'srt';
 
 interface TranscriptSelectionDraft {
   readonly transcriptId: string;
@@ -160,6 +177,8 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'transcript-selection:add',
   'transcript-selection:remove',
   'transcript-selection:clear',
+  'caption-track:replace',
+  'caption-track:remove',
   'track:add',
   'clip:add',
   'clip:remove',
@@ -255,6 +274,15 @@ const assets = computed<EditorAsset[]>(() =>
 );
 
 const tracks = computed<EditorTrack[]>(() => timeline.value.tracks.map(toViewTrack));
+const captionTracks = computed<EditorCaptionTrack[]>(() => {
+  const tracksById = project.value.captionTracks ?? {};
+  const orderedIds = project.value.captionTrackOrder ?? Object.keys(tracksById);
+
+  return orderedIds
+    .map((trackId) => tracksById[trackId])
+    .filter((track): track is CaptionTrack => Boolean(track))
+    .map(toViewCaptionTrack);
+});
 
 const currentFrame = computed(() => secondsToFrames(playheadTime.value, fps.value));
 const totalFrames = computed(() => Math.max(secondsToFrames(snapshot.value.duration, fps.value), secondsToFrames(30, fps.value)));
@@ -285,6 +313,23 @@ const selectedTranscript = computed(() => {
     (project.value.transcriptOrder ?? [])
       .map((transcriptId) => transcripts[transcriptId])
       .find((transcript): transcript is TranscriptDocument => Boolean(transcript && transcript.sourceAssetId === assetId)) ?? null
+  );
+});
+const selectedCaptionTrack = computed<CaptionTrack | null>(() => {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return null;
+  }
+
+  const tracksById = project.value.captionTracks ?? {};
+  const orderedIds = project.value.captionTrackOrder ?? Object.keys(tracksById);
+  return (
+    orderedIds
+      .map((trackId) => tracksById[trackId])
+      .find(
+        (track): track is CaptionTrack =>
+          Boolean(track && track.editable === false && track.source?.transcriptId === transcript.id && track.source.sourceAssetId === transcript.sourceAssetId),
+      ) ?? null
   );
 });
 const selectedTranscriptSelections = computed<TranscriptSelectionRange[]>(() => {
@@ -327,6 +372,35 @@ const activeVisualLayers = computed(() => {
 
   const bridgedTime = previewBoundaryBridgeTime(playheadTime.value);
   return bridgedTime === null ? layers : visualLayersAt(bridgedTime);
+});
+
+const activeCaptionCues = computed<PreviewCaption[]>(() => {
+  const time = playheadTime.value;
+  const tracksById = project.value.captionTracks ?? {};
+  const orderedIds = project.value.captionTrackOrder ?? Object.keys(tracksById);
+  const captions: PreviewCaption[] = [];
+
+  for (const trackId of orderedIds) {
+    const track = tracksById[trackId];
+    if (!track || track.hidden) {
+      continue;
+    }
+
+    for (const cue of track.cues) {
+      if (cue.hidden || cue.start > time || cue.end <= time || !cue.text.trim()) {
+        continue;
+      }
+
+      captions.push({
+        id: `${track.id}:${cue.id}`,
+        trackId: track.id,
+        trackName: track.name,
+        text: cue.text,
+      });
+    }
+  }
+
+  return captions;
 });
 
 function visualLayersAt(time: number) {
@@ -1163,17 +1237,62 @@ function addTranscriptRangeToTimeline(payload: { assetId: string; start: number;
   selectedMediaAssetId.value = asset.id;
 }
 
-function downloadTranscriptCaptions() {
+function generateSelectedCaptionTrack() {
   const transcript = selectedTranscript.value;
   if (!transcript) {
     return;
   }
 
-  const blob = new Blob([transcriptToVtt(transcript)], { type: 'text/vtt;charset=utf-8' });
+  const replacing = selectedCaptionTrack.value !== null;
+  try {
+    const track = engine.generateCaptionTrackFromTranscript({ transcriptId: transcript.id });
+    projectStatus.value = `${replacing ? 'Replaced' : 'Generated'} ${track.cues.length} caption cues`;
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+function removeSelectedCaptionTrack(captionTrackId?: CaptionTrackId) {
+  const trackId = captionTrackId ?? selectedCaptionTrack.value?.id;
+  if (!trackId) {
+    return;
+  }
+
+  try {
+    engine.removeCaptionTrack(trackId);
+    projectStatus.value = 'Caption track removed';
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+function downloadTranscriptCaptions(format: CaptionDownloadFormat) {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  const track = selectedCaptionTrack.value;
+  const body =
+    format === 'vtt'
+      ? track
+        ? serializeCaptionTrackToWebVtt(track)
+        : serializeTranscriptDocumentToWebVtt(transcript)
+      : track
+        ? serializeCaptionTrackToSrt(track)
+        : serializeTranscriptDocumentToSrt(transcript);
+  const mimeType = format === 'vtt' ? 'text/vtt;charset=utf-8' : 'application/x-subrip;charset=utf-8';
+  const stem = safeFileStem(track?.name ?? transcript.sourceAssetName);
+  downloadTextFile(`${stem}.${format}`, mimeType, body);
+  projectStatus.value = `${format.toUpperCase()} captions downloaded`;
+}
+
+function downloadTextFile(downloadName: string, mimeType: string, body: string) {
+  const blob = new Blob([body], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${safeFileStem(transcript.sourceAssetName)}.vtt`;
+  link.download = downloadName;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
@@ -1432,26 +1551,6 @@ function findTimelineTimeForSource(assetId: string, sourceTime: number) {
   return null;
 }
 
-function transcriptToVtt(transcript: TranscriptDocument) {
-  const lines = ['WEBVTT', ''];
-  transcript.segments.forEach((segment, index) => {
-    lines.push(String(index + 1));
-    lines.push(`${formatVttTimestamp(segment.start)} --> ${formatVttTimestamp(segment.end)}`);
-    lines.push(segment.text);
-    lines.push('');
-  });
-  return lines.join('\n');
-}
-
-function formatVttTimestamp(seconds: number) {
-  const safeSeconds = Math.max(0, seconds);
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const wholeSeconds = Math.floor(safeSeconds % 60);
-  const milliseconds = Math.round((safeSeconds - Math.floor(safeSeconds)) * 1000);
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(milliseconds).padStart(3, '0')}`;
-}
-
 function safeFileStem(name: string) {
   return name.replace(/\.[^.]+$/, '').replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'transcript';
 }
@@ -1531,6 +1630,26 @@ function toViewTrack(track: TimelineTrack): EditorTrack {
     muted: track.muted,
     solo: false,
     clips: track.clips.map(toViewClip).filter((clip): clip is EditorClip => Boolean(clip)),
+  };
+}
+
+function toViewCaptionTrack(track: CaptionTrack): EditorCaptionTrack {
+  return {
+    id: track.id,
+    name: track.name,
+    language: track.language,
+    editable: track.editable,
+    hidden: track.hidden,
+    cueCount: track.cues.length,
+    sourceTranscriptId: track.source?.transcriptId,
+    sourceAssetId: track.source?.sourceAssetId,
+    cues: track.cues.map((cue) => ({
+      id: cue.id,
+      startFrame: secondsToFrames(cue.start, fps.value),
+      endFrame: Math.max(secondsToFrames(cue.start, fps.value) + 1, secondsToFrames(cue.end, fps.value)),
+      text: cue.text,
+      hidden: cue.hidden,
+    })),
   };
 }
 
@@ -1680,6 +1799,7 @@ onBeforeUnmount(() => {
 
         <PreviewMonitor
           :layers="activeVisualLayers"
+          :active-captions="activeCaptionCues"
           :current-timecode="currentTimecode"
           :total-timecode="totalTimecode"
           :is-playing="isPlaying"
@@ -1709,6 +1829,7 @@ onBeforeUnmount(() => {
         <TranscriptionPanel
           :asset="selectedTranscriptionAsset"
           :transcript="selectedTranscript"
+          :caption-track="selectedCaptionTrack"
           :providers="transcriptionProviderOptions"
           :provider-id="transcriptionProviderId"
           :api-key="transcriptionApiKey"
@@ -1741,11 +1862,14 @@ onBeforeUnmount(() => {
           @clear-selections="clearSelectedTranscriptSelections"
           @preview-edit="toggleTranscriptPreEditPreview"
           @apply-edit="applyTranscriptPreEdit"
+          @generate-captions="generateSelectedCaptionTrack"
+          @remove-captions="removeSelectedCaptionTrack"
           @download-captions="downloadTranscriptCaptions"
         />
 
         <PreviewMonitor
           :layers="activeVisualLayers"
+          :active-captions="activeCaptionCues"
           :current-timecode="currentTimecode"
           :total-timecode="totalTimecode"
           :is-playing="isPlaying"
@@ -1757,6 +1881,7 @@ onBeforeUnmount(() => {
 
       <TimelinePanel
         :tracks="tracks"
+        :caption-tracks="captionTracks"
         :assets="assets"
         :fps="fps"
         :current-frame="currentFrame"

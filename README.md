@@ -38,13 +38,16 @@ including open, duplicate, delete, and refresh actions.
 
 The Fast Draft exporter uses Canvas, Web Audio, and MediaRecorder in the
 browser to render a downloadable WebM from the timeline. The MP4 exporter uses
-the shared timeline canvas renderer with WebCodecs and Mediabunny, so codec
-availability still depends on the user's browser. Dedicated audio tracks are
-the most reliable path; embedded audio from video clips is included only when
-the browser can decode and encode it through the available browser APIs.
+the shared timeline canvas renderer with WebCodecs and Mediabunny, so both
+export paths burn visible caption tracks into the rendered video through the
+same canvas pass. Codec availability still depends on the user's browser.
+Dedicated audio tracks are the most reliable path; embedded audio from video
+clips is included only when the browser can decode and encode it through the
+available browser APIs.
 
 The Transcript panel can transcribe imported video or audio assets with OpenAI
 Whisper or AssemblyAI, normalize the result into project transcript data, search
 segments, seek timeline media by transcript time, add transcript ranges back to
-the timeline, and download VTT captions. Provider API keys are session-only UI
-state and are not stored in saved projects.
+the timeline, generate non-editable caption tracks, preview captions, and
+download VTT or SRT sidecars. Provider API keys are session-only UI state and
+are not stored in saved projects.

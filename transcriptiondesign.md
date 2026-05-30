@@ -45,6 +45,11 @@ Known limits in the current implementation:
 - Transcript-based AI edit proposals are not implemented yet; the current
   workflow exposes reviewable transcript ranges that can be added to the
   timeline.
+- Generated caption tracks are implemented as non-editable project data. Users
+  can generate or replace captions from a transcript, see caption cues in the
+  timeline, preview active captions over video, download VTT/SRT sidecars, and
+  burn visible captions into both WebM Draft and WebCodecs MP4 exports through
+  the shared canvas renderer.
 
 ## Scope
 
@@ -520,31 +525,37 @@ language, confidence, and provider metadata.
 
 Recommended implementation phases:
 
-1. Soft captions: generate editable caption cues from transcript segments and
-   keep VTT/SRT export available as a sidecar file. This is low complexity
-   because the transcript model and VTT download path already exist.
+1. Soft captions: generate non-editable project-level caption tracks from
+   transcript segments and keep VTT/SRT export available as a sidecar file.
+   This is implemented.
 2. Caption preview: add a caption track and render active cues over the preview
-   monitor with basic style presets. This is medium complexity because captions
-   need timeline mapping, responsive placement, and shared renderer behavior.
+   monitor with basic style presets. This is implemented for generated tracks.
 3. Caption editing: let users split, merge, retime, correct, hide, and restyle
-   caption cues. Edited captions should copy transcript text into independent
-   caption clips while preserving an optional link back to the source transcript
-   range for traceability.
+   caption cues. The first implementation intentionally leaves generated tracks
+   non-editable; this phase should promote or unlock cues for manual edits while
+   preserving an optional link back to the source transcript range for
+   traceability.
 4. Burn-in export: draw caption overlays through the shared timeline renderer so
-   both draft WebM and WebCodecs MP4 exports can include visible subtitles. This
-   is higher complexity than sidecar export because preview and export must
-   match typography, positioning, timing, safe margins, and canvas scaling.
+   both draft WebM and WebCodecs MP4 exports can include visible subtitles.
+   This is implemented for visible generated caption tracks.
 5. Translation: translate caption cues into additional language tracks after
    the editable caption model exists. Translation should not overwrite the
    original transcript-derived caption track.
 
 Caption storage requirements:
 
-- Store caption tracks separately from transcript documents.
-- Store cues with timeline time, source transcript references when available,
-  text, style preset id, visibility, and stable ids.
+- Store caption tracks separately from transcript documents on the project as
+  `captionTracks` plus `captionTrackOrder`.
+- Store cues with timeline time, copied text, visibility, stable ids, optional
+  style preset ids, and source transcript references when available.
 - Support both soft caption export and burn-in export settings.
 - Keep transcript replacement from silently destroying manually edited captions.
+
+For the first implementation, caption cues copy transcript segment text into an
+independent cue model and preserve source references back to transcript segment
+ids, source asset ids, source-time intervals, and timeline clip ids. Generated
+tracks have `editable: false`; transcript replacement or deletion does not
+silently remove caption tracks.
 
 ## Storage
 
@@ -628,8 +639,8 @@ Manual browser tests:
 - Which browser audio extraction path should be used first for oversized files:
   Web Audio render, WebCodecs demux/decode, or a lazy-loaded media utility?
 - How should transcript correction work in the UI?
-- Should captions reference transcript segments directly or copy text into
-  independent caption clips?
+- How should the UI promote a generated non-editable caption track into a
+  manually editable track without losing source references?
 - What is the minimum transcript precision required for acceptable cut points:
   word-level only, or word-level plus silence padding controls?
 - If a provider blocks direct browser calls, do we defer that provider, require

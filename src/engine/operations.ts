@@ -5,12 +5,16 @@ import type {
   AddTimelineTrackInput,
   AddTranscriptSelectionInput,
   AddTranscriptInput,
+  CaptionCue,
+  CaptionTrack,
+  CaptionTrackId,
   ClearTranscriptSelectionsInput,
   ClipAudio,
   ClipCrop,
   ClipTransform,
   CreateProjectInput,
   EditorProject,
+  GenerateCaptionTrackFromTranscriptInput,
   MediaAsset,
   MediaAssetId,
   MoveClipInput,
@@ -30,11 +34,13 @@ import type {
   TrackKind,
   TrimClipInput,
 } from "./types";
+import { createCaptionStableId } from "../captions/ids";
 import { normalizeTranscriptDocument } from "../transcription/normalization";
 import type { TranscriptDocument, TranscriptDocumentId } from "../transcription/types";
 
 export type EngineErrorCode =
   | "asset_not_found"
+  | "caption_track_not_found"
   | "clip_overlap"
   | "clip_not_found"
   | "duplicate_id"
@@ -115,6 +121,8 @@ export function createProject(input: CreateProjectInput = {}): EditorProject {
     transcriptOrder: [],
     transcriptSelections: {},
     transcriptSelectionOrder: [],
+    captionTracks: {},
+    captionTrackOrder: [],
     timeline: {
       id: createEngineId("timeline"),
       settings,
@@ -515,6 +523,117 @@ export function clearTranscriptSelections(
       transcriptSelectionOrder: order,
     }),
     value: removed,
+  };
+}
+
+export function generateCaptionTrackFromTranscript(
+  project: EditorProject,
+  input: GenerateCaptionTrackFromTranscriptInput,
+): ProjectOperationResult<CaptionTrack> {
+  const transcript = requireTranscript(project, input.transcriptId);
+  const asset = requireAsset(project, transcript.sourceAssetId);
+  const captionTracks = projectCaptionTracks(project);
+  const existingCaptionTrackId =
+    input.existingCaptionTrackId ?? findGeneratedCaptionTrackIdForTranscript(project, transcript.id);
+
+  if (input.existingCaptionTrackId !== undefined && captionTracks[input.existingCaptionTrackId] === undefined) {
+    throw new EngineError("caption_track_not_found", `Caption track '${input.existingCaptionTrackId}' was not found.`);
+  }
+
+  const id = input.id ?? existingCaptionTrackId ?? createCaptionStableId("caption_track", [transcript.id, transcript.sourceAssetId]);
+  const existingTrack = existingCaptionTrackId === undefined ? captionTracks[id] : captionTracks[existingCaptionTrackId];
+  const duplicateTrack = captionTracks[id];
+
+  if (duplicateTrack && duplicateTrack.id !== existingTrack?.id) {
+    throw new EngineError("duplicate_id", `Caption track '${id}' already exists.`);
+  }
+
+  if (
+    existingCaptionTrackId === undefined &&
+    existingTrack !== undefined &&
+    (existingTrack.editable || existingTrack.source?.transcriptId !== transcript.id)
+  ) {
+    throw new EngineError("duplicate_id", `Caption track '${id}' already exists.`);
+  }
+
+  const now = nowIso();
+  const track: CaptionTrack = {
+    id,
+    name: normalizeName(input.name, existingTrack?.name ?? `${asset.name} Captions`),
+    cues: generateCaptionCuesForTranscript(project, transcript),
+    editable: false,
+    hidden: input.hidden ?? existingTrack?.hidden ?? false,
+    source: {
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      generatedAt: now,
+    },
+    createdAt: existingTrack?.createdAt ?? now,
+    updatedAt: now,
+  };
+  const language = normalizeOptionalName(input.language ?? transcript.language ?? transcript.detectedLanguage ?? existingTrack?.language);
+  if (language !== undefined) {
+    assignOptional(track, "language", language);
+  }
+
+  const stylePresetId = normalizeOptionalName(input.stylePresetId ?? existingTrack?.stylePresetId);
+  if (stylePresetId !== undefined) {
+    assignOptional(track, "stylePresetId", stylePresetId);
+  }
+
+  if (input.metadata !== undefined) {
+    assignOptional(track, "metadata", input.metadata);
+  } else if (existingTrack?.metadata !== undefined) {
+    assignOptional(track, "metadata", existingTrack.metadata);
+  }
+
+  const nextCaptionTracks = { ...captionTracks };
+  if (existingCaptionTrackId !== undefined && existingCaptionTrackId !== id) {
+    delete nextCaptionTracks[existingCaptionTrackId];
+  }
+  nextCaptionTracks[id] = track;
+
+  const nextCaptionTrackOrder: CaptionTrackId[] = [];
+  let insertedTrackId = false;
+  for (const captionTrackId of projectCaptionTrackOrder(project)) {
+    if (captionTrackId === id || captionTrackId === existingCaptionTrackId) {
+      if (!insertedTrackId) {
+        nextCaptionTrackOrder.push(id);
+        insertedTrackId = true;
+      }
+      continue;
+    }
+
+    nextCaptionTrackOrder.push(captionTrackId);
+  }
+  if (!insertedTrackId) {
+    nextCaptionTrackOrder.push(id);
+  }
+
+  return {
+    project: touchProject(project, {
+      captionTracks: nextCaptionTracks,
+      captionTrackOrder: nextCaptionTrackOrder,
+    }),
+    value: track,
+  };
+}
+
+export function removeCaptionTrack(project: EditorProject, captionTrackId: CaptionTrackId): ProjectOperationResult<CaptionTrack> {
+  const captionTrack = projectCaptionTracks(project)[captionTrackId];
+  if (!captionTrack) {
+    throw new EngineError("caption_track_not_found", `Caption track '${captionTrackId}' was not found.`);
+  }
+
+  const captionTracks = { ...projectCaptionTracks(project) };
+  delete captionTracks[captionTrackId];
+
+  return {
+    project: touchProject(project, {
+      captionTracks,
+      captionTrackOrder: projectCaptionTrackOrder(project).filter((orderedId) => orderedId !== captionTrackId),
+    }),
+    value: captionTrack,
   };
 }
 
@@ -998,6 +1117,18 @@ export function getTranscriptsForAsset(project: EditorProject, assetId: MediaAss
     .filter((transcript): transcript is TranscriptDocument => transcript !== undefined && transcript.sourceAssetId === assetId);
 }
 
+export function getCaptionTrack(project: EditorProject, captionTrackId: CaptionTrackId): CaptionTrack | undefined {
+  return projectCaptionTracks(project)[captionTrackId];
+}
+
+export function getCaptionTracks(project: EditorProject): readonly CaptionTrack[] {
+  const captionTracks = projectCaptionTracks(project);
+
+  return projectCaptionTrackOrder(project)
+    .map((captionTrackId) => captionTracks[captionTrackId])
+    .filter((captionTrack): captionTrack is CaptionTrack => captionTrack !== undefined);
+}
+
 export function getTimelineClip(timeline: Timeline, clipId: TimelineClipId): TimelineClip | undefined {
   return findClip(timeline, clipId)?.clip;
 }
@@ -1078,6 +1209,99 @@ function projectTranscriptSelectionOrder(project: EditorProject): readonly Trans
   }
 
   return selectionOrder;
+}
+
+function projectCaptionTracks(project: EditorProject): Readonly<Record<CaptionTrackId, CaptionTrack>> {
+  return project.captionTracks ?? {};
+}
+
+function projectCaptionTrackOrder(project: EditorProject): readonly CaptionTrackId[] {
+  const captionTracks = projectCaptionTracks(project);
+  const seen = new Set<CaptionTrackId>();
+  const captionTrackOrder: CaptionTrackId[] = [];
+
+  for (const captionTrackId of project.captionTrackOrder ?? Object.keys(captionTracks)) {
+    if (!seen.has(captionTrackId) && captionTracks[captionTrackId] !== undefined) {
+      seen.add(captionTrackId);
+      captionTrackOrder.push(captionTrackId);
+    }
+  }
+
+  for (const captionTrackId of Object.keys(captionTracks)) {
+    if (!seen.has(captionTrackId)) {
+      captionTrackOrder.push(captionTrackId);
+    }
+  }
+
+  return captionTrackOrder;
+}
+
+function findGeneratedCaptionTrackIdForTranscript(
+  project: EditorProject,
+  transcriptId: TranscriptDocumentId,
+): CaptionTrackId | undefined {
+  const captionTracks = projectCaptionTracks(project);
+
+  return projectCaptionTrackOrder(project).find(
+    (captionTrackId) =>
+      captionTracks[captionTrackId]?.editable === false && captionTracks[captionTrackId]?.source?.transcriptId === transcriptId,
+  );
+}
+
+function generateCaptionCuesForTranscript(project: EditorProject, transcript: TranscriptDocument): readonly CaptionCue[] {
+  const cues: CaptionCue[] = [];
+  const segments = [...transcript.segments].sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
+
+  for (const segment of segments) {
+    const text = segment.text.trim();
+    if (!text) {
+      continue;
+    }
+
+    for (const track of project.timeline.tracks) {
+      for (const clip of track.clips) {
+        if (clip.assetId !== transcript.sourceAssetId) {
+          continue;
+        }
+
+        const clipSourceStart = clip.sourceStart;
+        const clipSourceEnd = clip.sourceStart + clip.duration;
+        const sourceStart = roundTimelineSeconds(Math.max(segment.start, clipSourceStart));
+        const sourceEnd = roundTimelineSeconds(Math.min(segment.end, clipSourceEnd));
+        if (sourceEnd <= sourceStart + TIME_EPSILON_SECONDS) {
+          continue;
+        }
+
+        const start = roundTimelineSeconds(clip.start + sourceStart - clip.sourceStart);
+        const end = roundTimelineSeconds(clip.start + sourceEnd - clip.sourceStart);
+        if (end <= start + TIME_EPSILON_SECONDS) {
+          continue;
+        }
+
+        cues.push({
+          id: createCaptionStableId("caption_cue", [transcript.id, segment.id, clip.id, sourceStart, sourceEnd]),
+          start,
+          end,
+          text,
+          hidden: false,
+          source: {
+            transcriptId: transcript.id,
+            transcriptSegmentId: segment.id,
+            sourceAssetId: transcript.sourceAssetId,
+            sourceStart,
+            sourceEnd,
+            timelineClipId: clip.id,
+          },
+        });
+      }
+    }
+  }
+
+  return sortCaptionCues(cues);
+}
+
+function sortCaptionCues(cues: readonly CaptionCue[]): readonly CaptionCue[] {
+  return [...cues].sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
 }
 
 function filterTranscriptSelections(
@@ -1417,6 +1641,11 @@ function normalizeName(value: string | undefined, fallback: string): string {
   return normalized ? normalized : fallback;
 }
 
+function normalizeOptionalName(value: string | undefined): string | undefined {
+  const normalized = value?.trim();
+  return normalized ? normalized : undefined;
+}
+
 function normalizeRequiredString(value: string, message: string): string {
   const normalized = value.trim();
   if (!normalized) {
@@ -1467,6 +1696,10 @@ function clampInteger(value: number, min: number, max: number): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function roundTimelineSeconds(value: Seconds): Seconds {
+  return Math.round(value * 1_000_000) / 1_000_000;
 }
 
 function nowIso(): string {

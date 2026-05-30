@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Maximize2, Pause, Play, SkipBack, SkipForward } from '@lucide/vue';
 
-import type { EditorAsset, EditorClip } from '../types/editor';
+import type { EditorAsset, EditorClip, PreviewCaption } from '../types/editor';
 
 interface PreviewLayer {
   id: string;
@@ -14,6 +14,7 @@ interface PreviewLayer {
 
 const props = defineProps<{
   layers: PreviewLayer[];
+  activeCaptions: PreviewCaption[];
   currentTimecode: string;
   totalTimecode: string;
   isPlaying: boolean;
@@ -296,6 +297,12 @@ function onTimeUpdate(event: Event) {
 
         <div v-if="showImportPrompt" class="preview-empty">
           <span>Import a video to preview the edit</span>
+        </div>
+
+        <div v-if="activeCaptions.length > 0" class="preview-caption-overlay">
+          <div v-for="caption in activeCaptions" :key="caption.id" class="preview-caption-cue">
+            {{ caption.text }}
+          </div>
         </div>
 
         <div class="safe-guide guide-action" />

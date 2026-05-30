@@ -594,6 +594,40 @@ button:disabled {
   text-transform: uppercase;
 }
 
+.preview-caption-overlay {
+  position: absolute;
+  right: 10%;
+  bottom: 10%;
+  left: 10%;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35em;
+  pointer-events: none;
+  text-align: center;
+}
+
+.preview-caption-cue {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.72);
+  box-decoration-break: clone;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.22;
+  padding: 0.12em 0.38em 0.18em;
+  text-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.95),
+    0 0 3px rgba(0, 0, 0, 0.95),
+    1px 1px 1px rgba(0, 0, 0, 0.95),
+    -1px -1px 1px rgba(0, 0, 0, 0.95);
+  white-space: pre-wrap;
+  word-break: normal;
+}
+
 .transport-bar {
   display: flex;
   height: 48px;
@@ -787,6 +821,7 @@ button:disabled {
 .export-field.full,
 .transcription-disclosure,
 .transcription-actions,
+.caption-actions,
 .progress-label,
 .linear-progress,
 .transcript-results,
@@ -868,6 +903,27 @@ button:disabled {
 
 .transcript-results {
   display: block;
+}
+
+.caption-controls {
+  display: grid;
+  gap: 8px;
+}
+
+.caption-meta {
+  gap: 5px;
+}
+
+.caption-actions,
+.caption-download-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.caption-download-actions .secondary-action.compact {
+  padding: 6px 8px;
 }
 
 .transcript-edit {
@@ -1195,11 +1251,28 @@ button:disabled {
   gap: 1px;
 }
 
+.caption-track-list {
+  display: grid;
+  gap: 1px;
+  border-bottom: 1px solid #0e0e0e;
+}
+
 .timeline-track {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   height: 64px;
   background: #201f1f;
+}
+
+.caption-timeline-track {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  height: 42px;
+  background: #171717;
+}
+
+.caption-timeline-track.hidden {
+  opacity: 0.48;
 }
 
 .timeline-track.audio {
@@ -1226,9 +1299,25 @@ button:disabled {
   font-size: 9px;
 }
 
+.caption-track-header strong {
+  max-width: 54px;
+  overflow: hidden;
+  color: #f7d15c;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .track-lane {
   position: relative;
   overflow: hidden;
+}
+
+.caption-track-lane {
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(90deg, rgba(247, 209, 92, 0.08) 50%, transparent 50%) 0 100% / 12px 1px repeat-x,
+    #101010;
 }
 
 .timeline-clip {
@@ -1274,6 +1363,34 @@ button:disabled {
 .clip-source-highlight.active {
   background: rgba(96, 221, 168, 0.36);
   box-shadow: inset 0 0 0 1px rgba(96, 221, 168, 0.9);
+}
+
+.caption-cue-block {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  display: flex;
+  min-width: 18px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(247, 209, 92, 0.62);
+  border-radius: 3px;
+  background: rgba(247, 209, 92, 0.18);
+  color: #fff8d6;
+  font-size: 10px;
+  line-height: 14px;
+  padding: 0 6px;
+  pointer-events: none;
+}
+
+.caption-cue-block.hidden {
+  opacity: 0.42;
+}
+
+.caption-cue-block span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .clip-title {

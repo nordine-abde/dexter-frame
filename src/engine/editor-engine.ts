@@ -8,7 +8,9 @@ import {
   computeTimelineDuration,
   createProject,
   findActiveClips,
+  generateCaptionTrackFromTranscript,
   moveClip,
+  removeCaptionTrack,
   removeClip,
   removeTranscriptSelection,
   removeTranscript,
@@ -27,6 +29,8 @@ import type {
   AddTimelineTrackInput,
   AddTranscriptSelectionInput,
   AddTranscriptInput,
+  CaptionTrack,
+  CaptionTrackId,
   ClearTranscriptSelectionsInput,
   ClipCrop,
   ClipTransform,
@@ -36,6 +40,7 @@ import type {
   EditorOperationName,
   EditorProject,
   EditorSnapshot,
+  GenerateCaptionTrackFromTranscriptInput,
   MediaAsset,
   MoveClipInput,
   ProjectOperationResult,
@@ -123,6 +128,14 @@ export class EditorEngine {
 
   clearTranscriptSelections(input: ClearTranscriptSelectionsInput = {}): readonly TranscriptSelectionRange[] {
     return this.commit("transcript-selection:clear", clearTranscriptSelections(this.project, input));
+  }
+
+  generateCaptionTrackFromTranscript(input: GenerateCaptionTrackFromTranscriptInput): CaptionTrack {
+    return this.commit("caption-track:replace", generateCaptionTrackFromTranscript(this.project, input));
+  }
+
+  removeCaptionTrack(captionTrackId: CaptionTrackId): CaptionTrack {
+    return this.commit("caption-track:remove", removeCaptionTrack(this.project, captionTrackId));
   }
 
   addTrack(input: AddTimelineTrackInput): TimelineTrack {

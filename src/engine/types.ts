@@ -1,4 +1,4 @@
-import type { TranscriptDocument, TranscriptDocumentId } from "../transcription";
+import type { TranscriptDocument, TranscriptDocumentId, TranscriptSegmentId } from "../transcription";
 
 export type Seconds = number;
 export type ProjectId = string;
@@ -7,6 +7,8 @@ export type TimelineId = string;
 export type TimelineTrackId = string;
 export type TimelineClipId = string;
 export type TranscriptSelectionId = string;
+export type CaptionTrackId = string;
+export type CaptionCueId = string;
 
 export type MediaKind = "video" | "audio" | "image";
 export type TrackKind = "video" | "audio";
@@ -101,6 +103,46 @@ export interface TranscriptSelectionRange {
   readonly updatedAt: string;
 }
 
+export interface CaptionTrackSourceReference {
+  readonly transcriptId: TranscriptDocumentId;
+  readonly sourceAssetId: MediaAssetId;
+  readonly generatedAt: string;
+}
+
+export interface CaptionCueSourceReference {
+  readonly transcriptId: TranscriptDocumentId;
+  readonly transcriptSegmentId: TranscriptSegmentId;
+  readonly sourceAssetId: MediaAssetId;
+  readonly sourceStart: Seconds;
+  readonly sourceEnd: Seconds;
+  readonly timelineClipId?: TimelineClipId;
+}
+
+export interface CaptionCue {
+  readonly id: CaptionCueId;
+  readonly start: Seconds;
+  readonly end: Seconds;
+  readonly text: string;
+  readonly hidden: boolean;
+  readonly source?: CaptionCueSourceReference;
+  readonly stylePresetId?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface CaptionTrack {
+  readonly id: CaptionTrackId;
+  readonly name: string;
+  readonly language?: string;
+  readonly cues: readonly CaptionCue[];
+  readonly editable: boolean;
+  readonly hidden: boolean;
+  readonly source?: CaptionTrackSourceReference;
+  readonly stylePresetId?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
 export interface EditorProject {
   readonly id: ProjectId;
   readonly name: string;
@@ -110,6 +152,8 @@ export interface EditorProject {
   readonly transcriptOrder: readonly TranscriptDocumentId[];
   readonly transcriptSelections?: Readonly<Record<TranscriptSelectionId, TranscriptSelectionRange>>;
   readonly transcriptSelectionOrder?: readonly TranscriptSelectionId[];
+  readonly captionTracks: Readonly<Record<CaptionTrackId, CaptionTrack>>;
+  readonly captionTrackOrder: readonly CaptionTrackId[];
   readonly timeline: Timeline;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -183,6 +227,17 @@ export interface ClearTranscriptSelectionsInput {
   readonly sourceAssetId?: MediaAssetId;
 }
 
+export interface GenerateCaptionTrackFromTranscriptInput {
+  readonly transcriptId: TranscriptDocumentId;
+  readonly id?: CaptionTrackId;
+  readonly existingCaptionTrackId?: CaptionTrackId;
+  readonly name?: string;
+  readonly language?: string;
+  readonly hidden?: boolean;
+  readonly stylePresetId?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
 export type ClipSelectionMode = "replace" | "add" | "remove" | "toggle" | "clear";
 
 export interface SelectClipsInput {
@@ -243,6 +298,8 @@ export type EditorOperationName =
   | "transcript-selection:add"
   | "transcript-selection:remove"
   | "transcript-selection:clear"
+  | "caption-track:replace"
+  | "caption-track:remove"
   | "track:add"
   | "clip:add"
   | "clip:remove"

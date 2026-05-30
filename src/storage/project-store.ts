@@ -1,4 +1,4 @@
-import type { EditorProject, MediaAsset, ProjectId } from '../engine';
+import type { CaptionTrack, EditorProject, MediaAsset, ProjectId } from '../engine';
 import { normalizeTranscriptDocument, type TranscriptDocument } from '../transcription';
 
 const DB_NAME = 'dexter-frame-projects';
@@ -214,12 +214,15 @@ function serializeProjectForStorage(project: EditorProject): EditorProject {
   }
 
   const transcriptStorage = serializeTranscriptsForStorage(project);
+  const captionTrackStorage = serializeCaptionTracksForStorage(project);
 
   return {
     ...project,
     mediaAssets,
     transcripts: transcriptStorage.transcripts,
     transcriptOrder: transcriptStorage.transcriptOrder,
+    captionTracks: captionTrackStorage.captionTracks,
+    captionTrackOrder: captionTrackStorage.captionTrackOrder,
   };
 }
 
@@ -248,13 +251,44 @@ function serializeTranscriptsForStorage(
   };
 }
 
+function serializeCaptionTracksForStorage(
+  project: EditorProject,
+): Pick<EditorProject, 'captionTracks' | 'captionTrackOrder'> {
+  const sourceCaptionTracks = project.captionTracks ?? {};
+  const captionTracks: Record<string, CaptionTrack> = {};
+  const captionTrackOrder: string[] = [];
+
+  for (const captionTrackId of orderedCaptionTrackIds(project, sourceCaptionTracks)) {
+    const captionTrack = sourceCaptionTracks[captionTrackId];
+    if (!captionTrack) {
+      continue;
+    }
+
+    captionTracks[captionTrack.id] = {
+      ...captionTrack,
+      cues: [...captionTrack.cues].sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id)),
+    };
+    if (!captionTrackOrder.includes(captionTrack.id)) {
+      captionTrackOrder.push(captionTrack.id);
+    }
+  }
+
+  return {
+    captionTracks,
+    captionTrackOrder,
+  };
+}
+
 function hydrateStoredProject(project: EditorProject): EditorProject {
   const transcripts = project.transcripts ?? {};
+  const captionTracks = project.captionTracks ?? {};
 
   return {
     ...project,
     transcripts,
     transcriptOrder: orderedTranscriptIds(project, transcripts),
+    captionTracks,
+    captionTrackOrder: orderedCaptionTrackIds(project, captionTracks),
   };
 }
 
@@ -279,6 +313,29 @@ function orderedTranscriptIds(
   }
 
   return transcriptOrder;
+}
+
+function orderedCaptionTrackIds(
+  project: EditorProject,
+  captionTracks: Readonly<Record<string, CaptionTrack>>,
+): readonly string[] {
+  const seen = new Set<string>();
+  const captionTrackOrder: string[] = [];
+
+  for (const captionTrackId of project.captionTrackOrder ?? Object.keys(captionTracks)) {
+    if (!seen.has(captionTrackId) && captionTracks[captionTrackId]) {
+      seen.add(captionTrackId);
+      captionTrackOrder.push(captionTrackId);
+    }
+  }
+
+  for (const captionTrackId of Object.keys(captionTracks)) {
+    if (!seen.has(captionTrackId)) {
+      captionTrackOrder.push(captionTrackId);
+    }
+  }
+
+  return captionTrackOrder;
 }
 
 function mediaAssetMimeFallback(asset: MediaAsset) {

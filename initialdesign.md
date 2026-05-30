@@ -170,8 +170,10 @@ integrations should not require an application backend.
   transcription, timestamps, speaker turns, pauses, and detected edit commands.
 - Subtitles should be built on top of the normalized transcript model instead
   of a separate provider-specific pipeline. The first caption milestone should
-  favor soft caption outputs such as VTT/SRT and editable caption data; preview
-  overlays and burn-in export can follow once the caption track model is stable.
+  provide persisted, non-editable caption tracks, soft caption outputs such as
+  VTT/SRT, preview overlays, timeline cue visualization, and burn-in export
+  through the shared canvas renderer. Manual caption editing can follow once
+  the generated caption track model is stable.
 
 ### Transcription Architecture
 

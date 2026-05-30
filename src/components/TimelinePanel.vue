@@ -2,11 +2,12 @@
 import { computed, ref } from 'vue';
 import { Hand, Magnet, MousePointer2, Scissors, ZoomIn } from '@lucide/vue';
 
-import type { EditorAsset, EditorClip, EditorTrack, TimelineSourceHighlight, ToolMode } from '../types/editor';
+import type { EditorAsset, EditorCaptionTrack, EditorClip, EditorTrack, TimelineSourceHighlight, ToolMode } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
 
 const props = defineProps<{
   tracks: EditorTrack[];
+  captionTracks: EditorCaptionTrack[];
   assets: EditorAsset[];
   fps: number;
   currentFrame: number;
@@ -79,6 +80,13 @@ function highlightStyle(leftFrame: number, durationFrames: number) {
   return {
     left: `${leftFrame * pixelsPerFrame.value}px`,
     width: `${Math.max(2, durationFrames * pixelsPerFrame.value)}px`,
+  };
+}
+
+function captionCueStyle(startFrame: number, endFrame: number) {
+  return {
+    left: `${startFrame * pixelsPerFrame.value}px`,
+    width: `${Math.max(18, (endFrame - startFrame) * pixelsPerFrame.value)}px`,
   };
 }
 
@@ -199,6 +207,33 @@ function frameFromPointer(event: PointerEvent) {
         </div>
 
         <div class="playhead" :style="{ left: `${playheadLeft}px` }" />
+
+        <div v-if="captionTracks.length > 0" class="caption-track-list">
+          <div
+            v-for="track in captionTracks"
+            :key="track.id"
+            class="caption-timeline-track"
+            :class="{ hidden: track.hidden }"
+          >
+            <div class="track-header caption-track-header">
+              <strong :title="track.name">{{ track.name }}</strong>
+              <span>{{ track.editable ? 'EDIT' : 'RO' }} · {{ track.cueCount }}</span>
+            </div>
+
+            <div class="caption-track-lane">
+              <div
+                v-for="cue in track.cues"
+                :key="cue.id"
+                class="caption-cue-block"
+                :class="{ hidden: cue.hidden }"
+                :style="captionCueStyle(cue.startFrame, cue.endFrame)"
+                :title="cue.text"
+              >
+                <span>{{ cue.text }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <div class="track-list">
           <div v-for="track in tracks" :key="track.id" class="timeline-track" :class="track.kind" :data-track-id="track.id">

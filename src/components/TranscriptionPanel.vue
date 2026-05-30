@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
 
 import type {
+  CaptionTrack,
   TranscriptDocument,
+  TranscriptSelectionRange,
+} from '../engine';
+import type {
   TranscriptSegment,
   TranscriptWord,
   TranscriptionProgress,
   TranscriptionProviderCapabilities,
   TranscriptionProviderId,
 } from '../transcription';
-import type { TranscriptSelectionRange } from '../engine';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
+
+type CaptionDownloadFormat = 'vtt' | 'srt';
 
 interface TranscriptSelectionDraft {
   readonly transcriptId: string;
@@ -25,6 +30,7 @@ interface TranscriptSelectionDraft {
 const props = defineProps<{
   asset: EditorAsset | null;
   transcript: TranscriptDocument | null;
+  captionTrack: CaptionTrack | null;
   providers: readonly TranscriptionProviderCapabilities[];
   providerId: TranscriptionProviderId;
   apiKey: string;
@@ -60,7 +66,9 @@ const emit = defineEmits<{
   clearSelections: [];
   previewEdit: [enabled: boolean];
   applyEdit: [];
-  downloadCaptions: [];
+  generateCaptions: [];
+  removeCaptions: [captionTrackId: string];
+  downloadCaptions: [format: CaptionDownloadFormat];
 }>();
 
 const highlightAnchorWord = ref<TranscriptWord | null>(null);
@@ -383,6 +391,46 @@ onBeforeUnmount(() => {
         <p v-if="error" class="export-error">{{ error }}</p>
       </section>
 
+      <section v-if="transcript" class="property-section caption-controls">
+        <div class="section-title">
+          <h3>Captions</h3>
+          <span class="selection-count">{{ captionTrack ? 'Generated' : 'Transcript fallback' }}</span>
+        </div>
+
+        <dl class="meta-list caption-meta">
+          <div>
+            <dt>Track</dt>
+            <dd>{{ captionTrack?.name ?? 'No generated sidecar' }}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>
+              {{
+                captionTrack
+                  ? `${captionTrack.cues.length} cues · ${captionTrack.editable ? 'Editable' : 'Non-editable'}`
+                  : 'Use transcript timings for download'
+              }}
+            </dd>
+          </div>
+        </dl>
+
+        <div class="caption-actions">
+          <button class="primary-action export-start" type="button" @click="emit('generateCaptions')">
+            <Captions :size="15" />
+            <span>{{ captionTrack ? 'Replace captions' : 'Generate captions' }}</span>
+          </button>
+          <button
+            v-if="captionTrack"
+            class="icon-button danger"
+            type="button"
+            title="Remove caption track"
+            @click="emit('removeCaptions', captionTrack.id)"
+          >
+            <Trash2 :size="16" />
+          </button>
+        </div>
+      </section>
+
       <section v-if="transcript" class="property-section transcript-edit">
         <div class="section-title">
           <h3>Pre-edit</h3>
@@ -426,9 +474,16 @@ onBeforeUnmount(() => {
       <section v-if="transcript" class="property-section transcript-results">
         <div class="section-title">
           <h3>Result</h3>
-          <button class="icon-button small" type="button" title="Download VTT captions" @click="emit('downloadCaptions')">
-            <Captions :size="15" />
-          </button>
+          <div class="caption-download-actions">
+            <button class="secondary-action compact" type="button" title="Download VTT captions" @click="emit('downloadCaptions', 'vtt')">
+              <Download :size="13" />
+              <span>VTT</span>
+            </button>
+            <button class="secondary-action compact" type="button" title="Download SRT captions" @click="emit('downloadCaptions', 'srt')">
+              <Download :size="13" />
+              <span>SRT</span>
+            </button>
+          </div>
         </div>
 
         <div class="transcript-stats">

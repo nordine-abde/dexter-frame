@@ -1,4 +1,5 @@
 import { computeTimelineDuration, findActiveClips, type ActiveTimelineClip, type EditorProject, type MediaAsset } from '../engine';
+import { drawCaptionBurnIn } from './caption-renderer';
 import { renderTimelineAudioBuffer } from './timeline-audio-mix';
 import type { ProjectExporter, ProjectExportProgress, ProjectExportResult, ProjectExportSettings } from './types';
 
@@ -347,6 +348,14 @@ async function drawTimelineFrame(input: {
 
     drawRenderable(context, source.element, active, width, height);
   }
+
+  drawCaptionBurnIn({
+    project: input.project,
+    context,
+    width,
+    height,
+    time: input.time,
+  });
 }
 
 function compareCompositeOrder(a: ActiveTimelineClip, b: ActiveTimelineClip) {

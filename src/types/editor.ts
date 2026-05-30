@@ -49,6 +49,33 @@ export interface EditorTrack {
   clips: EditorClip[];
 }
 
+export interface EditorCaptionCue {
+  id: string;
+  startFrame: number;
+  endFrame: number;
+  text: string;
+  hidden: boolean;
+}
+
+export interface EditorCaptionTrack {
+  id: string;
+  name: string;
+  language?: string;
+  editable: boolean;
+  hidden: boolean;
+  cueCount: number;
+  sourceTranscriptId?: string;
+  sourceAssetId?: string;
+  cues: EditorCaptionCue[];
+}
+
+export interface PreviewCaption {
+  id: string;
+  trackId: string;
+  trackName: string;
+  text: string;
+}
+
 export interface TimelineSourceHighlight {
   id: string;
   assetId: string;
