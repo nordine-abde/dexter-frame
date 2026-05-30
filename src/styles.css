@@ -910,7 +910,8 @@ button:disabled {
   gap: 8px;
 }
 
-.ai-edit-controls {
+.ai-edit-controls,
+.ai-clip-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -950,11 +951,13 @@ button:disabled {
 
 .ai-edit-actions,
 .ai-edit-proposal,
+.ai-clip-proposal,
 .ai-edit-warnings {
   grid-column: 1 / -1;
 }
 
-.ai-edit-proposal {
+.ai-edit-proposal,
+.ai-clip-proposal {
   display: grid;
   gap: 8px;
 }
@@ -985,6 +988,66 @@ button:disabled {
   border-radius: 4px;
   background: rgba(189, 194, 255, 0.08);
   padding: 6px;
+}
+
+.ai-clip-candidate {
+  display: grid;
+  gap: 7px;
+  border: 1px solid rgba(96, 221, 168, 0.28);
+  border-radius: 4px;
+  background: rgba(96, 221, 168, 0.07);
+  padding: 7px;
+}
+
+.ai-clip-candidate-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.ai-clip-candidate-header div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.ai-clip-candidate-header strong {
+  overflow: hidden;
+  color: #e5e2e1;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-clip-candidate-header span,
+.ai-clip-candidate p,
+.ai-clip-range em {
+  color: #c5c5d9;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.ai-clip-candidate p {
+  margin: 0;
+}
+
+.ai-clip-reason {
+  color: #bdf4dc;
+}
+
+.ai-clip-range {
+  border: 1px solid rgba(96, 221, 168, 0.24);
+  border-radius: 4px;
+  background: rgba(96, 221, 168, 0.08);
+  padding: 6px;
+}
+
+.ai-clip-range em {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-edit-warnings {

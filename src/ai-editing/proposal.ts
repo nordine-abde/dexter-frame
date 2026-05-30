@@ -261,7 +261,7 @@ function resolveKeepRange(
   return {
     start: clampedStart,
     end: clampedEnd,
-    label: labelForRange(transcript, clampedStart, clampedEnd, range.reason),
+    label: labelForRange(transcript, clampedStart, clampedEnd),
     reason: range.reason,
     confidence: range.confidence,
   };
@@ -292,14 +292,14 @@ function mergeResolvedRanges(ranges: readonly AiEditResolvedRange[]): readonly A
   return merged;
 }
 
-function labelForRange(transcript: TranscriptDocument, start: number, end: number, reason: string | undefined) {
+function labelForRange(transcript: TranscriptDocument, start: number, end: number) {
   const text = transcript.words
     .filter((word) => word.start < end + TIME_EPSILON_SECONDS && word.end > start - TIME_EPSILON_SECONDS)
     .map((word) => word.text)
     .join(" ")
     .trim();
 
-  return (reason || text || `${roundTime(start)}-${roundTime(end)}`).slice(0, MAX_LABEL_LENGTH);
+  return (text || `${roundTime(start)}-${roundTime(end)}`).slice(0, MAX_LABEL_LENGTH);
 }
 
 function mergeText(first: string | undefined, second: string | undefined, maxLength: number) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Scissors, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   CaptionTrack,
@@ -8,6 +8,7 @@ import type {
   TranscriptSelectionRange,
 } from '../engine';
 import type { AiEditValidatedProposal } from '../ai-editing';
+import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
 import type {
   TranscriptSegment,
   TranscriptWord,
@@ -56,6 +57,10 @@ const props = defineProps<{
   aiEditProposal: AiEditValidatedProposal | null;
   isAiEditing: boolean;
   aiEditError: string | null;
+  aiClipPrompt: string;
+  aiClipProposal: AiClipValidatedProposal | null;
+  isAiClipping: boolean;
+  aiClipError: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -73,6 +78,7 @@ const emit = defineEmits<{
   'update:aiEditTemperature': [temperature: number];
   'update:aiEditMaxCompletionTokens': [maxCompletionTokens: number];
   'update:aiEditJsonMode': [enabled: boolean];
+  'update:aiClipPrompt': [prompt: string];
   start: [];
   cancel: [];
   delete: [];
@@ -88,6 +94,11 @@ const emit = defineEmits<{
   cancelAiEdit: [];
   useAiEditProposal: [];
   clearAiEditProposal: [];
+  startAiClip: [];
+  cancelAiClip: [];
+  clearAiClipProposal: [];
+  addAiClipCandidate: [candidateId: string];
+  addAllAiClipCandidates: [];
   generateCaptions: [];
   removeCaptions: [captionTrackId: string];
   downloadCaptions: [format: CaptionDownloadFormat];
@@ -129,9 +140,13 @@ const wordsById = computed(() => {
 const sortedSelectionRanges = computed(() => [...props.selectionRanges].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)));
 const selectedDuration = computed(() => props.selectionRanges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0));
 const aiEditProposalDuration = computed(() => props.aiEditProposal?.ranges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0) ?? 0);
+const aiClipCandidateCount = computed(() => props.aiClipProposal?.clips.length ?? 0);
 const progressPercent = computed(() => Math.round((props.progress?.progress ?? 0) * 100));
 const canStartAiEdit = computed(() =>
-  Boolean(props.transcript && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
+  Boolean(props.transcript?.status === 'completed' && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
+);
+const canStartAiClip = computed(() =>
+  Boolean(props.transcript?.status === 'completed' && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiClipPrompt.trim() && !props.isAiClipping),
 );
 
 const silenceGaps = computed(() => {
@@ -184,6 +199,10 @@ function segmentLabel(segment: TranscriptSegment) {
 
 function selectionLabel(range: TranscriptSelectionRange | TranscriptSelectionDraft) {
   return range.label || `${formatDuration(range.start)} - ${formatDuration(range.end)}`;
+}
+
+function aiClipMetadata(candidate: AiClipResolvedCandidate) {
+  return [candidate.platform, candidate.aspectRatio].filter(Boolean).join(' · ');
 }
 
 function beginWordHighlight(event: PointerEvent, word: TranscriptWord) {
@@ -628,6 +647,175 @@ onBeforeUnmount(() => {
 
           <div v-if="aiEditProposal.warnings.length > 0" class="ai-edit-warnings">
             <span v-for="warning in aiEditProposal.warnings" :key="warning">{{ warning }}</span>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="transcript" class="property-section ai-clip-controls">
+        <div class="section-title">
+          <h3>AI clips</h3>
+          <span class="selection-count">{{ aiClipProposal ? `${aiClipCandidateCount} candidates` : 'Chat Completions' }}</span>
+        </div>
+
+        <label class="export-field compact full">
+          <span>Endpoint</span>
+          <input
+            class="text-control"
+            type="url"
+            spellcheck="false"
+            :value="aiEditBaseUrl"
+            :disabled="isAiClipping"
+            @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact">
+          <span>Model</span>
+          <input
+            class="text-control"
+            type="text"
+            spellcheck="false"
+            :value="aiEditModel"
+            :disabled="isAiClipping"
+            @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact">
+          <span>API key</span>
+          <input
+            class="text-control"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            :value="aiEditApiKey"
+            :disabled="isAiClipping"
+            @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact full">
+          <span>Clip prompt</span>
+          <textarea
+            class="text-control textarea-control ai-edit-prompt"
+            rows="4"
+            :value="aiClipPrompt"
+            :disabled="isAiClipping"
+            @input="emit('update:aiClipPrompt', ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+
+        <label class="toggle-row transcript-toggle">
+          <span>JSON mode</span>
+          <input
+            type="checkbox"
+            :checked="aiEditJsonMode"
+            :disabled="isAiClipping"
+            @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
+
+        <div class="ai-edit-advanced">
+          <div class="section-title">
+            <h3>Advanced settings</h3>
+          </div>
+
+          <label class="export-field compact">
+            <span>Temperature</span>
+            <input
+              class="text-control"
+              type="number"
+              min="0"
+              max="2"
+              step="0.1"
+              :value="aiEditTemperature"
+              :disabled="isAiClipping"
+              @input="updateAiEditTemperature(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label class="export-field compact">
+            <span>Max tokens</span>
+            <input
+              class="text-control"
+              type="number"
+              min="1"
+              step="256"
+              :value="aiEditMaxCompletionTokens"
+              :disabled="isAiClipping"
+              @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+        </div>
+
+        <p class="transcription-disclosure">
+          Uses the shared Chat Completions settings above. Generated candidates become editable timeline clips.
+        </p>
+
+        <div class="ai-edit-actions">
+          <button class="primary-action export-start" type="button" :disabled="!canStartAiClip" @click="emit('startAiClip')">
+            <Loader2 v-if="isAiClipping" class="spin" :size="15" />
+            <Scissors v-else :size="15" />
+            <span>{{ isAiClipping ? 'Planning' : 'Generate' }}</span>
+          </button>
+          <button v-if="isAiClipping" class="icon-button danger" type="button" title="Cancel AI clips" @click="emit('cancelAiClip')">
+            <Square :size="16" />
+          </button>
+          <button
+            class="secondary-action compact"
+            type="button"
+            :disabled="!aiClipProposal || aiClipProposal.clips.length === 0 || isAiClipping"
+            @click="emit('addAllAiClipCandidates')"
+          >
+            <Plus :size="14" />
+            <span>Add all</span>
+          </button>
+          <button
+            class="icon-button danger"
+            type="button"
+            title="Clear AI clip proposal"
+            :disabled="!aiClipProposal && !aiClipError"
+            @click="emit('clearAiClipProposal')"
+          >
+            <X :size="15" />
+          </button>
+        </div>
+
+        <p v-if="aiClipError" class="export-error">{{ aiClipError }}</p>
+
+        <div v-if="aiClipProposal" class="ai-clip-proposal">
+          <article v-for="candidate in aiClipProposal.clips" :key="candidate.id" class="ai-clip-candidate">
+            <div class="ai-clip-candidate-header">
+              <div>
+                <strong>{{ candidate.title }}</strong>
+                <span>{{ formatDuration(candidate.resolvedDuration) }}<template v-if="aiClipMetadata(candidate)"> · {{ aiClipMetadata(candidate) }}</template></span>
+              </div>
+              <button class="secondary-action compact" type="button" @click="emit('addAiClipCandidate', candidate.id)">
+                <Plus :size="13" />
+                <span>Add</span>
+              </button>
+            </div>
+
+            <p>{{ candidate.summary }}</p>
+            <p v-if="candidate.reason" class="ai-clip-reason">{{ candidate.reason }}</p>
+
+            <div class="transcript-selection-list">
+              <button
+                v-for="range in candidate.sourceRanges"
+                :key="`${candidate.id}:${range.start}:${range.end}:${range.label}`"
+                class="selection-jump ai-clip-range"
+                type="button"
+                @click="emit('seek', { assetId: candidate.sourceAssetId, sourceTime: range.start })"
+              >
+                <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
+                <strong>{{ range.label }}</strong>
+                <em v-if="range.reason">{{ range.reason }}</em>
+              </button>
+            </div>
+          </article>
+
+          <div v-if="aiClipProposal.warnings.length > 0" class="ai-edit-warnings">
+            <span v-for="warning in aiClipProposal.warnings" :key="warning">{{ warning }}</span>
           </div>
         </div>
       </section>

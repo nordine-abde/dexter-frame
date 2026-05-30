@@ -143,7 +143,12 @@ integrations should not require an application backend.
 
 ### Primary AI Editing Features
 
-- AI clipping: extract short-form clips from long-form source material.
+- AI clipping: extract multiple short-form candidates from long-form source
+  material. The first implementation should use transcript-backed AI proposals
+  with one or more source ranges per candidate, let users inspect and seek those
+  ranges, and append selected candidates to the timeline as editable clips.
+  Batch export of each candidate as a separate video is a later exporter
+  milestone.
 - Transcript-based editing: use granular speech transcription as the main
   semantic index for spoken-word video.
 - Transcript highlighting: let users drag across words like a highlighter,

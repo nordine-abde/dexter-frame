@@ -46,6 +46,11 @@ Known limits in the current implementation:
   Chat Completions-compatible request. The proposal output resolves to normal
   transcript selections so users can review, preview, and apply the rough cut
   through the existing pre-edit workflow.
+- AI clipping proposals are implemented in the transcription workspace through a
+  browser-side Chat Completions-compatible request. The selected completed
+  transcript drives multiple short-form candidates; each candidate exposes
+  seekable source ranges and can be appended as editable timeline clips on the
+  source asset's primary video or audio track. Batch export is deferred.
 - Generated caption tracks are implemented as non-editable project data. Users
   can generate or replace captions from a transcript, see caption cues in the
   timeline, preview active captions over video, download VTT/SRT sidecars, and
@@ -606,6 +611,64 @@ model limits. The scalable path is hierarchical: split the transcript into
 timestamp-preserving sections, ask for candidate keep ranges per section, then
 run a second pass that deduplicates, resolves repeated takes, and produces one
 final proposal.
+
+## AI Clipping Proposals
+
+AI clipping is a sibling workflow to AI editing, but its output is a ranked list
+of independent short-form clip candidates instead of one rough-cut keep list.
+The workflow still uses the completed transcript as the source of truth and
+still calls a browser-side Chat Completions-compatible `/chat/completions`
+endpoint. It must not use the OpenAI Responses API.
+
+The first implementation sends the selected transcript, a user clipping prompt,
+and the same configurable model settings used by AI editing: API key, base URL,
+model id, JSON mode, temperature, and maximum completion tokens. Credentials are
+session-only browser state and are never persisted in project data.
+
+The model output should be structured JSON with multiple candidates:
+
+```ts
+export interface AiClipProposal {
+  readonly transcriptId: string;
+  readonly sourceAssetId: string;
+  readonly clips: readonly AiClipCandidate[];
+  readonly warnings?: readonly string[];
+}
+
+export interface AiClipCandidate {
+  readonly id: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly reason: string;
+  readonly platform?: string;
+  readonly aspectRatio?: string;
+  readonly durationSeconds?: number;
+  readonly sourceRanges: readonly AiClipSourceRange[];
+}
+```
+
+Each candidate can contain one or more source ranges. Multiple ranges inside a
+single candidate represent the edit decisions for that one short video; ranges
+are merged only within the candidate. The engine must not merge ranges across
+different candidates, because overlapping candidates can represent different
+short-form ideas from the same source moment.
+
+Validation follows the AI editing rules:
+
+- Reject a proposal if it references another transcript or source asset.
+- Prefer word ids, fall back to segment ids, and treat timestamps as advisory.
+- Resolve ids against the normalized transcript, clamp to source duration, and
+  drop empty ranges.
+- Merge overlapping or touching ranges inside each candidate only.
+- Drop candidates whose ranges cannot be resolved.
+- Keep range labels based on transcript text; model reasons are metadata and
+  may be displayed separately.
+
+The first UI milestone lives in the transcription workspace. Users can generate
+clip candidates, inspect titles/summaries/reasons, seek each source range, and
+append one candidate or all candidates to the timeline as editable clips on the
+source asset's primary video or audio track. Batch exporting each candidate as a
+separate rendered file is a later exporter feature.
 
 ## Captions And Subtitles
 
