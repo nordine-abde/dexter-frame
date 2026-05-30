@@ -920,6 +920,21 @@ button:disabled {
   min-height: 88px;
 }
 
+.ai-edit-advanced {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  border-top: 1px solid #201f1f;
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+.ai-edit-advanced .section-title {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
 .caption-meta {
   gap: 5px;
 }

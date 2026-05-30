@@ -74,6 +74,9 @@ const VIDEO_OVERLAY_TRACK_ID = 'track-video-2';
 const VIDEO_PRIMARY_TRACK_ID = 'track-video-1';
 const AUDIO_PRIMARY_TRACK_ID = 'track-audio-1';
 const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
+const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
+const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
+const AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -241,6 +244,8 @@ const aiEditBaseUrl = ref('https://api.openai.com/v1');
 const aiEditModel = ref('gpt-4o-mini');
 const aiEditApiKey = ref('');
 const aiEditPrompt = ref('Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.');
+const aiEditTemperature = ref(AI_EDIT_DEFAULT_TEMPERATURE);
+const aiEditMaxCompletionTokens = ref(AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS);
 const aiEditJsonMode = ref(true);
 const aiEditProposal = ref<AiEditValidatedProposal | null>(null);
 const aiEditError = ref<string | null>(null);
@@ -1154,8 +1159,8 @@ async function startAiEditProposal() {
           apiKey: aiEditApiKey.value,
           baseUrl: aiEditBaseUrl.value,
           model: aiEditModel.value,
-          temperature: 0.2,
-          maxCompletionTokens: 4000,
+          temperature: normalizedAiEditTemperature.value,
+          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
           jsonMode: aiEditJsonMode.value,
         },
       },
@@ -1488,6 +1493,25 @@ function aiEditingErrorMessage(error: unknown) {
   }
 
   return error instanceof Error ? error.message : 'AI edit failed.';
+}
+
+const normalizedAiEditTemperature = computed(() => normalizeAiEditTemperature(aiEditTemperature.value));
+const normalizedAiEditMaxCompletionTokens = computed(() => normalizeAiEditMaxCompletionTokens(aiEditMaxCompletionTokens.value));
+
+function normalizeAiEditTemperature(value: number) {
+  if (!Number.isFinite(value)) {
+    return AI_EDIT_DEFAULT_TEMPERATURE;
+  }
+
+  return Math.min(2, Math.max(0, value));
+}
+
+function normalizeAiEditMaxCompletionTokens(value: number) {
+  if (!Number.isFinite(value) || value <= 0) {
+    return AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS;
+  }
+
+  return Math.min(AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT, Math.max(1, Math.round(value)));
 }
 
 function appendStartForTrack(trackId: string) {
@@ -1968,6 +1992,8 @@ onBeforeUnmount(() => {
           :ai-edit-model="aiEditModel"
           :ai-edit-api-key="aiEditApiKey"
           :ai-edit-prompt="aiEditPrompt"
+          :ai-edit-temperature="normalizedAiEditTemperature"
+          :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
           :ai-edit-json-mode="aiEditJsonMode"
           :ai-edit-proposal="aiEditProposal"
           :is-ai-editing="isAiEditing"
@@ -1994,6 +2020,8 @@ onBeforeUnmount(() => {
           @update:ai-edit-model="aiEditModel = $event"
           @update:ai-edit-api-key="aiEditApiKey = $event"
           @update:ai-edit-prompt="aiEditPrompt = $event"
+          @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+          @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
           @update:ai-edit-json-mode="aiEditJsonMode = $event"
           @start-ai-edit="startAiEditProposal"
           @cancel-ai-edit="cancelAiEditProposal"

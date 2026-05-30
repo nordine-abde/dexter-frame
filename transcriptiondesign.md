@@ -42,9 +42,10 @@ Known limits in the current implementation:
   behavior.
 - Transcript correction, transcript diffing, and manual caption editing are not
   implemented yet.
-- Transcript-based AI edit proposals are not implemented yet; the current
-  workflow exposes reviewable transcript ranges that can be added to the
-  timeline.
+- Transcript-based AI edit proposals are implemented through a browser-side
+  Chat Completions-compatible request. The proposal output resolves to normal
+  transcript selections so users can review, preview, and apply the rough cut
+  through the existing pre-edit workflow.
 - Generated caption tracks are implemented as non-editable project data. Users
   can generate or replace captions from a transcript, see caption cues in the
   timeline, preview active captions over video, download VTT/SRT sidecars, and
@@ -543,9 +544,10 @@ Recommended initial input:
 The initial provider integration should call a Chat Completions-compatible
 `/chat/completions` endpoint directly from the browser. It must not use the
 OpenAI Responses API. The UI should expose at least the API key, base URL, and
-model id so users can choose OpenAI or compatible model providers. Provider
-credentials remain session-only browser state and must not be saved into the
-project.
+model id so users can choose OpenAI or compatible model providers. Advanced
+request controls should expose temperature and maximum completion tokens without
+coupling the editor engine to a specific provider. Provider credentials remain
+session-only browser state and must not be saved into the project.
 
 The model output should be structured JSON, not prose. The editor should ask for
 ordered keep ranges with stable transcript references:

@@ -164,6 +164,9 @@ integrations should not require an application backend.
   Chat Completions-compatible request, not the OpenAI Responses API. Users should
   be able to provide their own API key, base URL, and model id so the workflow can
   target OpenAI or compatible providers without changing the editor engine.
+  Advanced request parameters such as temperature and maximum completion tokens
+  should remain visible and configurable for users who need provider-specific
+  control.
 - Pre-editing: automatically remove or reduce silences before the user starts
   manual editing.
 - Recording-aware auto editing: support workflows where the creator records

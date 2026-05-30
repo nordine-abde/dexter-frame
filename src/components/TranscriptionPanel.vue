@@ -50,6 +50,8 @@ const props = defineProps<{
   aiEditModel: string;
   aiEditApiKey: string;
   aiEditPrompt: string;
+  aiEditTemperature: number;
+  aiEditMaxCompletionTokens: number;
   aiEditJsonMode: boolean;
   aiEditProposal: AiEditValidatedProposal | null;
   isAiEditing: boolean;
@@ -68,6 +70,8 @@ const emit = defineEmits<{
   'update:aiEditModel': [model: string];
   'update:aiEditApiKey': [apiKey: string];
   'update:aiEditPrompt': [prompt: string];
+  'update:aiEditTemperature': [temperature: number];
+  'update:aiEditMaxCompletionTokens': [maxCompletionTokens: number];
   'update:aiEditJsonMode': [enabled: boolean];
   start: [];
   cancel: [];
@@ -150,6 +154,24 @@ function emitProvider(providerId: string) {
 function updateExpectedSpeakers(value: string) {
   const parsed = Number(value);
   emit('update:expectedSpeakers', Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null);
+}
+
+function updateAiEditTemperature(value: string) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return;
+  }
+
+  emit('update:aiEditTemperature', Math.min(2, Math.max(0, parsed)));
+}
+
+function updateAiEditMaxCompletionTokens(value: string) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return;
+  }
+
+  emit('update:aiEditMaxCompletionTokens', Math.round(parsed));
 }
 
 function segmentWords(segment: TranscriptSegment) {
@@ -516,6 +538,39 @@ onBeforeUnmount(() => {
             @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
           />
         </label>
+
+        <div class="ai-edit-advanced">
+          <div class="section-title">
+            <h3>Advanced settings</h3>
+          </div>
+
+          <label class="export-field compact">
+            <span>Temperature</span>
+            <input
+              class="text-control"
+              type="number"
+              min="0"
+              max="2"
+              step="0.1"
+              :value="aiEditTemperature"
+              :disabled="isAiEditing"
+              @input="updateAiEditTemperature(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label class="export-field compact">
+            <span>Max tokens</span>
+            <input
+              class="text-control"
+              type="number"
+              min="1"
+              step="256"
+              :value="aiEditMaxCompletionTokens"
+              :disabled="isAiEditing"
+              @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+        </div>
 
         <p class="transcription-disclosure">
           Chat Completions request from this browser. Keys stay in this browser session.
