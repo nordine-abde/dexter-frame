@@ -146,6 +146,9 @@ integrations should not require an application backend.
 - AI clipping: extract short-form clips from long-form source material.
 - Transcript-based editing: use granular speech transcription as the main
   semantic index for spoken-word video.
+- Transcript highlighting: let users drag across words like a highlighter,
+  persist those transcript ranges, mirror them on matching timeline clips, and
+  review the selected-only pre-edit before applying it.
 - Instruction-based editing: let users request edits such as keeping only the
   sections where specific topics, phrases, or concepts are discussed.
 - Pre-editing: automatically remove or reduce silences before the user starts
@@ -156,6 +159,10 @@ integrations should not require an application backend.
   discarded takes or apply simple edit decisions.
 - The AI should produce editable timeline changes, not opaque final videos. The
   user should be able to review, accept, reject, and refine the generated edit.
+- Transcript-driven pre-edits should remain reviewable edit decisions. Applying
+  highlighted ranges replaces the matching source asset's timeline material
+  with clips for the selected source-time ranges, cutting unselected transcript
+  portions while keeping the result editable.
 - Speech content is the first semantic layer. Visual understanding can be added
   later, but the initial AI workflows should maximize leverage from
   transcription, timestamps, speaker turns, pauses, and detected edit commands.

@@ -474,6 +474,10 @@ Initial UI surfaces:
 - Error state with retry.
 - Completed transcript view with searchable text.
 - Word or phrase selection that can seek the preview to source/timeline time.
+- Highlighter-style word selection that stores source-time ranges and mirrors
+  those ranges on the timeline while the user drags across transcript text.
+- Pre-edit controls to preview selected transcript ranges only and then apply
+  the selected ranges as editable timeline clips.
 
 Provider disclosure:
 
@@ -490,6 +494,13 @@ model:
 - Click a transcript segment to seek.
 - Select transcript text and create a timeline range from matching source word
   times.
+- Drag over transcript words to create persistent source-time highlight ranges.
+- Show committed and in-progress transcript highlight ranges on every timeline
+  clip that references the same source asset and source-time interval.
+- Preview a selected-only pre-edit by skipping unselected timeline spans before
+  mutating the project.
+- Apply transcript highlights by replacing the matching source asset's timeline
+  clips with contiguous clips for the selected ranges.
 - Search transcript text across source assets.
 - Generate captions from transcript segments.
 - Detect silence from gaps between words and propose cuts.
@@ -507,6 +518,9 @@ Requirements:
 - Store normalized transcript documents.
 - Do not store provider API keys.
 - Store enough provider metadata to know how the transcript was generated.
+- Store transcript highlight ranges with transcript id, source asset id,
+  source start/end time, label, and stable ids so transcript-driven edits can
+  be saved and reopened.
 - Allow replacing a transcript for an asset.
 - Allow deleting transcripts independently from media assets.
 - Preserve transcript ids so future caption and edit proposals can reference

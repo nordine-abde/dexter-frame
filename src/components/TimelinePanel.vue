@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { Hand, Magnet, MousePointer2, Scissors, ZoomIn } from '@lucide/vue';
 
-import type { EditorAsset, EditorTrack, ToolMode } from '../types/editor';
+import type { EditorAsset, EditorClip, EditorTrack, TimelineSourceHighlight, ToolMode } from '../types/editor';
 import { formatTimecode } from '../utils/timecode';
 
 const props = defineProps<{
@@ -14,6 +14,7 @@ const props = defineProps<{
   selectedClipId: string | null;
   activeTool: ToolMode;
   zoom: number;
+  sourceHighlights: TimelineSourceHighlight[];
 }>();
 
 const emit = defineEmits<{
@@ -51,6 +52,33 @@ function clipStyle(startFrame: number, durationFrames: number) {
   return {
     left: `${startFrame * pixelsPerFrame.value}px`,
     width: `${Math.max(24, durationFrames * pixelsPerFrame.value)}px`,
+  };
+}
+
+function clipHighlights(clip: EditorClip) {
+  const clipSourceStart = clip.sourceStartFrame;
+  const clipSourceEnd = clip.sourceStartFrame + clip.durationFrames;
+
+  return props.sourceHighlights
+    .filter((highlight) => highlight.assetId === clip.assetId)
+    .map((highlight) => {
+      const startFrame = Math.max(highlight.startFrame, clipSourceStart);
+      const endFrame = Math.min(highlight.endFrame, clipSourceEnd);
+      return {
+        ...highlight,
+        startFrame,
+        endFrame,
+        leftFrame: startFrame - clipSourceStart,
+        durationFrames: endFrame - startFrame,
+      };
+    })
+    .filter((highlight) => highlight.durationFrames > 0);
+}
+
+function highlightStyle(leftFrame: number, durationFrames: number) {
+  return {
+    left: `${leftFrame * pixelsPerFrame.value}px`,
+    width: `${Math.max(2, durationFrames * pixelsPerFrame.value)}px`,
   };
 }
 
@@ -193,6 +221,13 @@ function frameFromPointer(event: PointerEvent) {
                 "
               >
                 <span class="trim-handle start" @pointerdown="beginTrim($event, clip.id, 'start')" />
+                <span
+                  v-for="highlight in clipHighlights(clip)"
+                  :key="highlight.id"
+                  class="clip-source-highlight"
+                  :class="{ active: highlight.active }"
+                  :style="highlightStyle(highlight.leftFrame, highlight.durationFrames)"
+                />
                 <span class="clip-title">{{ clip.name }}</span>
                 <span class="clip-meta">{{ assetFor(clip.assetId)?.kind ?? clip.kind }}</span>
                 <span class="trim-handle end" @pointerdown="beginTrim($event, clip.id, 'end')" />

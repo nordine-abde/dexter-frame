@@ -3,7 +3,9 @@ import type {
   AddClipInput,
   AddMediaAssetInput,
   AddTimelineTrackInput,
+  AddTranscriptSelectionInput,
   AddTranscriptInput,
+  ClearTranscriptSelectionsInput,
   ClipAudio,
   ClipCrop,
   ClipTransform,
@@ -23,6 +25,8 @@ import type {
   TimelineSettings,
   TimelineTrack,
   TimelineTrackId,
+  TranscriptSelectionId,
+  TranscriptSelectionRange,
   TrackKind,
   TrimClipInput,
 } from "./types";
@@ -36,6 +40,7 @@ export type EngineErrorCode =
   | "duplicate_id"
   | "invalid_input"
   | "locked_track"
+  | "transcript_selection_not_found"
   | "transcript_not_found"
   | "track_kind_mismatch"
   | "track_not_found";
@@ -108,6 +113,8 @@ export function createProject(input: CreateProjectInput = {}): EditorProject {
     mediaAssetOrder: [],
     transcripts: {},
     transcriptOrder: [],
+    transcriptSelections: {},
+    transcriptSelectionOrder: [],
     timeline: {
       id: createEngineId("timeline"),
       settings,
@@ -239,6 +246,9 @@ export function replaceTranscript(
   const nextTranscripts = { ...transcripts };
   delete nextTranscripts[existingTranscriptId];
   nextTranscripts[transcript.id] = transcript;
+  const nextTranscriptSelections = filterTranscriptSelections(project, {
+    transcriptId: existingTranscriptId,
+  });
 
   return {
     project: touchProject(project, {
@@ -246,6 +256,8 @@ export function replaceTranscript(
       transcriptOrder: projectTranscriptOrder(project).map((transcriptId) =>
         transcriptId === existingTranscriptId ? transcript.id : transcriptId,
       ),
+      transcriptSelections: nextTranscriptSelections.selections,
+      transcriptSelectionOrder: nextTranscriptSelections.order,
     }),
     value: transcript,
   };
@@ -262,13 +274,130 @@ export function removeTranscript(
 
   const transcripts = { ...projectTranscripts(project) };
   delete transcripts[transcriptId];
+  const nextTranscriptSelections = filterTranscriptSelections(project, {
+    transcriptId,
+  });
 
   return {
     project: touchProject(project, {
       transcripts,
       transcriptOrder: projectTranscriptOrder(project).filter((orderedTranscriptId) => orderedTranscriptId !== transcriptId),
+      transcriptSelections: nextTranscriptSelections.selections,
+      transcriptSelectionOrder: nextTranscriptSelections.order,
     }),
     value: transcript,
+  };
+}
+
+export function addTranscriptSelection(
+  project: EditorProject,
+  input: AddTranscriptSelectionInput,
+): ProjectOperationResult<TranscriptSelectionRange> {
+  const transcript = requireTranscript(project, input.transcriptId);
+  const asset = requireAsset(project, input.sourceAssetId);
+
+  if (transcript.sourceAssetId !== asset.id) {
+    throw new EngineError(
+      "invalid_input",
+      `Transcript '${transcript.id}' belongs to media asset '${transcript.sourceAssetId}', not '${asset.id}'.`,
+    );
+  }
+
+  const id = input.id ?? createEngineId("transcript_selection");
+  const selections = projectTranscriptSelections(project);
+  if (selections[id]) {
+    throw new EngineError("duplicate_id", `Transcript selection '${id}' already exists.`);
+  }
+
+  const range = normalizeSourceRange(input.start, input.end, asset.duration ?? transcript.sourceDuration);
+  assertMinimum(range.end - range.start, MIN_CLIP_DURATION_SECONDS, "Transcript selection duration");
+
+  const now = nowIso();
+  const selection: TranscriptSelectionRange = {
+    id,
+    transcriptId: transcript.id,
+    sourceAssetId: asset.id,
+    start: range.start,
+    end: range.end,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const label = input.label?.trim();
+  if (label) {
+    assignOptional(selection, "label", label);
+  }
+
+  return {
+    project: touchProject(project, {
+      transcriptSelections: {
+        ...selections,
+        [id]: selection,
+      },
+      transcriptSelectionOrder: [...projectTranscriptSelectionOrder(project), id],
+    }),
+    value: selection,
+  };
+}
+
+export function removeTranscriptSelection(
+  project: EditorProject,
+  selectionId: TranscriptSelectionId,
+): ProjectOperationResult<TranscriptSelectionRange> {
+  const selection = projectTranscriptSelections(project)[selectionId];
+  if (!selection) {
+    throw new EngineError("transcript_selection_not_found", `Transcript selection '${selectionId}' was not found.`);
+  }
+
+  const selections = { ...projectTranscriptSelections(project) };
+  delete selections[selectionId];
+
+  return {
+    project: touchProject(project, {
+      transcriptSelections: selections,
+      transcriptSelectionOrder: projectTranscriptSelectionOrder(project).filter((orderedId) => orderedId !== selectionId),
+    }),
+    value: selection,
+  };
+}
+
+export function clearTranscriptSelections(
+  project: EditorProject,
+  input: ClearTranscriptSelectionsInput = {},
+): ProjectOperationResult<readonly TranscriptSelectionRange[]> {
+  const removed: TranscriptSelectionRange[] = [];
+  const selections: Record<TranscriptSelectionId, TranscriptSelectionRange> = {};
+  const order: TranscriptSelectionId[] = [];
+
+  for (const selectionId of projectTranscriptSelectionOrder(project)) {
+    const selection = projectTranscriptSelections(project)[selectionId];
+    if (!selection) {
+      continue;
+    }
+
+    const matchesTranscript = input.transcriptId === undefined || selection.transcriptId === input.transcriptId;
+    const matchesAsset = input.sourceAssetId === undefined || selection.sourceAssetId === input.sourceAssetId;
+    if (matchesTranscript && matchesAsset) {
+      removed.push(selection);
+      continue;
+    }
+
+    selections[selection.id] = selection;
+    order.push(selection.id);
+  }
+
+  if (removed.length === 0) {
+    return {
+      project,
+      value: removed,
+    };
+  }
+
+  return {
+    project: touchProject(project, {
+      transcriptSelections: selections,
+      transcriptSelectionOrder: order,
+    }),
+    value: removed,
   };
 }
 
@@ -809,6 +938,60 @@ function projectTranscriptOrder(project: EditorProject): readonly TranscriptDocu
   return transcriptOrder;
 }
 
+function projectTranscriptSelections(project: EditorProject): Readonly<Record<TranscriptSelectionId, TranscriptSelectionRange>> {
+  return project.transcriptSelections ?? {};
+}
+
+function projectTranscriptSelectionOrder(project: EditorProject): readonly TranscriptSelectionId[] {
+  const selections = projectTranscriptSelections(project);
+  const seen = new Set<TranscriptSelectionId>();
+  const selectionOrder: TranscriptSelectionId[] = [];
+
+  for (const selectionId of project.transcriptSelectionOrder ?? Object.keys(selections)) {
+    if (!seen.has(selectionId) && selections[selectionId] !== undefined) {
+      seen.add(selectionId);
+      selectionOrder.push(selectionId);
+    }
+  }
+
+  for (const selectionId of Object.keys(selections)) {
+    if (!seen.has(selectionId)) {
+      selectionOrder.push(selectionId);
+    }
+  }
+
+  return selectionOrder;
+}
+
+function filterTranscriptSelections(
+  project: EditorProject,
+  input: ClearTranscriptSelectionsInput,
+): {
+  readonly selections: Readonly<Record<TranscriptSelectionId, TranscriptSelectionRange>>;
+  readonly order: readonly TranscriptSelectionId[];
+} {
+  const selections: Record<TranscriptSelectionId, TranscriptSelectionRange> = {};
+  const order: TranscriptSelectionId[] = [];
+
+  for (const selectionId of projectTranscriptSelectionOrder(project)) {
+    const selection = projectTranscriptSelections(project)[selectionId];
+    if (!selection) {
+      continue;
+    }
+
+    const matchesTranscript = input.transcriptId === undefined || selection.transcriptId === input.transcriptId;
+    const matchesAsset = input.sourceAssetId === undefined || selection.sourceAssetId === input.sourceAssetId;
+    if (matchesTranscript && matchesAsset) {
+      continue;
+    }
+
+    selections[selection.id] = selection;
+    order.push(selection.id);
+  }
+
+  return { selections, order };
+}
+
 function updateClip(
   project: EditorProject,
   clipId: TimelineClipId,
@@ -865,6 +1048,15 @@ function requireAsset(project: EditorProject, assetId: MediaAssetId): MediaAsset
   }
 
   return asset;
+}
+
+function requireTranscript(project: EditorProject, transcriptId: TranscriptDocumentId): TranscriptDocument {
+  const transcript = projectTranscripts(project)[transcriptId];
+  if (!transcript) {
+    throw new EngineError("transcript_not_found", `Transcript '${transcriptId}' was not found.`);
+  }
+
+  return transcript;
 }
 
 function requireTrack(timeline: Timeline, trackId: TimelineTrackId): TimelineTrack {
@@ -954,6 +1146,26 @@ function normalizeClipDuration(asset: MediaAsset, sourceStart: Seconds, duration
   }
 
   return assertMinimum(asset.duration - sourceStart, MIN_CLIP_DURATION_SECONDS, "Clip duration");
+}
+
+function normalizeSourceRange(start: Seconds, end: Seconds, sourceDuration: Seconds | undefined): { readonly start: Seconds; readonly end: Seconds } {
+  const normalizedStart = assertNonNegative(start, "Transcript selection start");
+  const normalizedEnd = assertNonNegative(end, "Transcript selection end");
+  const rangeStart = Math.min(normalizedStart, normalizedEnd);
+  const rangeEnd = Math.max(normalizedStart, normalizedEnd);
+
+  if (sourceDuration === undefined) {
+    return {
+      start: rangeStart,
+      end: rangeEnd,
+    };
+  }
+
+  const safeDuration = assertNonNegative(sourceDuration, "Source duration");
+  return {
+    start: clamp(rangeStart, 0, safeDuration),
+    end: clamp(rangeEnd, 0, safeDuration),
+  };
 }
 
 function assertClipFitsAsset(asset: MediaAsset, clip: TimelineClip): void {

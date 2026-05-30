@@ -2,12 +2,15 @@ import {
   addClip,
   addMediaAsset,
   addTimelineTrack,
+  addTranscriptSelection,
   addTranscript,
+  clearTranscriptSelections,
   computeTimelineDuration,
   createProject,
   findActiveClips,
   moveClip,
   removeClip,
+  removeTranscriptSelection,
   removeTranscript,
   replaceTranscript,
   selectClips,
@@ -22,7 +25,9 @@ import type {
   AddClipInput,
   AddMediaAssetInput,
   AddTimelineTrackInput,
+  AddTranscriptSelectionInput,
   AddTranscriptInput,
+  ClearTranscriptSelectionsInput,
   ClipCrop,
   ClipTransform,
   CreateProjectInput,
@@ -41,6 +46,8 @@ import type {
   TimelineClip,
   TimelineClipId,
   TimelineTrack,
+  TranscriptSelectionId,
+  TranscriptSelectionRange,
   TrimClipInput,
   Unsubscribe,
 } from "./types";
@@ -104,6 +111,18 @@ export class EditorEngine {
 
   removeTranscript(transcriptId: TranscriptDocumentId): TranscriptDocument {
     return this.commit("transcript:remove", removeTranscript(this.project, transcriptId));
+  }
+
+  addTranscriptSelection(input: AddTranscriptSelectionInput): TranscriptSelectionRange {
+    return this.commit("transcript-selection:add", addTranscriptSelection(this.project, input));
+  }
+
+  removeTranscriptSelection(selectionId: TranscriptSelectionId): TranscriptSelectionRange {
+    return this.commit("transcript-selection:remove", removeTranscriptSelection(this.project, selectionId));
+  }
+
+  clearTranscriptSelections(input: ClearTranscriptSelectionsInput = {}): readonly TranscriptSelectionRange[] {
+    return this.commit("transcript-selection:clear", clearTranscriptSelections(this.project, input));
   }
 
   addTrack(input: AddTimelineTrackInput): TimelineTrack {

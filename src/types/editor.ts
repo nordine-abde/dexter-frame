@@ -48,3 +48,11 @@ export interface EditorTrack {
   solo: boolean;
   clips: EditorClip[];
 }
+
+export interface TimelineSourceHighlight {
+  id: string;
+  assetId: string;
+  startFrame: number;
+  endFrame: number;
+  active: boolean;
+}

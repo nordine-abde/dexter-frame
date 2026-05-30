@@ -6,6 +6,7 @@ export type MediaAssetId = string;
 export type TimelineId = string;
 export type TimelineTrackId = string;
 export type TimelineClipId = string;
+export type TranscriptSelectionId = string;
 
 export type MediaKind = "video" | "audio" | "image";
 export type TrackKind = "video" | "audio";
@@ -89,6 +90,17 @@ export interface Timeline {
   readonly selectedClipIds: readonly TimelineClipId[];
 }
 
+export interface TranscriptSelectionRange {
+  readonly id: TranscriptSelectionId;
+  readonly transcriptId: TranscriptDocumentId;
+  readonly sourceAssetId: MediaAssetId;
+  readonly start: Seconds;
+  readonly end: Seconds;
+  readonly label?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export interface EditorProject {
   readonly id: ProjectId;
   readonly name: string;
@@ -96,6 +108,8 @@ export interface EditorProject {
   readonly mediaAssetOrder: readonly MediaAssetId[];
   readonly transcripts: Readonly<Record<TranscriptDocumentId, TranscriptDocument>>;
   readonly transcriptOrder: readonly TranscriptDocumentId[];
+  readonly transcriptSelections?: Readonly<Record<TranscriptSelectionId, TranscriptSelectionRange>>;
+  readonly transcriptSelectionOrder?: readonly TranscriptSelectionId[];
   readonly timeline: Timeline;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -155,6 +169,20 @@ export interface ReplaceTranscriptInput {
   readonly existingTranscriptId?: TranscriptDocumentId;
 }
 
+export interface AddTranscriptSelectionInput {
+  readonly id?: TranscriptSelectionId;
+  readonly transcriptId: TranscriptDocumentId;
+  readonly sourceAssetId: MediaAssetId;
+  readonly start: Seconds;
+  readonly end: Seconds;
+  readonly label?: string;
+}
+
+export interface ClearTranscriptSelectionsInput {
+  readonly transcriptId?: TranscriptDocumentId;
+  readonly sourceAssetId?: MediaAssetId;
+}
+
 export type ClipSelectionMode = "replace" | "add" | "remove" | "toggle" | "clear";
 
 export interface SelectClipsInput {
@@ -212,6 +240,9 @@ export type EditorOperationName =
   | "transcript:add"
   | "transcript:remove"
   | "transcript:replace"
+  | "transcript-selection:add"
+  | "transcript-selection:remove"
+  | "transcript-selection:clear"
   | "track:add"
   | "clip:add"
   | "clip:remove"

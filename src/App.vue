@@ -11,7 +11,16 @@ import StatusBar from './components/StatusBar.vue';
 import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
 import TranscriptionPanel from './components/TranscriptionPanel.vue';
-import { EditorEngine, type EditorOperationName, type EditorSnapshot, type MediaAsset, type ProjectId, type TimelineClip, type TimelineTrack } from './engine';
+import {
+  EditorEngine,
+  type EditorOperationName,
+  type EditorSnapshot,
+  type MediaAsset,
+  type ProjectId,
+  type TimelineClip,
+  type TimelineTrack,
+  type TranscriptSelectionRange,
+} from './engine';
 import { mediaRecorderWebMDraftExporter } from './export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from './export/types';
 import { webCodecsMp4Exporter } from './export/webcodecs-mp4-exporter';
@@ -34,7 +43,7 @@ import {
   type TranscriptionProviderCapabilities,
   type TranscriptionProviderId,
 } from './transcription';
-import type { EditorAsset, EditorClip, EditorTrack, TransformState } from './types/editor';
+import type { EditorAsset, EditorClip, EditorTrack, TimelineSourceHighlight, TransformState } from './types/editor';
 import { formatTimecode, framesToSeconds, secondsToFrames } from './utils/timecode';
 
 const FPS = 30;
@@ -49,6 +58,14 @@ type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
 type WorkspaceId = 'projects' | 'editor' | 'transcription';
+
+interface TranscriptSelectionDraft {
+  readonly transcriptId: string;
+  readonly assetId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+}
 
 interface ExportSettings {
   readonly format: ExportFormat;
@@ -140,6 +157,9 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'transcript:add',
   'transcript:remove',
   'transcript:replace',
+  'transcript-selection:add',
+  'transcript-selection:remove',
+  'transcript-selection:clear',
   'track:add',
   'clip:add',
   'clip:remove',
@@ -190,6 +210,8 @@ const transcriptionProgress = ref<TranscriptionProgress | null>(null);
 const transcriptionError = ref<string | null>(null);
 const transcriptionController = ref<AbortController | null>(null);
 const transcriptSearchQuery = ref('');
+const transcriptDraftSelection = ref<TranscriptSelectionDraft | null>(null);
+const transcriptPreEditPreviewActive = ref(false);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -206,8 +228,6 @@ const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
 let transportFrameId: number | null = null;
-let transportStartedAt = 0;
-let transportStartTime = 0;
 
 const unsubscribe = engine.subscribe((event) => {
   if (event.type === 'snapshot:changed') {
@@ -238,6 +258,12 @@ const tracks = computed<EditorTrack[]>(() => timeline.value.tracks.map(toViewTra
 
 const currentFrame = computed(() => secondsToFrames(playheadTime.value, fps.value));
 const totalFrames = computed(() => Math.max(secondsToFrames(snapshot.value.duration, fps.value), secondsToFrames(30, fps.value)));
+const transcriptTimelineHighlights = computed<TimelineSourceHighlight[]>(() => {
+  const committed = selectedTranscriptSelections.value.map((range) => transcriptRangeToTimelineHighlight(range, false));
+  const draft = transcriptDraftSelection.value ? [transcriptRangeToTimelineHighlight(transcriptDraftSelection.value, true)] : [];
+  return [...committed, ...draft];
+});
+const transcriptPreEditSpans = computed(() => timelineSpansForTranscriptRanges(selectedTranscriptSelections.value));
 
 const selectedClipId = computed(() => snapshot.value.selectedClipIds[0] ?? null);
 const selectedClip = computed(() => (selectedClipId.value ? toViewClip(findEngineClip(selectedClipId.value)) : null));
@@ -260,6 +286,18 @@ const selectedTranscript = computed(() => {
       .map((transcriptId) => transcripts[transcriptId])
       .find((transcript): transcript is TranscriptDocument => Boolean(transcript && transcript.sourceAssetId === assetId)) ?? null
   );
+});
+const selectedTranscriptSelections = computed<TranscriptSelectionRange[]>(() => {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return [];
+  }
+
+  const selections = project.value.transcriptSelections ?? {};
+  return (project.value.transcriptSelectionOrder ?? Object.keys(selections))
+    .map((selectionId) => selections[selectionId])
+    .filter((selection): selection is TranscriptSelectionRange => Boolean(selection && selection.transcriptId === transcript.id))
+    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
 });
 const transcriptionProviderOptions = computed<TranscriptionProviderCapabilities[]>(() =>
   transcriptionProviderIds.map((providerId) => getTranscriptionProvider(providerId).capabilities),
@@ -365,7 +403,7 @@ function previewBoundaryBridgeTime(time: number) {
 const currentTimecode = computed(() => formatTimecode(currentFrame.value, fps.value));
 const totalTimecode = computed(() => formatTimecode(totalFrames.value, fps.value));
 const isExporting = computed(() => exportController.value !== null);
-const canPlayTimeline = computed(() => snapshot.value.duration > 0);
+const canPlayTimeline = computed(() => snapshot.value.duration > 0 && (!transcriptPreEditPreviewActive.value || transcriptPreEditSpans.value.length > 0));
 const selectedExportFormat = computed(
   () => EXPORT_FORMAT_OPTIONS.find((option) => option.id === exportSettings.value.format) ?? EXPORT_FORMAT_OPTIONS[0],
 );
@@ -407,6 +445,7 @@ async function importFiles(fileList: FileList | File[]) {
 
     const viewAsset = toViewAsset(asset);
     assetFiles.set(asset.id, file);
+    resetTranscriptEditPreview();
     selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
@@ -433,12 +472,18 @@ function addClipForAsset(asset: EditorAsset) {
 }
 
 function selectMediaAsset(asset: EditorAsset) {
+  if (selectedMediaAssetId.value !== asset.id) {
+    resetTranscriptEditPreview();
+  }
   selectedMediaAssetId.value = asset.id;
 }
 
 function selectClip(clipId: string) {
   const clip = findEngineClip(clipId);
   if (clip) {
+    if (selectedMediaAssetId.value !== clip.assetId) {
+      resetTranscriptEditPreview();
+    }
     selectedMediaAssetId.value = clip.assetId;
   }
   engine.selectClip(clipId);
@@ -454,6 +499,14 @@ function seek(frame: number) {
 function updatePlaybackState(nextValue: boolean) {
   if (nextValue && !canPlayTimeline.value) {
     return;
+  }
+
+  if (nextValue && transcriptPreEditPreviewActive.value) {
+    const previewStart = transcriptPreEditStartForTime(playheadTime.value);
+    if (previewStart === null) {
+      return;
+    }
+    engine.setPlayheadTime(previewStart);
   }
 
   isPlaying.value = nextValue;
@@ -650,6 +703,7 @@ async function loadSavedProject(projectId?: ProjectId) {
       ...loadedProject.project,
       mediaAssets,
     });
+    resetTranscriptEditPreview();
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
     markProjectClean('Loaded from browser');
     await refreshSavedProjects();
@@ -912,10 +966,156 @@ function deleteSelectedTranscript() {
     return;
   }
 
+  resetTranscriptEditPreview();
   engine.removeTranscript(transcript.id);
   transcriptionProgress.value = null;
   transcriptionError.value = null;
   transcriptSearchQuery.value = '';
+}
+
+function previewTranscriptSelection(selection: TranscriptSelectionDraft | null) {
+  if (!selection || !selectedTranscript.value || selection.transcriptId !== selectedTranscript.value.id) {
+    transcriptDraftSelection.value = null;
+    return;
+  }
+
+  transcriptDraftSelection.value = normalizedTranscriptSelectionDraft(selection);
+}
+
+function commitTranscriptSelection(selection: TranscriptSelectionDraft) {
+  const transcript = selectedTranscript.value;
+  if (!transcript || selection.transcriptId !== transcript.id || selection.assetId !== transcript.sourceAssetId) {
+    return;
+  }
+
+  const normalized = normalizedTranscriptSelectionDraft(selection);
+  if (normalized.end - normalized.start <= 1 / fps.value) {
+    transcriptDraftSelection.value = null;
+    return;
+  }
+
+  try {
+    engine.addTranscriptSelection({
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      start: normalized.start,
+      end: normalized.end,
+      label: normalized.label,
+    });
+    transcriptDraftSelection.value = null;
+    projectStatus.value = 'Transcript range highlighted';
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+function removeTranscriptSelection(selectionId: string) {
+  try {
+    engine.removeTranscriptSelection(selectionId);
+    if (selectedTranscriptSelections.value.length <= 1) {
+      transcriptPreEditPreviewActive.value = false;
+    }
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+function clearSelectedTranscriptSelections() {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  try {
+    engine.clearTranscriptSelections({ transcriptId: transcript.id });
+    resetTranscriptEditPreview();
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+function toggleTranscriptPreEditPreview(enabled: boolean) {
+  transcriptPreEditPreviewActive.value = enabled && transcriptPreEditSpans.value.length > 0;
+  transcriptDraftSelection.value = null;
+
+  if (!transcriptPreEditPreviewActive.value) {
+    updatePlaybackState(false);
+    return;
+  }
+
+  const previewStart = transcriptPreEditStartForTime(playheadTime.value);
+  if (previewStart !== null) {
+    engine.setPlayheadTime(previewStart);
+  }
+  projectStatus.value = 'Transcript pre-edit preview';
+}
+
+function applyTranscriptPreEdit() {
+  const transcript = selectedTranscript.value;
+  const asset = selectedTranscriptionAsset.value;
+  const ranges = mergeTranscriptRanges(selectedTranscriptSelections.value);
+  if (!transcript || !asset || asset.kind === 'image' || ranges.length === 0) {
+    return;
+  }
+
+  updatePlaybackState(false);
+  transcriptPreEditPreviewActive.value = false;
+  transcriptDraftSelection.value = null;
+
+  const matchingClips = timeline.value.tracks
+    .flatMap((track) => track.clips.map((clip) => ({ track, clip })))
+    .filter(({ clip }) => clip.assetId === asset.id)
+    .sort((a, b) => a.clip.start - b.clip.start);
+  const targetTrackId = matchingClips[0]?.track.id ?? (asset.kind === 'audio' ? AUDIO_PRIMARY_TRACK_ID : VIDEO_PRIMARY_TRACK_ID);
+  const baseStart = matchingClips[0]?.clip.start ?? appendStartForTrack(targetTrackId);
+  const templateClip = matchingClips[0]?.clip;
+  const removedClipIds = matchingClips.map(({ clip }) => clip.id);
+  const addedClipIds: string[] = [];
+  const targetDuration = ranges.reduce((total, range) => total + range.end - range.start, 0);
+  const targetTrack = timeline.value.tracks.find((track) => track.id === targetTrackId);
+  const blockingClip = targetTrack?.clips.find(
+    (clip) => !removedClipIds.includes(clip.id) && timeRangesOverlap(clip.start, clip.start + clip.duration, baseStart, baseStart + targetDuration),
+  );
+  if (blockingClip) {
+    projectStatus.value = 'Transcript edit would overlap another clip';
+    return;
+  }
+
+  try {
+    for (const clipId of removedClipIds) {
+      engine.removeClip(clipId);
+    }
+
+    let cursor = baseStart;
+    for (const range of ranges) {
+      const duration = range.end - range.start;
+      const clip = engine.addClip({
+        assetId: asset.id,
+        trackId: targetTrackId,
+        name: range.label || `${asset.name} ${formatTimecode(secondsToFrames(range.start, fps.value), fps.value)}`,
+        start: cursor,
+        duration,
+        sourceStart: range.start,
+        transform: templateClip?.transform,
+        crop: templateClip?.crop,
+        audio: templateClip?.audio,
+        metadata: {
+          transcriptSelectionId: range.id,
+          transcriptId: transcript.id,
+        },
+      });
+      addedClipIds.push(clip.id);
+      cursor += duration;
+    }
+
+    if (addedClipIds[0]) {
+      engine.selectClip(addedClipIds[0]);
+      engine.setPlayheadTime(baseStart);
+    }
+    projectStatus.value = `Applied ${ranges.length} transcript ranges`;
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
 }
 
 function seekTranscriptSource(payload: { assetId: string; sourceTime: number }) {
@@ -1050,6 +1250,161 @@ function appendStartForTrack(trackId: string) {
   return track ? track.clips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), track.clips.length > 0 ? 1 : 0) : 0;
 }
 
+function resetTranscriptEditPreview() {
+  transcriptDraftSelection.value = null;
+  transcriptPreEditPreviewActive.value = false;
+}
+
+function normalizedTranscriptSelectionDraft(selection: TranscriptSelectionDraft): TranscriptSelectionDraft {
+  const transcript = selectedTranscript.value;
+  const sourceDuration = selectedTranscriptionAsset.value?.duration ?? transcript?.sourceDuration ?? Math.max(selection.start, selection.end);
+  const start = clamp(Math.min(selection.start, selection.end), 0, sourceDuration);
+  const end = clamp(Math.max(selection.start, selection.end), start, sourceDuration);
+
+  return {
+    transcriptId: selection.transcriptId,
+    assetId: selection.assetId,
+    start,
+    end,
+    label: selection.label.trim() || `${formatTimecode(secondsToFrames(start, fps.value), fps.value)} selection`,
+  };
+}
+
+function transcriptRangeToTimelineHighlight(range: TranscriptSelectionRange | TranscriptSelectionDraft, active: boolean): TimelineSourceHighlight {
+  const assetId = 'assetId' in range ? range.assetId : range.sourceAssetId;
+  return {
+    id: active ? `draft:${range.transcriptId}:${range.start}:${range.end}` : 'id' in range ? range.id : `selection:${range.transcriptId}:${range.start}:${range.end}`,
+    assetId,
+    startFrame: secondsToFrames(range.start, fps.value),
+    endFrame: secondsToFrames(range.end, fps.value),
+    active,
+  };
+}
+
+function timelineSpansForTranscriptRanges(ranges: readonly TranscriptSelectionRange[]) {
+  const spans: { readonly start: number; readonly end: number }[] = [];
+
+  for (const range of mergeTranscriptRanges(ranges)) {
+    for (const track of timeline.value.tracks) {
+      for (const clip of track.clips) {
+        if (clip.assetId !== range.sourceAssetId) {
+          continue;
+        }
+
+        const clipSourceStart = clip.sourceStart;
+        const clipSourceEnd = clip.sourceStart + clip.duration;
+        const sourceStart = Math.max(range.start, clipSourceStart);
+        const sourceEnd = Math.min(range.end, clipSourceEnd);
+        if (sourceEnd <= sourceStart) {
+          continue;
+        }
+
+        spans.push({
+          start: clip.start + sourceStart - clip.sourceStart,
+          end: clip.start + sourceEnd - clip.sourceStart,
+        });
+      }
+    }
+  }
+
+  return mergeTimeSpans(spans);
+}
+
+function transcriptPreEditStartForTime(time: number) {
+  const spans = transcriptPreEditSpans.value;
+  if (spans.length === 0) {
+    return null;
+  }
+
+  const currentSpan = spans.find((span) => time >= span.start && time < span.end);
+  if (currentSpan) {
+    return time;
+  }
+
+  return spans.find((span) => span.start >= time)?.start ?? spans[0].start;
+}
+
+function advanceTranscriptPreEditTime(time: number, delta: number) {
+  let nextTime = time + Math.max(0, delta);
+  const spans = transcriptPreEditSpans.value;
+  if (spans.length === 0) {
+    return { time: nextTime, ended: true };
+  }
+
+  let spanIndex = spans.findIndex((span) => time >= span.start && time < span.end);
+  if (spanIndex === -1) {
+    const start = transcriptPreEditStartForTime(time);
+    if (start === null) {
+      return { time: nextTime, ended: true };
+    }
+    nextTime = start + Math.max(0, delta);
+    spanIndex = spans.findIndex((span) => nextTime >= span.start && nextTime < span.end);
+    if (spanIndex === -1) {
+      spanIndex = spans.findIndex((span) => span.start >= start);
+    }
+  }
+
+  while (spanIndex >= 0 && spanIndex < spans.length) {
+    const span = spans[spanIndex];
+    if (nextTime < span.end) {
+      return { time: Math.max(span.start, nextTime), ended: false };
+    }
+
+    const overflow = nextTime - span.end;
+    const nextSpan = spans[spanIndex + 1];
+    if (!nextSpan) {
+      return { time: span.end, ended: true };
+    }
+
+    nextTime = nextSpan.start + overflow;
+    spanIndex += 1;
+  }
+
+  return { time: spans[spans.length - 1].end, ended: true };
+}
+
+function mergeTranscriptRanges(ranges: readonly TranscriptSelectionRange[]) {
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: TranscriptSelectionRange[] = [];
+
+  for (const range of sorted) {
+    const previous = merged[merged.length - 1];
+    if (!previous || previous.sourceAssetId !== range.sourceAssetId || range.start > previous.end + 1 / fps.value) {
+      merged.push(range);
+      continue;
+    }
+
+    merged[merged.length - 1] = {
+      ...previous,
+      end: Math.max(previous.end, range.end),
+      label: previous.label && range.label ? `${previous.label} ${range.label}` : previous.label ?? range.label,
+    };
+  }
+
+  return merged;
+}
+
+function mergeTimeSpans(spans: readonly { readonly start: number; readonly end: number }[]) {
+  const sorted = [...spans].filter((span) => span.end > span.start).sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: { start: number; end: number }[] = [];
+
+  for (const span of sorted) {
+    const previous = merged[merged.length - 1];
+    if (!previous || span.start > previous.end + 1 / fps.value) {
+      merged.push({ start: span.start, end: span.end });
+      continue;
+    }
+
+    previous.end = Math.max(previous.end, span.end);
+  }
+
+  return merged;
+}
+
+function timeRangesOverlap(startA: number, endA: number, startB: number, endB: number) {
+  return startA < endB && endA > startB;
+}
+
 function findTimelineTimeForSource(assetId: string, sourceTime: number) {
   for (const track of timeline.value.tracks) {
     for (const clip of track.clips) {
@@ -1104,15 +1459,19 @@ function createBrowserJobId(prefix: string) {
 
 function startTransportClock() {
   stopTransportClock();
-  transportStartedAt = performance.now();
-  transportStartTime = playheadTime.value;
+  let previousTickAt = performance.now();
 
   const tick = (now: number) => {
+    const delta = Math.max(0, (now - previousTickAt) / 1000);
+    previousTickAt = now;
     const duration = snapshot.value.duration;
-    const nextTime = Math.min(duration, transportStartTime + (now - transportStartedAt) / 1000);
+    const advanced = transcriptPreEditPreviewActive.value
+      ? advanceTranscriptPreEditTime(playheadTime.value, delta)
+      : { time: Math.min(duration, playheadTime.value + delta), ended: false };
+    const nextTime = Math.min(duration, advanced.time);
     engine.setPlayheadTime(nextTime);
 
-    if (nextTime >= duration) {
+    if (advanced.ended || nextTime >= duration) {
       isPlaying.value = false;
       timelineAudio.stop();
       transportFrameId = null;
@@ -1354,6 +1713,9 @@ onBeforeUnmount(() => {
           :is-transcribing="isTranscribing"
           :error="transcriptionError"
           :search-query="transcriptSearchQuery"
+          :selection-ranges="selectedTranscriptSelections"
+          :draft-selection="transcriptDraftSelection"
+          :pre-edit-preview-active="transcriptPreEditPreviewActive"
           @update:provider-id="updateTranscriptionProvider"
           @update:api-key="updateTranscriptionApiKey"
           @update:language="transcriptionLanguage = $event"
@@ -1366,6 +1728,12 @@ onBeforeUnmount(() => {
           @delete="deleteSelectedTranscript"
           @seek="seekTranscriptSource"
           @add-range="addTranscriptRangeToTimeline"
+          @preview-selection="previewTranscriptSelection"
+          @commit-selection="commitTranscriptSelection"
+          @remove-selection="removeTranscriptSelection"
+          @clear-selections="clearSelectedTranscriptSelections"
+          @preview-edit="toggleTranscriptPreEditPreview"
+          @apply-edit="applyTranscriptPreEdit"
           @download-captions="downloadTranscriptCaptions"
         />
 
@@ -1389,6 +1757,7 @@ onBeforeUnmount(() => {
         :selected-clip-id="selectedClipId"
         :active-tool="activeTool"
         :zoom="timelineZoom"
+        :source-highlights="transcriptTimelineHighlights"
         @select-clip="selectClip"
         @seek="seek"
         @move-clip="moveClip"

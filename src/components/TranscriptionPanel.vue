@@ -1,16 +1,26 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Captions, FileText, Loader2, Play, Plus, Search, Square, Trash2 } from '@lucide/vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { Captions, Check, Eye, EyeOff, FileText, Highlighter, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   TranscriptDocument,
   TranscriptSegment,
+  TranscriptWord,
   TranscriptionProgress,
   TranscriptionProviderCapabilities,
   TranscriptionProviderId,
 } from '../transcription';
+import type { TranscriptSelectionRange } from '../engine';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
+
+interface TranscriptSelectionDraft {
+  readonly transcriptId: string;
+  readonly assetId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly label: string;
+}
 
 const props = defineProps<{
   asset: EditorAsset | null;
@@ -26,6 +36,9 @@ const props = defineProps<{
   isTranscribing: boolean;
   error: string | null;
   searchQuery: string;
+  selectionRanges: readonly TranscriptSelectionRange[];
+  draftSelection: TranscriptSelectionDraft | null;
+  preEditPreviewActive: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -41,8 +54,17 @@ const emit = defineEmits<{
   delete: [];
   seek: [payload: { assetId: string; sourceTime: number }];
   addRange: [payload: { assetId: string; start: number; end: number; label: string }];
+  previewSelection: [payload: TranscriptSelectionDraft | null];
+  commitSelection: [payload: TranscriptSelectionDraft];
+  removeSelection: [selectionId: string];
+  clearSelections: [];
+  previewEdit: [enabled: boolean];
+  applyEdit: [];
   downloadCaptions: [];
 }>();
+
+const highlightAnchorWord = ref<TranscriptWord | null>(null);
+const highlightLatestWord = ref<TranscriptWord | null>(null);
 
 const selectedProvider = computed(
   () => props.providers.find((provider) => provider.id === props.providerId) ?? props.providers[0] ?? null,
@@ -66,6 +88,16 @@ const visibleSegments = computed(() => {
   return transcript.segments.filter((segment) => segment.text.toLocaleLowerCase().includes(query));
 });
 
+const wordsById = computed(() => {
+  const words = new Map<string, TranscriptWord>();
+  for (const word of props.transcript?.words ?? []) {
+    words.set(word.id, word);
+  }
+  return words;
+});
+
+const sortedSelectionRanges = computed(() => [...props.selectionRanges].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)));
+const selectedDuration = computed(() => props.selectionRanges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0));
 const progressPercent = computed(() => Math.round((props.progress?.progress ?? 0) * 100));
 
 const silenceGaps = computed(() => {
@@ -90,9 +122,120 @@ function updateExpectedSpeakers(value: string) {
   emit('update:expectedSpeakers', Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null);
 }
 
+function segmentWords(segment: TranscriptSegment) {
+  return segment.wordIds.map((wordId) => wordsById.value.get(wordId)).filter((word): word is TranscriptWord => Boolean(word));
+}
+
 function segmentLabel(segment: TranscriptSegment) {
   return `${formatDuration(segment.start)} ${segment.text.slice(0, 48)}`;
 }
+
+function selectionLabel(range: TranscriptSelectionRange | TranscriptSelectionDraft) {
+  return range.label || `${formatDuration(range.start)} - ${formatDuration(range.end)}`;
+}
+
+function beginWordHighlight(event: PointerEvent, word: TranscriptWord) {
+  if (!props.transcript) {
+    return;
+  }
+
+  event.preventDefault();
+  event.stopPropagation();
+  highlightAnchorWord.value = word;
+  highlightLatestWord.value = word;
+  emitDraftForWords(word, word);
+  window.addEventListener('pointerup', finishWordHighlight, { once: true });
+  window.addEventListener('pointercancel', cancelWordHighlight, { once: true });
+}
+
+function extendWordHighlight(word: TranscriptWord) {
+  if (!highlightAnchorWord.value) {
+    return;
+  }
+
+  highlightLatestWord.value = word;
+  emitDraftForWords(highlightAnchorWord.value, word);
+}
+
+function finishWordHighlight() {
+  const anchor = highlightAnchorWord.value;
+  const latest = highlightLatestWord.value;
+  if (anchor && latest) {
+    const draft = draftFromWords(anchor, latest);
+    if (draft.end - draft.start > 0) {
+      emit('commitSelection', draft);
+    }
+  }
+
+  resetWordHighlight();
+}
+
+function cancelWordHighlight() {
+  resetWordHighlight();
+}
+
+function highlightSegment(segment: TranscriptSegment) {
+  const label = segmentLabel(segment);
+  emit('commitSelection', {
+    transcriptId: props.transcript?.id ?? '',
+    assetId: props.transcript?.sourceAssetId ?? '',
+    start: segment.start,
+    end: segment.end,
+    label,
+  });
+}
+
+function resetWordHighlight() {
+  window.removeEventListener('pointerup', finishWordHighlight);
+  window.removeEventListener('pointercancel', cancelWordHighlight);
+  highlightAnchorWord.value = null;
+  highlightLatestWord.value = null;
+  emit('previewSelection', null);
+}
+
+function emitDraftForWords(startWord: TranscriptWord, endWord: TranscriptWord) {
+  emit('previewSelection', draftFromWords(startWord, endWord));
+}
+
+function draftFromWords(startWord: TranscriptWord, endWord: TranscriptWord): TranscriptSelectionDraft {
+  const transcript = props.transcript;
+  const start = Math.min(startWord.start, endWord.start);
+  const end = Math.max(startWord.end, endWord.end);
+
+  return {
+    transcriptId: transcript?.id ?? '',
+    assetId: transcript?.sourceAssetId ?? '',
+    start,
+    end,
+    label: labelForRange(start, end),
+  };
+}
+
+function labelForRange(start: number, end: number) {
+  const text = (props.transcript?.words ?? [])
+    .filter((word) => rangesOverlap(word.start, word.end, start, end))
+    .map((word) => word.text)
+    .join(' ')
+    .trim();
+
+  return text ? text.slice(0, 96) : `${formatDuration(start)} - ${formatDuration(end)}`;
+}
+
+function wordIsSelected(word: TranscriptWord) {
+  return props.selectionRanges.some((range) => rangesOverlap(word.start, word.end, range.start, range.end));
+}
+
+function wordIsDraftSelected(word: TranscriptWord) {
+  return props.draftSelection ? rangesOverlap(word.start, word.end, props.draftSelection.start, props.draftSelection.end) : false;
+}
+
+function rangesOverlap(startA: number, endA: number, startB: number, endB: number) {
+  return startA < endB && endA > startB;
+}
+
+onBeforeUnmount(() => {
+  resetWordHighlight();
+});
 </script>
 
 <template>
@@ -227,6 +370,46 @@ function segmentLabel(segment: TranscriptSegment) {
         <p v-if="error" class="export-error">{{ error }}</p>
       </section>
 
+      <section v-if="transcript" class="property-section transcript-edit">
+        <div class="section-title">
+          <h3>Pre-edit</h3>
+          <span class="selection-count">{{ selectionRanges.length }} ranges · {{ formatDuration(selectedDuration) }}</span>
+        </div>
+
+        <div class="transcript-edit-actions">
+          <button
+            class="secondary-action compact"
+            type="button"
+            :class="{ active: preEditPreviewActive }"
+            :disabled="selectionRanges.length === 0"
+            @click="emit('previewEdit', !preEditPreviewActive)"
+          >
+            <EyeOff v-if="preEditPreviewActive" :size="14" />
+            <Eye v-else :size="14" />
+            <span>{{ preEditPreviewActive ? 'Stop preview' : 'Preview' }}</span>
+          </button>
+          <button class="primary-action export-start" type="button" :disabled="selectionRanges.length === 0" @click="emit('applyEdit')">
+            <Check :size="14" />
+            <span>Apply</span>
+          </button>
+          <button class="icon-button danger" type="button" title="Clear highlights" :disabled="selectionRanges.length === 0" @click="emit('clearSelections')">
+            <Trash2 :size="15" />
+          </button>
+        </div>
+
+        <div v-if="sortedSelectionRanges.length > 0" class="transcript-selection-list">
+          <div v-for="range in sortedSelectionRanges" :key="range.id" class="transcript-selection-item">
+            <button class="selection-jump" type="button" @click="emit('seek', { assetId: range.sourceAssetId, sourceTime: range.start })">
+              <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
+              <strong>{{ selectionLabel(range) }}</strong>
+            </button>
+            <button class="icon-button small danger" type="button" title="Remove highlight" @click="emit('removeSelection', range.id)">
+              <X :size="13" />
+            </button>
+          </div>
+        </div>
+      </section>
+
       <section v-if="transcript" class="property-section transcript-results">
         <div class="section-title">
           <h3>Result</h3>
@@ -251,15 +434,27 @@ function segmentLabel(segment: TranscriptSegment) {
 
         <div class="transcript-list">
           <article v-for="segment in visibleSegments" :key="segment.id" class="transcript-segment">
-            <button
-              class="segment-body"
-              type="button"
-              @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: segment.start })"
-            >
-              <span class="segment-time">{{ formatDuration(segment.start) }}</span>
+            <div class="segment-body">
+              <button class="segment-time segment-time-button" type="button" @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: segment.start })">
+                {{ formatDuration(segment.start) }}
+              </button>
               <span v-if="segment.speakerId" class="speaker-chip">{{ segment.speakerId }}</span>
-              <span class="segment-text">{{ segment.text }}</span>
-            </button>
+              <span v-if="segmentWords(segment).length === 0" class="segment-text">{{ segment.text }}</span>
+              <span v-else class="segment-words">
+                <button
+                  v-for="word in segmentWords(segment)"
+                  :key="word.id"
+                  class="transcript-word"
+                  :class="{ selected: wordIsSelected(word), draft: wordIsDraftSelected(word) }"
+                  type="button"
+                  @pointerdown="beginWordHighlight($event, word)"
+                  @pointerenter="extendWordHighlight(word)"
+                  @click.stop.prevent
+                >
+                  {{ word.text }}
+                </button>
+              </span>
+            </div>
             <div class="segment-actions">
               <button
                 class="icon-button small"
@@ -268,6 +463,14 @@ function segmentLabel(segment: TranscriptSegment) {
                 @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: segment.start })"
               >
                 <Play :size="13" />
+              </button>
+              <button
+                class="icon-button small"
+                type="button"
+                title="Highlight segment"
+                @click="highlightSegment(segment)"
+              >
+                <Highlighter :size="13" />
               </button>
               <button
                 class="icon-button small"
