@@ -35,8 +35,9 @@ import type {
   TrimClipInput,
 } from "./types";
 import { createCaptionStableId } from "../captions/ids";
+import { createSourceCaptionCuesFromTranscript } from "../captions/transcript";
 import { normalizeTranscriptDocument } from "../transcription/normalization";
-import type { TranscriptDocument, TranscriptDocumentId } from "../transcription/types";
+import type { TranscriptDocument, TranscriptDocumentId, TranscriptWord } from "../transcription/types";
 
 export type EngineErrorCode =
   | "asset_not_found"
@@ -1250,11 +1251,16 @@ function findGeneratedCaptionTrackIdForTranscript(
 
 function generateCaptionCuesForTranscript(project: EditorProject, transcript: TranscriptDocument): readonly CaptionCue[] {
   const cues: CaptionCue[] = [];
-  const segments = [...transcript.segments].sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
+  const sourceCues = createSourceCaptionCuesFromTranscript(transcript);
+  const wordsById = new Map(transcript.words.map((word) => [word.id, word]));
 
-  for (const segment of segments) {
-    const text = segment.text.trim();
+  for (const sourceCue of sourceCues) {
+    const text = sourceCue.text.trim();
+    const source = sourceCue.source;
     if (!text) {
+      continue;
+    }
+    if (!source) {
       continue;
     }
 
@@ -1266,8 +1272,10 @@ function generateCaptionCuesForTranscript(project: EditorProject, transcript: Tr
 
         const clipSourceStart = clip.sourceStart;
         const clipSourceEnd = clip.sourceStart + clip.duration;
-        const sourceStart = roundTimelineSeconds(Math.max(segment.start, clipSourceStart));
-        const sourceEnd = roundTimelineSeconds(Math.min(segment.end, clipSourceEnd));
+        const cueSourceStart = source.sourceStart;
+        const cueSourceEnd = source.sourceEnd;
+        const sourceStart = roundTimelineSeconds(Math.max(cueSourceStart, clipSourceStart));
+        const sourceEnd = roundTimelineSeconds(Math.min(cueSourceEnd, clipSourceEnd));
         if (sourceEnd <= sourceStart + TIME_EPSILON_SECONDS) {
           continue;
         }
@@ -1278,15 +1286,21 @@ function generateCaptionCuesForTranscript(project: EditorProject, transcript: Tr
           continue;
         }
 
+        const captionText = timelineCaptionTextForSourceCue(sourceCue, wordsById, sourceStart, sourceEnd);
+        if (!captionText.text) {
+          continue;
+        }
+
         cues.push({
-          id: createCaptionStableId("caption_cue", [transcript.id, segment.id, clip.id, sourceStart, sourceEnd]),
+          id: createCaptionStableId("caption_cue", [transcript.id, sourceCue.id, clip.id, sourceStart, sourceEnd, captionText.text]),
           start,
           end,
-          text,
+          text: captionText.text,
           hidden: false,
           source: {
             transcriptId: transcript.id,
-            transcriptSegmentId: segment.id,
+            transcriptSegmentId: source.transcriptSegmentId,
+            ...(captionText.wordIds.length === 0 ? {} : { transcriptWordIds: captionText.wordIds }),
             sourceAssetId: transcript.sourceAssetId,
             sourceStart,
             sourceEnd,
@@ -1298,6 +1312,46 @@ function generateCaptionCuesForTranscript(project: EditorProject, transcript: Tr
   }
 
   return sortCaptionCues(cues);
+}
+
+function timelineCaptionTextForSourceCue(
+  sourceCue: CaptionCue,
+  wordsById: ReadonlyMap<string, TranscriptWord>,
+  sourceStart: Seconds,
+  sourceEnd: Seconds,
+): { readonly text: string; readonly wordIds: readonly string[] } {
+  const sourceWordIds = sourceCue.source?.transcriptWordIds ?? [];
+  const words = sourceWordIds
+    .map((wordId) => wordsById.get(wordId))
+    .filter((word): word is TranscriptWord =>
+      word !== undefined &&
+      word.text.trim() !== "" &&
+      word.end > sourceStart + TIME_EPSILON_SECONDS &&
+      word.start < sourceEnd - TIME_EPSILON_SECONDS,
+    )
+    .sort((a, b) => a.start - b.start || a.end - b.end || a.id.localeCompare(b.id));
+
+  if (words.length === 0) {
+    return {
+      text: normalizeCaptionText(sourceCue.text),
+      wordIds: [],
+    };
+  }
+
+  return {
+    text: normalizeCaptionText(words.map((word) => word.text).join(" ")),
+    wordIds: words.map((word) => word.id),
+  };
+}
+
+function normalizeCaptionText(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?%])/g, "$1")
+    .replace(/([([{])\s+/g, "$1")
+    .replace(/\s+([)\]}])/g, "$1")
+    .trim();
 }
 
 function sortCaptionCues(cues: readonly CaptionCue[]): readonly CaptionCue[] {

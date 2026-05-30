@@ -1,4 +1,4 @@
-import type { TranscriptDocument, TranscriptDocumentId, TranscriptSegmentId } from "../transcription";
+import type { TranscriptDocument, TranscriptDocumentId, TranscriptSegmentId, TranscriptWordId } from "../transcription";
 
 export type Seconds = number;
 export type ProjectId = string;
@@ -112,6 +112,7 @@ export interface CaptionTrackSourceReference {
 export interface CaptionCueSourceReference {
   readonly transcriptId: TranscriptDocumentId;
   readonly transcriptSegmentId: TranscriptSegmentId;
+  readonly transcriptWordIds?: readonly TranscriptWordId[];
   readonly sourceAssetId: MediaAssetId;
   readonly sourceStart: Seconds;
   readonly sourceEnd: Seconds;

@@ -525,9 +525,9 @@ language, confidence, and provider metadata.
 
 Recommended implementation phases:
 
-1. Soft captions: generate non-editable project-level caption tracks from
-   transcript segments and keep VTT/SRT export available as a sidecar file.
-   This is implemented.
+1. Soft captions: generate non-editable project-level caption tracks from the
+   transcript and keep VTT/SRT export available as a sidecar file. This is
+   implemented.
 2. Caption preview: add a caption track and render active cues over the preview
    monitor with basic style presets. This is implemented for generated tracks.
 3. Caption editing: let users split, merge, retime, correct, hide, and restyle
@@ -551,11 +551,13 @@ Caption storage requirements:
 - Support both soft caption export and burn-in export settings.
 - Keep transcript replacement from silently destroying manually edited captions.
 
-For the first implementation, caption cues copy transcript segment text into an
-independent cue model and preserve source references back to transcript segment
-ids, source asset ids, source-time intervals, and timeline clip ids. Generated
-tracks have `editable: false`; transcript replacement or deletion does not
-silently remove caption tracks.
+For the first implementation, caption cues are generated as readable chunks from
+word-level timestamps when available. If a provider only returns coarse segment
+timings, the app estimates shorter cue ranges from the segment text and
+duration. Generated cues preserve source references back to transcript segment
+ids, optional transcript word ids, source asset ids, source-time intervals, and
+timeline clip ids. Generated tracks have `editable: false`; transcript
+replacement or deletion does not silently remove caption tracks.
 
 ## Storage
 
