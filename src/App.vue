@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, shallowRef, ref, watch } from 'vue';
 
 import ExportDialog from './components/ExportDialog.vue';
 import ClipsPanel from './components/ClipsPanel.vue';
@@ -22,7 +22,6 @@ import {
   buildAiClipExportProject,
   createChatCompletionsAiClipProposal,
   type AiClipResolvedCandidate,
-  type AiClipResolvedRange,
   type AiClipValidatedProposal,
 } from './ai-clipping';
 import {
@@ -33,10 +32,13 @@ import {
 } from './captions';
 import {
   type CaptionTrack,
+  computeTimelineDuration,
   type CaptionTrackId,
   EditorEngine,
+  type EditorProject,
   type EditorOperationName,
   type EditorSnapshot,
+  findActiveClips,
   type MediaAsset,
   type ProjectId,
   type TimelineClip,
@@ -86,7 +88,9 @@ const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
 const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
 const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 const AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
-const AI_CLIP_CANDIDATE_GAP_SECONDS = 0.75;
+const AI_CLIP_METADATA_VERSION = 1;
+const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
+const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -152,6 +156,22 @@ interface AiClipExportResultView {
   readonly width: number;
   readonly height: number;
   readonly audioIncluded: boolean;
+}
+
+interface SavedAiClipProposalRecord {
+  readonly id: string;
+  readonly version: number;
+  readonly transcriptId: string;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly prompt: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly temperature: number;
+  readonly maxCompletionTokens: number;
+  readonly jsonMode: boolean;
+  readonly createdAt: string;
+  readonly proposal: AiClipValidatedProposal;
 }
 
 const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
@@ -274,6 +294,7 @@ const aiEditError = ref<string | null>(null);
 const aiEditController = ref<AbortController | null>(null);
 const aiClipPrompt = ref('Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.');
 const aiClipProposal = ref<AiClipValidatedProposal | null>(null);
+const aiClipProposalRecordId = ref<string | null>(null);
 const aiClipError = ref<string | null>(null);
 const aiClipController = ref<AbortController | null>(null);
 const aiClipExportSettings = ref<ExportSettings>({
@@ -289,6 +310,10 @@ const aiClipExportPhase = ref('Ready');
 const aiClipExportError = ref<string | null>(null);
 const aiClipExportResults = ref<AiClipExportResultView[]>([]);
 const aiClipExportCandidateId = ref<string | null>(null);
+const aiClipPreviewCandidateId = ref<string | null>(null);
+const aiClipPreviewTime = ref(0);
+const isAiClipPreviewPlaying = ref(false);
+const aiClipCreateProjectController = ref<AbortController | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -305,6 +330,7 @@ const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
 let transportFrameId: number | null = null;
+let aiClipPreviewFrameId: number | null = null;
 
 const unsubscribe = engine.subscribe((event) => {
   if (event.type === 'snapshot:changed') {
@@ -411,6 +437,19 @@ const isTranscribing = computed(() => transcriptionController.value !== null);
 const isAiEditing = computed(() => aiEditController.value !== null);
 const isAiClipping = computed(() => aiClipController.value !== null);
 const isAiClipExporting = computed(() => aiClipExportController.value !== null);
+const isAiClipCreatingProject = computed(() => aiClipCreateProjectController.value !== null);
+const savedAiClipProposalRecords = computed(() => savedAiClipProposalsForProject(project.value));
+const savedAiClipProposalCount = computed(() => savedAiClipProposalRecords.value.length);
+const selectedAiClipProposalRecords = computed(() => {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return [];
+  }
+
+  return savedAiClipProposalRecords.value.filter(
+    (record) => record.transcriptId === transcript.id && record.sourceAssetId === transcript.sourceAssetId,
+  );
+});
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -434,6 +473,63 @@ const activeVisualLayers = computed(() => {
   const bridgedTime = previewBoundaryBridgeTime(playheadTime.value);
   return bridgedTime === null ? layers : visualLayersAt(bridgedTime);
 });
+
+const aiClipPreviewCandidate = computed(() => {
+  const candidateId = aiClipPreviewCandidateId.value;
+  if (!candidateId) {
+    return null;
+  }
+
+  return aiClipProposal.value?.clips.find((candidate) => candidate.id === candidateId) ?? null;
+});
+
+const aiClipPreviewProject = computed(() => {
+  const candidate = aiClipPreviewCandidate.value;
+  const transcript = selectedTranscript.value;
+  const asset = selectedTranscriptionAsset.value;
+  if (!candidate || !transcript || !asset || asset.kind === 'image') {
+    return null;
+  }
+
+  try {
+    return buildAiClipExportProject({
+      project: project.value,
+      source: asset.id,
+      transcriptId: transcript.id,
+      candidate,
+      generatedAt: new Date(0).toISOString(),
+    }).project;
+  } catch {
+    return null;
+  }
+});
+
+const aiClipPreviewDuration = computed(() => (aiClipPreviewProject.value ? computeTimelineDuration(aiClipPreviewProject.value) : 0));
+const aiClipPreviewLayers = computed(() => {
+  const previewProject = aiClipPreviewProject.value;
+  if (!previewProject) {
+    return [];
+  }
+
+  return visualLayersForProject(previewProject, aiClipPreviewTime.value, `ai-clip-preview:${aiClipPreviewCandidateId.value ?? 'candidate'}`);
+});
+const aiClipPreviewCurrentTimecode = computed(() => formatTimecode(secondsToFrames(aiClipPreviewTime.value, fps.value), fps.value));
+const aiClipPreviewTotalTimecode = computed(() =>
+  formatTimecode(Math.max(1, secondsToFrames(aiClipPreviewDuration.value, fps.value)), fps.value),
+);
+const canPlayAiClipPreview = computed(() => aiClipPreviewDuration.value > 0 && aiClipPreviewProject.value !== null);
+const clipsPreviewModeActive = computed(() => aiClipPreviewProject.value !== null);
+
+watch(
+  () => activeWorkspace.value,
+  (workspace) => {
+    if (workspace === 'clips') {
+      restoreSavedAiClipProposalForSelection();
+    } else {
+      clearAiClipPreview();
+    }
+  },
+);
 
 const activeCaptionCues = computed<PreviewCaption[]>(() => {
   const time = playheadTime.value;
@@ -465,17 +561,20 @@ const activeCaptionCues = computed<PreviewCaption[]>(() => {
 });
 
 function visualLayersAt(time: number) {
-  const layers = engine
-    .findActiveClips(time)
+  return visualLayersForProject(project.value, time, 'timeline');
+}
+
+function visualLayersForProject(sourceProject: EditorProject, time: number, mediaElementPrefix: string) {
+  const layers = findActiveClips(sourceProject, time)
     .filter(({ track }) => track.kind === 'video' && !track.hidden && !track.muted)
     .sort((a, b) => b.trackIndex - a.trackIndex || a.clip.start - b.clip.start)
     .map((active) => {
-      const asset = toViewAsset(project.value.mediaAssets[active.clip.assetId]);
-      const clip = toViewClip(active.clip);
+      const asset = toViewAsset(sourceProject.mediaAssets[active.clip.assetId]);
+      const clip = toViewClipForProject(active.clip, sourceProject);
       return asset && clip
         ? {
             id: active.clip.id,
-            mediaElementId: `${active.track.id}:${active.clip.assetId}`,
+            mediaElementId: `${mediaElementPrefix}:${active.track.id}:${active.clip.assetId}`,
             asset,
             clip,
             sourceSeconds: active.sourceTime,
@@ -591,7 +690,7 @@ async function importFiles(fileList: FileList | File[]) {
     const viewAsset = toViewAsset(asset);
     assetFiles.set(asset.id, file);
     resetTranscriptEditPreview();
-    clearAiClipProposal();
+    clearActiveAiClipProposalState();
     selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
@@ -621,9 +720,9 @@ function selectMediaAsset(asset: EditorAsset) {
   if (selectedMediaAssetId.value !== asset.id) {
     resetTranscriptEditPreview();
     clearAiEditProposal();
-    clearAiClipProposal();
   }
   selectedMediaAssetId.value = asset.id;
+  restoreSavedAiClipProposalForSelection();
 }
 
 function selectClip(clipId: string) {
@@ -632,9 +731,9 @@ function selectClip(clipId: string) {
     if (selectedMediaAssetId.value !== clip.assetId) {
       resetTranscriptEditPreview();
       clearAiEditProposal();
-      clearAiClipProposal();
     }
     selectedMediaAssetId.value = clip.assetId;
+    restoreSavedAiClipProposalForSelection();
   }
   engine.selectClip(clipId);
 }
@@ -649,6 +748,10 @@ function seek(frame: number) {
 function updatePlaybackState(nextValue: boolean) {
   if (nextValue && !canPlayTimeline.value) {
     return;
+  }
+
+  if (nextValue) {
+    stopAiClipPreviewPlayback();
   }
 
   if (nextValue && transcriptPreEditPreviewActive.value) {
@@ -690,6 +793,75 @@ function updateFromPreview(sourceSeconds: number) {
 
   const nextTime = active.clip.start + sourceSeconds - active.clip.sourceStart;
   engine.setPlayheadTime(clamp(nextTime, active.clip.start, active.clip.start + active.clip.duration));
+}
+
+function previewAiClipCandidateRange(payload: { candidateId: string; sourceTime?: number; start?: number; end?: number }) {
+  const candidate = aiClipProposal.value?.clips.find((clip) => clip.id === payload.candidateId);
+  if (!candidate) {
+    return;
+  }
+
+  const sourceTime = payload.sourceTime ?? payload.start ?? candidate.sourceRanges[0]?.start ?? 0;
+  updatePlaybackState(false);
+  stopTransportClock();
+  timelineAudio.stop();
+  aiClipPreviewCandidateId.value = candidate.id;
+  aiClipPreviewTime.value = localAiClipPreviewTimeForSource(candidate, sourceTime);
+  updateAiClipPreviewPlaybackState(true);
+  projectStatus.value = `Previewing ${candidate.title}`;
+}
+
+function updateAiClipPreviewPlaybackState(nextValue: boolean) {
+  if (nextValue && !canPlayAiClipPreview.value) {
+    return;
+  }
+
+  isAiClipPreviewPlaying.value = nextValue;
+  if (nextValue) {
+    startAiClipPreviewClock();
+    return;
+  }
+
+  stopAiClipPreviewClock();
+}
+
+function updateAiClipPreviewFromSource(sourceSeconds: number) {
+  if (isAiClipPreviewPlaying.value) {
+    return;
+  }
+
+  const previewProject = aiClipPreviewProject.value;
+  if (!previewProject) {
+    return;
+  }
+
+  const active = findActiveClips(previewProject, aiClipPreviewTime.value)
+    .filter(({ track }) => track.kind === 'video' && !track.hidden && !track.muted)
+    .sort((a, b) => b.trackIndex - a.trackIndex || a.clip.start - b.clip.start)[0];
+  if (!active) {
+    return;
+  }
+
+  const sourceEnd = active.clip.sourceStart + active.clip.duration;
+  if (sourceSeconds >= sourceEnd) {
+    aiClipPreviewTime.value = clamp(active.clip.start + active.clip.duration, 0, aiClipPreviewDuration.value);
+    updateAiClipPreviewPlaybackState(false);
+    return;
+  }
+
+  const nextTime = active.clip.start + sourceSeconds - active.clip.sourceStart;
+  aiClipPreviewTime.value = clamp(nextTime, active.clip.start, active.clip.start + active.clip.duration);
+}
+
+function stopAiClipPreviewPlayback() {
+  isAiClipPreviewPlaying.value = false;
+  stopAiClipPreviewClock();
+}
+
+function clearAiClipPreview() {
+  stopAiClipPreviewPlayback();
+  aiClipPreviewCandidateId.value = null;
+  aiClipPreviewTime.value = 0;
 }
 
 function moveClip(payload: { clipId: string; startFrame: number; trackId?: string }) {
@@ -797,9 +969,13 @@ function removeSelectedClip() {
 }
 
 async function saveProject() {
+  await persistCurrentProjectToBrowser('Saved in browser');
+}
+
+async function persistCurrentProjectToBrowser(status: string) {
   try {
     await saveProjectToBrowser(project.value, assetFiles);
-    markProjectClean('Saved in browser');
+    markProjectClean(status);
     await refreshSavedProjects();
   } catch (error) {
     projectStatus.value = errorMessage(error);
@@ -855,8 +1031,9 @@ async function loadSavedProject(projectId?: ProjectId) {
     });
     resetTranscriptEditPreview();
     clearAiEditProposal();
-    clearAiClipProposal();
+    clearActiveAiClipProposalState();
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
+    restoreSavedAiClipProposalForSelection();
     markProjectClean('Loaded from browser');
     await refreshSavedProjects();
   } catch (error) {
@@ -1122,7 +1299,7 @@ async function startTranscription() {
     };
     transcriptSearchQuery.value = '';
     clearAiEditProposal();
-    clearAiClipProposal();
+    clearActiveAiClipProposalState();
   } catch (error) {
     transcriptionError.value = transcriptionErrorMessage(error);
     transcriptionProgress.value =
@@ -1146,7 +1323,7 @@ function deleteSelectedTranscript() {
 
   resetTranscriptEditPreview();
   clearAiEditProposal();
-  clearAiClipProposal();
+  clearActiveAiClipProposalState();
   engine.removeTranscript(transcript.id);
   transcriptionProgress.value = null;
   transcriptionError.value = null;
@@ -1301,6 +1478,35 @@ function clearAiEditProposal() {
   aiEditError.value = null;
 }
 
+function clearActiveAiClipProposalState() {
+  aiClipProposal.value = null;
+  aiClipProposalRecordId.value = null;
+  aiClipError.value = null;
+  clearAiClipPreview();
+  clearAiClipExportResults();
+}
+
+function restoreSavedAiClipProposalForSelection() {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    clearActiveAiClipProposalState();
+    return;
+  }
+
+  const activeId = activeSavedAiClipProposalId(project.value);
+  const matchingRecords = selectedAiClipProposalRecords.value;
+  const selectedRecord =
+    matchingRecords.find((record) => record.id === activeId) ??
+    [...matchingRecords].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ??
+    null;
+
+  clearAiClipPreview();
+  clearAiClipExportResults();
+  aiClipError.value = null;
+  aiClipProposal.value = selectedRecord?.proposal ?? null;
+  aiClipProposalRecordId.value = selectedRecord?.id ?? null;
+}
+
 async function startAiClipProposal() {
   if (isAiClipping.value) {
     return;
@@ -1317,7 +1523,7 @@ async function startAiClipProposal() {
   }
 
   aiClipError.value = null;
-  aiClipProposal.value = null;
+  clearActiveAiClipProposalState();
   clearAiClipExportResults();
   const controller = new AbortController();
   aiClipController.value = controller;
@@ -1341,8 +1547,8 @@ async function startAiClipProposal() {
         signal: controller.signal,
       },
     );
-    aiClipProposal.value = proposal;
-    projectStatus.value = `AI clips proposed ${proposal.clips.length} candidates`;
+    await persistAiClipProposal(proposal);
+    projectStatus.value = `AI clips proposed and saved ${proposal.clips.length} candidates`;
   } catch (error) {
     aiClipError.value = aiClippingErrorMessage(error);
   } finally {
@@ -1354,28 +1560,69 @@ function cancelAiClipProposal() {
   aiClipController.value?.abort();
 }
 
-function clearAiClipProposal() {
-  aiClipProposal.value = null;
-  aiClipError.value = null;
-  clearAiClipExportResults();
+async function clearAiClipProposal() {
+  const proposalId = aiClipProposalRecordId.value;
+  clearActiveAiClipProposalState();
+
+  if (!proposalId) {
+    return;
+  }
+
+  try {
+    replaceProjectWithAiClipProposalRecords(
+      savedAiClipProposalRecords.value.filter((record) => record.id !== proposalId),
+      null,
+    );
+    await persistCurrentProjectToBrowser('AI clip proposal deleted');
+    restoreSavedAiClipProposalForSelection();
+  } catch (error) {
+    aiClipError.value = errorMessage(error);
+  }
 }
 
-function addAiClipCandidateToTimeline(candidateId: string) {
+async function createAiClipProject(candidateId: string) {
+  if (isAiClipCreatingProject.value) {
+    return;
+  }
+
   const candidate = aiClipProposal.value?.clips.find((clip) => clip.id === candidateId);
-  if (!candidate) {
+  const transcript = selectedTranscript.value;
+  const asset = selectedTranscriptionAsset.value;
+  if (!candidate || !transcript || !asset || asset.kind === 'image') {
+    aiClipError.value = 'Select a saved AI clip candidate before creating a project.';
     return;
   }
 
-  addAiClipCandidatesToTimeline([candidate]);
-}
-
-function addAllAiClipCandidatesToTimeline() {
-  const candidates = aiClipProposal.value?.clips ?? [];
-  if (candidates.length === 0) {
+  const sourceBlob = assetFiles.get(asset.id);
+  if (!sourceBlob) {
+    aiClipError.value = 'The original media blob is not available in this browser session.';
     return;
   }
 
-  addAiClipCandidatesToTimeline(candidates);
+  const controller = new AbortController();
+  aiClipCreateProjectController.value = controller;
+  aiClipError.value = null;
+
+  try {
+    const result = buildAiClipExportProject({
+      project: project.value,
+      source: asset.id,
+      transcriptId: transcript.id,
+      candidate,
+      generatedAt: new Date().toISOString(),
+    });
+    if (controller.signal.aborted) {
+      return;
+    }
+
+    await saveProjectToBrowser(result.project, new Map([[result.sourceAsset.id, sourceBlob]]));
+    projectStatus.value = `Created project ${result.project.name}`;
+    await refreshSavedProjects();
+  } catch (error) {
+    aiClipError.value = errorMessage(error);
+  } finally {
+    aiClipCreateProjectController.value = null;
+  }
 }
 
 async function startAiClipCandidateExport(candidateId: string) {
@@ -1484,104 +1731,6 @@ function updateAiClipExportProgress(progress: ProjectExportProgress, candidateIn
   aiClipExportProgress.value = clamp((candidateIndex + progress.progress) / candidateCount, 0, 1);
   const phase = progress.phase === 'finalizing' ? 'Finalizing' : progress.phase === 'preparing' ? 'Preparing' : `Rendering ${progress.frame}/${progress.totalFrames}`;
   aiClipExportPhase.value = `${phase} ${candidateIndex + 1}/${candidateCount}: ${candidateTitle}`;
-}
-
-function addAiClipCandidatesToTimeline(candidates: readonly AiClipResolvedCandidate[]) {
-  const transcript = selectedTranscript.value;
-  const asset = selectedTranscriptionAsset.value;
-  if (!transcript || !asset || asset.kind === 'image') {
-    aiClipError.value = 'Select a transcribed video or audio asset before adding AI clips.';
-    return;
-  }
-
-  const targetTrackId = asset.kind === 'audio' ? AUDIO_PRIMARY_TRACK_ID : VIDEO_PRIMARY_TRACK_ID;
-  const templateClip = timeline.value.tracks.flatMap((track) => track.clips).find((clip) => clip.assetId === asset.id);
-  const generatedAt = new Date().toISOString();
-  const addedClipIds: string[] = [];
-  let cursor = appendStartForTrack(targetTrackId);
-
-  try {
-    candidates.forEach((candidate, candidateIndex) => {
-      if (candidateIndex > 0) {
-        cursor += AI_CLIP_CANDIDATE_GAP_SECONDS;
-      }
-
-      for (const range of candidate.sourceRanges) {
-        const clip = addAiClipRangeToTimeline({
-          asset,
-          transcriptId: transcript.id,
-          candidate,
-          range,
-          trackId: targetTrackId,
-          start: cursor,
-          templateClip,
-          generatedAt,
-        });
-        if (clip) {
-          addedClipIds.push(clip.id);
-          cursor = clip.start + clip.duration;
-        }
-      }
-    });
-
-    if (addedClipIds[0]) {
-      engine.selectClip(addedClipIds[0]);
-      const firstClip = findEngineClip(addedClipIds[0]);
-      engine.setPlayheadTime(firstClip?.start ?? appendStartForTrack(targetTrackId));
-      selectedMediaAssetId.value = asset.id;
-      projectStatus.value = `Added ${addedClipIds.length} AI clip ranges`;
-    }
-  } catch (error) {
-    aiClipError.value = errorMessage(error);
-  }
-}
-
-function addAiClipRangeToTimeline(input: {
-  readonly asset: EditorAsset;
-  readonly transcriptId: string;
-  readonly candidate: AiClipResolvedCandidate;
-  readonly range: AiClipResolvedRange;
-  readonly trackId: string;
-  readonly start: number;
-  readonly templateClip?: TimelineClip;
-  readonly generatedAt: string;
-}) {
-  const sourceStart = clamp(input.range.start, 0, Math.max(0, input.asset.duration - 1 / fps.value));
-  const sourceEnd = clamp(input.range.end, sourceStart, input.asset.duration || input.range.end);
-  const duration = sourceEnd - sourceStart;
-  if (duration <= 1 / fps.value) {
-    return null;
-  }
-
-  return engine.addClip({
-    assetId: input.asset.id,
-    trackId: input.trackId,
-    name: input.candidate.title,
-    start: input.start,
-    duration,
-    sourceStart,
-    transform: input.templateClip?.transform,
-    crop: input.templateClip?.crop,
-    audio: input.templateClip?.audio,
-    metadata: {
-      source: 'ai-clip',
-      transcriptId: input.transcriptId,
-      candidateId: input.candidate.id,
-      candidateTitle: input.candidate.title,
-      candidateSummary: input.candidate.summary,
-      candidateReason: input.candidate.reason,
-      platform: input.candidate.platform,
-      aspectRatio: input.candidate.aspectRatio,
-      resolvedDuration: input.candidate.resolvedDuration,
-      rangeStart: input.range.start,
-      rangeEnd: input.range.end,
-      rangeLabel: input.range.label,
-      rangeReason: input.range.reason,
-      confidence: input.range.confidence,
-      model: aiEditModel.value.trim(),
-      generatedAt: input.generatedAt,
-    },
-  });
 }
 
 function toggleTranscriptPreEditPreview(enabled: boolean) {
@@ -1825,6 +1974,93 @@ function clearAiClipExportResults() {
   revokeAiClipExportUrls();
   aiClipExportResults.value = [];
   resetAiClipExportProgress();
+}
+
+async function persistAiClipProposal(proposal: AiClipValidatedProposal) {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  const createdAt = new Date().toISOString();
+  const record: SavedAiClipProposalRecord = {
+    id: createBrowserJobId('ai_clip_proposal'),
+    version: AI_CLIP_METADATA_VERSION,
+    transcriptId: transcript.id,
+    sourceAssetId: transcript.sourceAssetId,
+    sourceAssetName: transcript.sourceAssetName,
+    prompt: aiClipPrompt.value,
+    model: aiEditModel.value.trim(),
+    baseUrl: aiEditBaseUrl.value.trim(),
+    temperature: normalizedAiEditTemperature.value,
+    maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    jsonMode: aiEditJsonMode.value,
+    createdAt,
+    proposal,
+  };
+
+  replaceProjectWithAiClipProposalRecords([...savedAiClipProposalRecords.value, record], record.id);
+  aiClipProposal.value = proposal;
+  aiClipProposalRecordId.value = record.id;
+  await persistCurrentProjectToBrowser('AI clip proposal saved');
+}
+
+function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipProposalRecord[], activeProposalId: string | null) {
+  const metadata: Record<string, unknown> = {
+    ...(project.value.metadata ?? {}),
+    [AI_CLIP_METADATA_PROPOSALS_KEY]: records,
+  };
+  if (activeProposalId === null) {
+    delete metadata[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY];
+  } else {
+    metadata[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
+  }
+
+  engine.replaceProject({
+    ...project.value,
+    metadata,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function savedAiClipProposalsForProject(sourceProject: EditorProject): readonly SavedAiClipProposalRecord[] {
+  const value = sourceProject.metadata?.[AI_CLIP_METADATA_PROPOSALS_KEY];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter(isSavedAiClipProposalRecord);
+}
+
+function activeSavedAiClipProposalId(sourceProject: EditorProject) {
+  const value = sourceProject.metadata?.[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY];
+  return typeof value === 'string' ? value : null;
+}
+
+function isSavedAiClipProposalRecord(value: unknown): value is SavedAiClipProposalRecord {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const record = value as Partial<SavedAiClipProposalRecord>;
+  return (
+    record.version === AI_CLIP_METADATA_VERSION &&
+    typeof record.id === 'string' &&
+    typeof record.transcriptId === 'string' &&
+    typeof record.sourceAssetId === 'string' &&
+    typeof record.createdAt === 'string' &&
+    isAiClipValidatedProposal(record.proposal)
+  );
+}
+
+function isAiClipValidatedProposal(value: unknown): value is AiClipValidatedProposal {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'proposal' in value &&
+      Array.isArray((value as { clips?: unknown }).clips) &&
+      Array.isArray((value as { warnings?: unknown }).warnings),
+  );
 }
 
 function isDirtyProjectOperation(operation: EditorOperationName) {
@@ -2089,6 +2325,20 @@ function findTimelineTimeForSource(assetId: string, sourceTime: number) {
   return null;
 }
 
+function localAiClipPreviewTimeForSource(candidate: AiClipResolvedCandidate, sourceTime: number) {
+  let cursor = 0;
+
+  for (const range of candidate.sourceRanges) {
+    const rangeDuration = Math.max(0, range.end - range.start);
+    if (sourceTime >= range.start && sourceTime <= range.end) {
+      return cursor + clamp(sourceTime, range.start, range.end) - range.start;
+    }
+    cursor += rangeDuration;
+  }
+
+  return 0;
+}
+
 function safeFileStem(name: string) {
   return name.replace(/\.[^.]+$/, '').replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'transcript';
 }
@@ -2132,6 +2382,36 @@ function stopTransportClock() {
   if (transportFrameId !== null) {
     cancelAnimationFrame(transportFrameId);
     transportFrameId = null;
+  }
+}
+
+function startAiClipPreviewClock() {
+  stopAiClipPreviewClock();
+  let previousTickAt = performance.now();
+
+  const tick = (now: number) => {
+    const delta = Math.max(0, (now - previousTickAt) / 1000);
+    previousTickAt = now;
+    const duration = aiClipPreviewDuration.value;
+    const nextTime = Math.min(duration, aiClipPreviewTime.value + delta);
+    aiClipPreviewTime.value = nextTime;
+
+    if (nextTime >= duration) {
+      isAiClipPreviewPlaying.value = false;
+      aiClipPreviewFrameId = null;
+      return;
+    }
+
+    aiClipPreviewFrameId = requestAnimationFrame(tick);
+  };
+
+  aiClipPreviewFrameId = requestAnimationFrame(tick);
+}
+
+function stopAiClipPreviewClock() {
+  if (aiClipPreviewFrameId !== null) {
+    cancelAnimationFrame(aiClipPreviewFrameId);
+    aiClipPreviewFrameId = null;
   }
 }
 
@@ -2196,7 +2476,11 @@ function toViewClip(clip: TimelineClip | undefined): EditorClip | null {
     return null;
   }
 
-  const track = timeline.value.tracks.find((item) => item.id === clip.trackId);
+  return toViewClipForProject(clip, project.value);
+}
+
+function toViewClipForProject(clip: TimelineClip, sourceProject: EditorProject): EditorClip {
+  const track = sourceProject.timeline.tracks.find((item) => item.id === clip.trackId);
   const kind = track?.kind ?? 'video';
 
   return {
@@ -2204,7 +2488,7 @@ function toViewClip(clip: TimelineClip | undefined): EditorClip | null {
     assetId: clip.assetId,
     trackId: clip.trackId,
     kind,
-    name: clip.name ?? project.value.mediaAssets[clip.assetId]?.name ?? 'Untitled clip',
+    name: clip.name ?? sourceProject.mediaAssets[clip.assetId]?.name ?? 'Untitled clip',
     startFrame: secondsToFrames(clip.start, fps.value),
     durationFrames: secondsToFrames(clip.duration, fps.value),
     sourceStartFrame: secondsToFrames(clip.sourceStart, fps.value),
@@ -2478,6 +2762,8 @@ onBeforeUnmount(() => {
           :export-error="aiClipExportError"
           :export-results="aiClipExportResults"
           :export-candidate-id="aiClipExportCandidateId"
+          :preview-candidate-id="aiClipPreviewCandidateId"
+          :saved-proposal-count="savedAiClipProposalCount"
           @update:ai-edit-base-url="aiEditBaseUrl = $event"
           @update:ai-edit-model="aiEditModel = $event"
           @update:ai-edit-api-key="aiEditApiKey = $event"
@@ -2489,8 +2775,8 @@ onBeforeUnmount(() => {
           @start-ai-clip="startAiClipProposal"
           @cancel-ai-clip="cancelAiClipProposal"
           @clear-ai-clip-proposal="clearAiClipProposal"
-          @add-ai-clip-candidate="addAiClipCandidateToTimeline"
-          @add-all-ai-clip-candidates="addAllAiClipCandidatesToTimeline"
+          @preview-ai-clip-candidate="previewAiClipCandidateRange"
+          @create-ai-clip-project="createAiClipProject"
           @export-ai-clip-candidate="startAiClipCandidateExport"
           @export-all-ai-clip-candidates="startAllAiClipCandidateExports"
           @cancel-ai-clip-export="cancelAiClipExport"
@@ -2499,14 +2785,14 @@ onBeforeUnmount(() => {
         />
 
         <PreviewMonitor
-          :layers="activeVisualLayers"
-          :active-captions="activeCaptionCues"
-          :current-timecode="currentTimecode"
-          :total-timecode="totalTimecode"
-          :is-playing="isPlaying"
-          :can-play="canPlayTimeline"
-          @seek-source="updateFromPreview"
-          @playback-change="updatePlaybackState"
+          :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
+          :active-captions="clipsPreviewModeActive ? [] : activeCaptionCues"
+          :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
+          :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
+          :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
+          :can-play="clipsPreviewModeActive ? canPlayAiClipPreview : canPlayTimeline"
+          @seek-source="clipsPreviewModeActive ? updateAiClipPreviewFromSource($event) : updateFromPreview($event)"
+          @playback-change="clipsPreviewModeActive ? updateAiClipPreviewPlaybackState($event) : updatePlaybackState($event)"
         />
       </div>
 

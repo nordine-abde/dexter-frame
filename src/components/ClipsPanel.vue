@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Download, Loader2, Plus, Scissors, Square, Trash2, X } from '@lucide/vue';
+import { Download, Eye, FolderPlus, Loader2, Scissors, Square, Trash2, X } from '@lucide/vue';
 
 import type { TranscriptDocument } from '../engine';
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
@@ -56,7 +56,38 @@ interface AiClipExportResultView {
   readonly audioIncluded: boolean;
 }
 
-const props = defineProps<{
+interface AiClipPreviewPayload {
+  readonly candidateId: string;
+  readonly rangeIndex?: number;
+  readonly start?: number;
+  readonly end?: number;
+}
+
+interface TranscriptHighlight {
+  readonly candidateId: string;
+  readonly rangeIndex: number;
+  readonly colorIndex: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+interface TranscriptWordView {
+  readonly id: string;
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+  readonly highlights: readonly TranscriptHighlight[];
+}
+
+interface TranscriptSegmentView {
+  readonly id: string;
+  readonly start: number;
+  readonly end: number;
+  readonly speakerLabel: string | null;
+  readonly words: readonly TranscriptWordView[];
+}
+
+const props = withDefaults(defineProps<{
   asset: EditorAsset | null;
   transcript: TranscriptDocument | null;
   aiEditBaseUrl: string;
@@ -83,7 +114,12 @@ const props = defineProps<{
   exportError: string | null;
   exportResults: readonly AiClipExportResultView[];
   exportCandidateId: string | null;
-}>();
+  previewCandidateId?: string | null;
+  savedProposalCount?: number;
+}>(), {
+  previewCandidateId: null,
+  savedProposalCount: 0,
+});
 
 const emit = defineEmits<{
   'update:aiEditBaseUrl': [baseUrl: string];
@@ -97,8 +133,8 @@ const emit = defineEmits<{
   startAiClip: [];
   cancelAiClip: [];
   clearAiClipProposal: [];
-  addAiClipCandidate: [candidateId: string];
-  addAllAiClipCandidates: [];
+  previewAiClipCandidate: [payload: AiClipPreviewPayload];
+  createAiClipProject: [candidateId: string];
   exportAiClipCandidate: [candidateId: string];
   exportAllAiClipCandidates: [];
   cancelAiClipExport: [];
@@ -114,9 +150,129 @@ const canUseCandidates = computed(() => Boolean(props.aiClipProposal && props.ai
 const selectedFormatLabel = computed(
   () => props.exportFormatOptions.find((option) => option.id === props.exportSettings.format)?.label ?? props.exportSettings.format,
 );
+const transcriptSegments = computed<readonly TranscriptSegmentView[]>(() => {
+  const transcript = props.transcript;
+  if (!transcript || transcript.status !== 'completed') {
+    return [];
+  }
+
+  const speakerLabels = new Map(transcript.speakers.map((speaker) => [speaker.id, speaker.label]));
+  const highlightsByWordId = new Map<string, TranscriptHighlight[]>();
+  const candidates = props.aiClipProposal?.clips ?? [];
+
+  candidates.forEach((candidate, candidateIndex) => {
+    candidate.sourceRanges.forEach((range, rangeIndex) => {
+      for (const word of transcript.words) {
+        if (word.end <= range.start || word.start >= range.end) {
+          continue;
+        }
+
+        const highlights = highlightsByWordId.get(word.id) ?? [];
+        highlights.push({
+          candidateId: candidate.id,
+          rangeIndex,
+          colorIndex: candidateIndex % 6,
+          start: range.start,
+          end: range.end,
+        });
+        highlightsByWordId.set(word.id, highlights);
+      }
+    });
+  });
+
+  const wordViewsById = new Map<string, TranscriptWordView>();
+  const wordsBySegmentId = new Map<string, TranscriptWordView[]>();
+  for (const word of transcript.words) {
+    const wordView: TranscriptWordView = {
+      id: word.id,
+      text: word.text,
+      start: word.start,
+      end: word.end,
+      highlights: highlightsByWordId.get(word.id) ?? [],
+    };
+    wordViewsById.set(word.id, wordView);
+
+    if (word.segmentId) {
+      const words = wordsBySegmentId.get(word.segmentId) ?? [];
+      words.push(wordView);
+      wordsBySegmentId.set(word.segmentId, words);
+    }
+  }
+
+  return transcript.segments.map((segment) => ({
+    id: segment.id,
+    start: segment.start,
+    end: segment.end,
+    speakerLabel: segment.speakerId ? speakerLabels.get(segment.speakerId) ?? segment.speakerId : null,
+    words: (segment.wordIds.length > 0 ? segment.wordIds.map((wordId) => wordViewsById.get(wordId)).filter((word): word is TranscriptWordView => word !== undefined) : wordsBySegmentId.get(segment.id) ?? []).sort(
+      (left, right) => left.start - right.start || left.end - right.end || left.id.localeCompare(right.id),
+    ),
+  }));
+});
 
 function aiClipMetadata(candidate: AiClipResolvedCandidate) {
   return [candidate.platform, candidate.aspectRatio].filter(Boolean).join(' · ');
+}
+
+function previewCandidate(candidate: AiClipResolvedCandidate) {
+  const firstRange = candidate.sourceRanges[0];
+  emit('previewAiClipCandidate', {
+    candidateId: candidate.id,
+    ...(firstRange ? { rangeIndex: 0, start: firstRange.start, end: firstRange.end } : {}),
+  });
+}
+
+function previewHighlight(highlight: TranscriptHighlight) {
+  emit('previewAiClipCandidate', {
+    candidateId: highlight.candidateId,
+    rangeIndex: highlight.rangeIndex,
+    start: highlight.start,
+    end: highlight.end,
+  });
+}
+
+function previewCandidateRange(candidate: AiClipResolvedCandidate, rangeIndex: number) {
+  const range = candidate.sourceRanges[rangeIndex];
+  if (!range) {
+    return;
+  }
+
+  emit('previewAiClipCandidate', {
+    candidateId: candidate.id,
+    rangeIndex,
+    start: range.start,
+    end: range.end,
+  });
+}
+
+function wordHighlightTitle(word: TranscriptWordView) {
+  if (word.highlights.length === 0) {
+    return `Seek to ${formatDuration(word.start)}`;
+  }
+
+  return word.highlights
+    .map((highlight) => {
+      const candidate = props.aiClipProposal?.clips.find((clip) => clip.id === highlight.candidateId);
+      return `${candidate?.title ?? 'AI clip'}: ${formatDuration(highlight.start)} - ${formatDuration(highlight.end)}`;
+    })
+    .join('\n');
+}
+
+function wordHighlightClass(word: TranscriptWordView) {
+  const colorIndex = word.highlights[0]?.colorIndex;
+  return colorIndex === undefined ? null : `highlight-${colorIndex}`;
+}
+
+function handleTranscriptWordClick(word: TranscriptWordView) {
+  const highlight = word.highlights[0];
+  if (highlight) {
+    previewHighlight(highlight);
+    return;
+  }
+
+  if (props.transcript) {
+    emit('seek', { assetId: props.transcript.sourceAssetId, sourceTime: word.start });
+  }
 }
 
 function updateAiEditTemperature(value: string) {
@@ -277,10 +433,6 @@ function formatSize(value: number) {
           <button v-if="isAiClipping" class="icon-button danger" type="button" title="Cancel AI clips" @click="emit('cancelAiClip')">
             <Square :size="16" />
           </button>
-          <button class="secondary-action compact" type="button" :disabled="!canUseCandidates || isExporting" @click="emit('addAllAiClipCandidates')">
-            <Plus :size="14" />
-            <span>Add all</span>
-          </button>
           <button
             class="icon-button danger"
             type="button"
@@ -372,20 +524,29 @@ function formatSize(value: number) {
       <section v-if="aiClipProposal" class="property-section ai-clip-results">
         <div class="section-title">
           <h3>Candidates</h3>
-          <span class="selection-count">{{ candidateCount }} ready</span>
+          <span class="selection-count">{{ candidateCount }} ready<template v-if="savedProposalCount > 0"> · {{ savedProposalCount }} saved</template></span>
         </div>
 
         <div class="ai-clip-proposal">
-          <article v-for="candidate in aiClipProposal.clips" :key="candidate.id" class="ai-clip-candidate" :class="{ exporting: exportCandidateId === candidate.id }">
+          <article
+            v-for="candidate in aiClipProposal.clips"
+            :key="candidate.id"
+            class="ai-clip-candidate"
+            :class="{ exporting: exportCandidateId === candidate.id, previewing: previewCandidateId === candidate.id }"
+          >
             <div class="ai-clip-candidate-header">
               <div>
                 <strong>{{ candidate.title }}</strong>
                 <span>{{ formatDuration(candidate.resolvedDuration) }}<template v-if="aiClipMetadata(candidate)"> · {{ aiClipMetadata(candidate) }}</template></span>
               </div>
               <div class="clip-candidate-actions">
-                <button class="secondary-action compact" type="button" :disabled="isExporting" @click="emit('addAiClipCandidate', candidate.id)">
-                  <Plus :size="13" />
-                  <span>Add</span>
+                <button class="secondary-action compact" type="button" :disabled="isExporting" @click="previewCandidate(candidate)">
+                  <Eye :size="13" />
+                  <span>Preview</span>
+                </button>
+                <button class="secondary-action compact" type="button" :disabled="isExporting" @click="emit('createAiClipProject', candidate.id)">
+                  <FolderPlus :size="13" />
+                  <span>Create project</span>
                 </button>
                 <button class="secondary-action compact" type="button" :disabled="isExporting" @click="emit('exportAiClipCandidate', candidate.id)">
                   <Download :size="13" />
@@ -399,11 +560,11 @@ function formatSize(value: number) {
 
             <div class="transcript-selection-list">
               <button
-                v-for="range in candidate.sourceRanges"
+                v-for="(range, rangeIndex) in candidate.sourceRanges"
                 :key="`${candidate.id}:${range.start}:${range.end}:${range.label}`"
                 class="selection-jump ai-clip-range"
                 type="button"
-                @click="emit('seek', { assetId: candidate.sourceAssetId, sourceTime: range.start })"
+                @click="previewCandidateRange(candidate, rangeIndex)"
               >
                 <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
                 <strong>{{ range.label }}</strong>
@@ -415,6 +576,38 @@ function formatSize(value: number) {
           <div v-if="aiClipProposal.warnings.length > 0" class="ai-edit-warnings">
             <span v-for="warning in aiClipProposal.warnings" :key="warning">{{ warning }}</span>
           </div>
+        </div>
+      </section>
+
+      <section v-if="aiClipProposal && transcriptSegments.length > 0" class="property-section ai-clip-transcript">
+        <div class="section-title">
+          <h3>Transcript</h3>
+          <span class="selection-count">candidate highlights</span>
+        </div>
+
+        <div class="ai-clip-transcript-list">
+          <article v-for="segment in transcriptSegments" :key="segment.id" class="ai-clip-transcript-segment">
+            <div class="ai-clip-transcript-meta">
+              <span>{{ formatDuration(segment.start) }}</span>
+              <strong v-if="segment.speakerLabel">{{ segment.speakerLabel }}</strong>
+            </div>
+            <div class="ai-clip-transcript-words">
+              <button
+                v-for="word in segment.words"
+                :key="word.id"
+                class="ai-clip-transcript-word"
+                :class="[
+                  wordHighlightClass(word),
+                  { highlighted: word.highlights.length > 0, active: word.highlights.some((highlight) => highlight.candidateId === previewCandidateId) },
+                ]"
+                :title="wordHighlightTitle(word)"
+                type="button"
+                @click="handleTranscriptWordClick(word)"
+              >
+                {{ word.text }}
+              </button>
+            </div>
+          </article>
         </div>
       </section>
     </template>

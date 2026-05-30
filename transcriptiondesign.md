@@ -667,12 +667,30 @@ Validation follows the AI editing rules:
 
 The first UI milestone lives in a dedicated Clips workspace beside the
 transcription workspace. Users can generate clip candidates, inspect
-titles/summaries/reasons, seek each source range, append one candidate or all
-candidates to the timeline as editable clips on the source asset's primary video
-or audio track, and export one candidate or all candidates as separate rendered
-files. Candidate exports reuse the normal project exporters by rendering a
-temporary transcript-backed project for each candidate, and batch export runs
-sequentially so each candidate produces its own downloadable result.
+titles/summaries/reasons, preview a candidate without changing the active
+timeline, inspect each source range, export one candidate or all candidates as
+separate rendered files, and create a new saved project from a candidate. A
+created clip project keeps the original source media as its media asset and
+stores the candidate ranges as editable timeline clips. The Clips workspace
+must not append candidates directly to the currently open project timeline.
+
+Candidate preview and candidate export both reuse the same temporary
+transcript-backed project construction so playback and rendering follow the
+same source-range decisions. Batch export runs sequentially so each candidate
+produces its own downloadable result.
+
+Generated clip proposals should be persisted immediately after the model
+returns a valid response because they may be expensive to regenerate. Store the
+proposal, prompt, model id, endpoint, non-secret request settings, transcript id,
+source asset id, and creation time in project metadata. Do not store provider
+API keys. The user can explicitly clear a saved proposal; merely changing the
+selected asset or workspace should not discard it.
+
+The Clips workspace should also include a transcript view where words covered by
+candidate ranges are highlighted with a distinct color per candidate. Clicking a
+highlighted word or range previews the related candidate at that source moment.
+If multiple candidates overlap on the same words, the UI may prioritize the
+active candidate visually while preserving the underlying candidate ranges.
 
 ## Captions And Subtitles
 

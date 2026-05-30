@@ -146,9 +146,12 @@ integrations should not require an application backend.
 - AI clipping: extract multiple short-form candidates from long-form source
   material. The first implementation should use transcript-backed AI proposals
   with one or more source ranges per candidate, let users inspect and seek those
-  ranges, append selected candidates to the timeline as editable clips, and
-  export one candidate or all candidates as separate rendered video files from a
-  dedicated Clips workspace.
+  ranges, preview a proposed clip before committing it, export one candidate or
+  all candidates as separate rendered video files, and create a new saved project
+  from a candidate with the original source media and a pre-cut timeline. The
+  Clips workspace should not append candidates directly to the active timeline.
+  It should also show the transcript with per-candidate color highlights so
+  users can understand which source words feed each proposed short.
 - Transcript-based editing: use granular speech transcription as the main
   semantic index for spoken-word video.
 - Transcript highlighting: let users drag across words like a highlighter,
@@ -234,7 +237,9 @@ integrations should not require an application backend.
 - Support project files that can be saved, reopened, imported, and exported.
 - Keep the initial sharing model file-based and browser-side.
 - Browser-local persistence should save projects, original imported media
-  files/blobs, edit decisions, timeline state, asset metadata, and transcripts.
+  files/blobs, edit decisions, timeline state, asset metadata, transcripts, and
+  generated AI clip proposals. API keys remain session-only state and must not
+  be persisted.
 - A dedicated Projects workspace should expose saved browser projects with
   updated time, asset count, clip count, transcript count, duration, and direct
   actions to open, duplicate, delete, and refresh local project records.

@@ -148,6 +148,7 @@ export interface CaptionTrack {
 export interface EditorProject {
   readonly id: ProjectId;
   readonly name: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
   readonly mediaAssets: Readonly<Record<MediaAssetId, MediaAsset>>;
   readonly mediaAssetOrder: readonly MediaAssetId[];
   readonly transcripts: Readonly<Record<TranscriptDocumentId, TranscriptDocument>>;
