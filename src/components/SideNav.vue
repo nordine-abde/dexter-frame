@@ -1,5 +1,21 @@
 <script setup lang="ts">
-import { CircleHelp, Clapperboard, Download, Folder, Settings, Sparkles } from '@lucide/vue';
+import { CircleHelp, Clapperboard, FileText, Folder, Settings } from '@lucide/vue';
+
+type WorkspaceId = 'projects' | 'editor' | 'transcription';
+
+defineProps<{
+  activeWorkspace: WorkspaceId;
+}>();
+
+const emit = defineEmits<{
+  workspaceChange: [workspace: WorkspaceId];
+}>();
+
+const navItems: readonly { id: WorkspaceId; label: string; title: string; icon: typeof Clapperboard }[] = [
+  { id: 'projects', label: 'Projects', title: 'Projects', icon: Folder },
+  { id: 'editor', label: 'Editor', title: 'Editor', icon: Clapperboard },
+  { id: 'transcription', label: 'Transcription', title: 'Transcription', icon: FileText },
+];
 </script>
 
 <template>
@@ -7,17 +23,18 @@ import { CircleHelp, Clapperboard, Download, Folder, Settings, Sparkles } from '
     <div class="brand-mark" aria-label="Dexter Frame">DF</div>
 
     <div class="nav-group">
-      <button class="nav-button" type="button" title="Projects">
-        <Folder :size="21" />
-      </button>
-      <button class="nav-button active" type="button" title="Editor">
-        <Clapperboard :size="22" />
-      </button>
-      <button class="nav-button" type="button" title="AI Tools">
-        <Sparkles :size="21" />
-      </button>
-      <button class="nav-button" type="button" title="Export">
-        <Download :size="21" />
+      <button
+        v-for="item in navItems"
+        :key="item.id"
+        class="nav-button"
+        :class="{ active: activeWorkspace === item.id }"
+        type="button"
+        :title="item.title"
+        :aria-label="item.label"
+        :aria-current="activeWorkspace === item.id ? 'page' : undefined"
+        @click="emit('workspaceChange', item.id)"
+      >
+        <component :is="item.icon" :size="item.id === 'editor' ? 22 : 21" />
       </button>
     </div>
 

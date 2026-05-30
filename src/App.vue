@@ -1,24 +1,33 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, shallowRef, ref } from 'vue';
 
 import ExportDialog from './components/ExportDialog.vue';
 import InspectorPanel from './components/InspectorPanel.vue';
 import MediaPool from './components/MediaPool.vue';
 import PreviewMonitor from './components/PreviewMonitor.vue';
+import ProjectLibraryPanel from './components/ProjectLibraryPanel.vue';
 import SideNav from './components/SideNav.vue';
 import StatusBar from './components/StatusBar.vue';
 import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
 import TranscriptionPanel from './components/TranscriptionPanel.vue';
-import { EditorEngine, type EditorSnapshot, type MediaAsset, type TimelineClip, type TimelineTrack } from './engine';
+import { EditorEngine, type EditorOperationName, type EditorSnapshot, type MediaAsset, type ProjectId, type TimelineClip, type TimelineTrack } from './engine';
 import { mediaRecorderWebMDraftExporter } from './export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from './export/types';
 import { webCodecsMp4Exporter } from './export/webcodecs-mp4-exporter';
 import { TimelineAudioPlayback } from './playback/timeline-audio';
-import { loadProjectFromBrowser, saveProjectToBrowser } from './storage/project-store';
+import {
+  deleteProjectFromBrowser,
+  duplicateProjectInBrowser,
+  listProjectsFromBrowser,
+  loadProjectFromBrowser,
+  saveProjectToBrowser,
+  type SavedProjectSummary,
+} from './storage/project-store';
 import {
   TranscriptionError,
   getTranscriptionProvider,
+  prepareTranscriptionAudioUpload,
   transcriptionProviderIds,
   type TranscriptDocument,
   type TranscriptionProgress,
@@ -34,10 +43,12 @@ const PREVIEW_BOUNDARY_BRIDGE_SECONDS = 1 / FPS;
 const VIDEO_OVERLAY_TRACK_ID = 'track-video-2';
 const VIDEO_PRIMARY_TRACK_ID = 'track-video-1';
 const AUDIO_PRIMARY_TRACK_ID = 'track-audio-1';
+const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
+type WorkspaceId = 'projects' | 'editor' | 'transcription';
 
 interface ExportSettings {
   readonly format: ExportFormat;
@@ -124,6 +135,22 @@ const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
   good: 8_000_000,
   high: 16_000_000,
 };
+const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
+  'media:add',
+  'transcript:add',
+  'transcript:remove',
+  'transcript:replace',
+  'track:add',
+  'clip:add',
+  'clip:remove',
+  'clip:move',
+  'clip:trim',
+  'clip:split',
+  'clip:transform',
+  'clip:crop',
+  'clip:volume',
+  'clip:mute',
+]);
 
 const engine = EditorEngine.create({
   name: 'Untitled Project',
@@ -137,6 +164,7 @@ engine.addTrack({ id: AUDIO_PRIMARY_TRACK_ID, kind: 'audio', name: 'A1' });
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
 const playheadTime = ref(snapshot.value.playheadTime);
 const activeTool = ref<'select' | 'blade' | 'hand'>('select');
+const activeWorkspace = ref<WorkspaceId>('editor');
 const selectedMediaAssetId = ref<string | null>(null);
 const timelineZoom = ref(1);
 const isPlaying = ref(false);
@@ -170,6 +198,10 @@ const exportSettings = ref<ExportSettings>({
   bitrate: EXPORT_QUALITY_BITRATES.draft,
 });
 const projectStatus = ref('Unsaved');
+const hasUnsavedChanges = ref(false);
+const savedProjects = ref<SavedProjectSummary[]>([]);
+const projectLibraryLoading = ref(false);
+const projectLibraryError = ref<string | null>(null);
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
@@ -183,6 +215,9 @@ const unsubscribe = engine.subscribe((event) => {
     playheadTime.value = event.snapshot.playheadTime;
     timelineAudio.setProject(event.snapshot.project);
     timelineAudio.sync(event.snapshot.playheadTime, isPlaying.value);
+    if (isDirtyProjectOperation(event.operation)) {
+      markProjectDirty();
+    }
     return;
   }
 
@@ -342,6 +377,11 @@ const selectedExportSize = computed(() => {
   };
 });
 const exportDownloadName = computed(() => `dexter-frame-export.${selectedExportFormat.value.extension}`);
+const projectStatusLabel = computed(() =>
+  hasUnsavedChanges.value && projectStatus.value !== 'Unsaved changes'
+    ? `${projectStatus.value} - Unsaved changes`
+    : projectStatus.value,
+);
 
 async function importFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList);
@@ -371,7 +411,6 @@ async function importFiles(fileList: FileList | File[]) {
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
     }
-    projectStatus.value = 'Unsaved changes';
   }
 }
 
@@ -456,7 +495,6 @@ function moveClip(payload: { clipId: string; startFrame: number; trackId?: strin
       start: framesToSeconds(payload.startFrame, fps.value),
       trackId: payload.trackId,
     });
-    projectStatus.value = 'Unsaved changes';
   } catch {
     // Dragging across incompatible tracks should not interrupt editing.
   }
@@ -479,7 +517,6 @@ function trimClip(payload: { clipId: string; edge: 'start' | 'end'; frame: numbe
         start: clamp(requestedTime, earliestStart, latestStart),
         minDuration,
       });
-      projectStatus.value = 'Unsaved changes';
       return;
     }
 
@@ -491,7 +528,6 @@ function trimClip(payload: { clipId: string; edge: 'start' | 'end'; frame: numbe
       end: clamp(requestedTime, earliestEnd, latestEnd),
       minDuration,
     });
-    projectStatus.value = 'Unsaved changes';
   } catch {
     // Pointer trimming can generate transient invalid values at drag extremes.
   }
@@ -511,7 +547,6 @@ function splitSelectedClip() {
 
   const [, rightClip] = engine.splitClip({ clipId, time: splitTime, minDuration: 0.5 });
   engine.selectClip(rightClip.id);
-  projectStatus.value = 'Unsaved changes';
 }
 
 function updateSelectedTransform(transform: TransformState) {
@@ -534,7 +569,6 @@ function updateSelectedTransform(transform: TransformState) {
       bottom: transform.cropBottom,
       left: transform.cropLeft,
     });
-    projectStatus.value = 'Unsaved changes';
   } catch {
     // Inspector sliders can briefly emit invalid crop combinations while dragging.
   }
@@ -548,7 +582,6 @@ function updateSelectedAudio(payload: { volume: number; muted: boolean }) {
 
   engine.setClipVolume(clipId, payload.volume);
   engine.setClipMuted(clipId, payload.muted);
-  projectStatus.value = 'Unsaved changes';
 }
 
 function removeSelectedClip() {
@@ -558,22 +591,26 @@ function removeSelectedClip() {
   }
 
   engine.removeClip(clipId);
-  projectStatus.value = 'Unsaved changes';
 }
 
 async function saveProject() {
   try {
     await saveProjectToBrowser(project.value, assetFiles);
-    projectStatus.value = 'Saved in browser';
+    markProjectClean('Saved in browser');
+    await refreshSavedProjects();
   } catch (error) {
     projectStatus.value = errorMessage(error);
   }
 }
 
-async function loadSavedProject() {
+async function loadSavedProject(projectId?: ProjectId) {
   try {
-    const loaded = await loadProjectFromBrowser();
-    if (!loaded) {
+    if (hasUnsavedChanges.value && !window.confirm('Discard unsaved changes and open a saved project?')) {
+      return;
+    }
+
+    const loadedProject = await loadProjectFromBrowser(projectId);
+    if (!loadedProject) {
       projectStatus.value = 'No saved project';
       return;
     }
@@ -587,8 +624,8 @@ async function loadSavedProject() {
     objectUrls.clear();
     assetFiles.clear();
 
-    const mediaAssets = { ...loaded.project.mediaAssets };
-    for (const persistedAsset of loaded.assets) {
+    const mediaAssets = { ...loadedProject.project.mediaAssets };
+    for (const persistedAsset of loadedProject.assets) {
       const asset = mediaAssets[persistedAsset.assetId];
       if (!asset) {
         continue;
@@ -610,13 +647,64 @@ async function loadSavedProject() {
     }
 
     engine.replaceProject({
-      ...loaded.project,
+      ...loadedProject.project,
       mediaAssets,
     });
-    selectedMediaAssetId.value = selectedClip.value?.assetId ?? loaded.project.mediaAssetOrder[0] ?? null;
-    projectStatus.value = 'Loaded from browser';
+    selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
+    markProjectClean('Loaded from browser');
+    await refreshSavedProjects();
   } catch (error) {
     projectStatus.value = errorMessage(error);
+  }
+}
+
+async function refreshSavedProjects() {
+  projectLibraryLoading.value = true;
+  projectLibraryError.value = null;
+  try {
+    savedProjects.value = await listProjectsFromBrowser();
+  } catch (error) {
+    projectLibraryError.value = errorMessage(error);
+  } finally {
+    projectLibraryLoading.value = false;
+  }
+}
+
+async function duplicateSavedProject(projectId: ProjectId) {
+  projectLibraryError.value = null;
+  projectLibraryLoading.value = true;
+  try {
+    await duplicateProjectInBrowser(projectId);
+    projectStatus.value = 'Project duplicated';
+    savedProjects.value = await listProjectsFromBrowser();
+  } catch (error) {
+    projectLibraryError.value = errorMessage(error);
+  } finally {
+    projectLibraryLoading.value = false;
+  }
+}
+
+async function deleteSavedProject(projectId: ProjectId) {
+  const savedProject = savedProjects.value.find((item) => item.id === projectId);
+  if (savedProject?.projectId === project.value.id || projectId === project.value.id) {
+    projectLibraryError.value = 'The open project cannot be deleted.';
+    return;
+  }
+
+  if (!window.confirm('Delete this saved project from this browser?')) {
+    return;
+  }
+
+  projectLibraryError.value = null;
+  projectLibraryLoading.value = true;
+  try {
+    await deleteProjectFromBrowser(projectId);
+    projectStatus.value = 'Project deleted';
+    savedProjects.value = await listProjectsFromBrowser();
+  } catch (error) {
+    projectLibraryError.value = errorMessage(error);
+  } finally {
+    projectLibraryLoading.value = false;
   }
 }
 
@@ -751,18 +839,33 @@ async function startTranscription() {
     phase: 'validating',
     progress: 0,
   };
+  const jobId = transcriptionProgress.value.jobId;
   const controller = new AbortController();
   transcriptionController.value = controller;
   updatePlaybackState(false);
 
   try {
+    const audioUpload = await prepareTranscriptionAudioUpload(
+      {
+        jobId,
+        sourceAssetName: asset.name,
+        sourceKind: asset.kind === 'audio' ? 'audio' : 'video',
+        source: file,
+      },
+      {
+        signal: controller.signal,
+        progressStart: 0.02,
+        progressEnd: TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END,
+        onProgress: updateTranscriptionProgress,
+      },
+    );
     const transcript = await selectedTranscriptionProvider.value.transcribe(
       {
-        jobId: transcriptionProgress.value.jobId,
+        jobId,
         sourceAssetId: asset.id,
         sourceAssetName: asset.name,
         sourceDuration: asset.duration,
-        file,
+        file: audioUpload.file,
         apiKey: transcriptionApiKey.value,
         language: transcriptionLanguage.value.trim() || undefined,
         prompt: transcriptionPrompt.value.trim() || undefined,
@@ -772,7 +875,7 @@ async function startTranscription() {
       {
         signal: controller.signal,
         onProgress: (progress) => {
-          transcriptionProgress.value = progress;
+          updateTranscriptionProgress(mapProviderTranscriptionProgress(progress));
         },
       },
     );
@@ -788,12 +891,11 @@ async function startTranscription() {
       progress: 1,
     };
     transcriptSearchQuery.value = '';
-    projectStatus.value = 'Unsaved changes';
   } catch (error) {
     transcriptionError.value = transcriptionErrorMessage(error);
     transcriptionProgress.value =
       error instanceof TranscriptionError && error.code === 'cancelled'
-        ? { jobId: transcriptionProgress.value?.jobId ?? 'transcription', phase: 'cancelled', progress: 0 }
+        ? { jobId: transcriptionProgress.value?.jobId ?? jobId, phase: 'cancelled', progress: transcriptionProgress.value?.progress ?? 0 }
         : { jobId: transcriptionProgress.value?.jobId ?? 'transcription', phase: 'failed', progress: transcriptionProgress.value?.progress ?? 0 };
   } finally {
     transcriptionController.value = null;
@@ -814,7 +916,6 @@ function deleteSelectedTranscript() {
   transcriptionProgress.value = null;
   transcriptionError.value = null;
   transcriptSearchQuery.value = '';
-  projectStatus.value = 'Unsaved changes';
 }
 
 function seekTranscriptSource(payload: { assetId: string; sourceTime: number }) {
@@ -853,7 +954,6 @@ function addTranscriptRangeToTimeline(payload: { assetId: string; start: number;
   engine.selectClip(clip.id);
   engine.setPlayheadTime(clip.start);
   selectedMediaAssetId.value = asset.id;
-  projectStatus.value = 'Unsaved changes';
 }
 
 function downloadTranscriptCaptions() {
@@ -876,6 +976,20 @@ function updateExportProgress(progress: ProjectExportProgress) {
   exportPhase.value = progress.phase === 'finalizing' ? 'Finalizing' : progress.phase === 'preparing' ? 'Preparing' : `Rendering ${progress.frame}/${progress.totalFrames}`;
 }
 
+function updateTranscriptionProgress(progress: TranscriptionProgress) {
+  transcriptionProgress.value = {
+    ...progress,
+    progress: Math.max(transcriptionProgress.value?.progress ?? 0, clamp(progress.progress, 0, 1)),
+  };
+}
+
+function mapProviderTranscriptionProgress(progress: TranscriptionProgress): TranscriptionProgress {
+  return {
+    ...progress,
+    progress: TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END + clamp(progress.progress, 0, 1) * (1 - TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END),
+  };
+}
+
 function revokeExportUrl() {
   if (exportUrl.value) {
     URL.revokeObjectURL(exportUrl.value);
@@ -890,6 +1004,29 @@ function resetExportResult() {
   exportError.value = null;
   exportSize.value = 0;
   exportAudioIncluded.value = false;
+}
+
+function isDirtyProjectOperation(operation: EditorOperationName) {
+  return DIRTY_PROJECT_OPERATIONS.has(operation);
+}
+
+function markProjectDirty() {
+  hasUnsavedChanges.value = true;
+  projectStatus.value = 'Unsaved changes';
+}
+
+function markProjectClean(status: string) {
+  hasUnsavedChanges.value = false;
+  projectStatus.value = status;
+}
+
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (!hasUnsavedChanges.value) {
+    return;
+  }
+
+  event.preventDefault();
+  event.returnValue = '';
 }
 
 function errorMessage(error: unknown) {
@@ -1108,7 +1245,13 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
+onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload);
+  void refreshSavedProjects();
+});
+
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload);
   unsubscribe();
   cancelExport();
   cancelTranscription();
@@ -1122,9 +1265,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-frame">
-    <SideNav />
+    <SideNav :active-workspace="activeWorkspace" @workspace-change="activeWorkspace = $event" />
     <TopAppBar
-      project-name="Untitled Project"
+      :project-name="project.name"
       :can-export="tracks.some((track) => track.clips.length > 0)"
       @split="splitSelectedClip"
       @delete="removeSelectedClip"
@@ -1147,7 +1290,20 @@ onBeforeUnmount(() => {
         <span>Drop media to import</span>
       </div>
 
-      <div class="workspace-top">
+      <div v-if="activeWorkspace === 'projects'" class="workspace-top project-workspace-top">
+        <ProjectLibraryPanel
+          :projects="savedProjects"
+          :active-project-id="project.id"
+          :loading="projectLibraryLoading"
+          :error="projectLibraryError"
+          @refresh="refreshSavedProjects"
+          @open="loadSavedProject"
+          @duplicate="duplicateSavedProject"
+          @delete="deleteSavedProject"
+        />
+      </div>
+
+      <div v-else-if="activeWorkspace === 'editor'" class="workspace-top editor-workspace-top">
         <MediaPool
           :assets="assets"
           :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
@@ -1164,6 +1320,24 @@ onBeforeUnmount(() => {
           :can-play="canPlayTimeline"
           @seek-source="updateFromPreview"
           @playback-change="updatePlaybackState"
+        />
+
+        <InspectorPanel
+          :clip="selectedClip"
+          :asset="selectedAsset"
+          @update-transform="updateSelectedTransform"
+          @update-audio="updateSelectedAudio"
+          @delete-clip="removeSelectedClip"
+        />
+      </div>
+
+      <div v-else class="workspace-top transcription-workspace-top">
+        <MediaPool
+          :assets="assets"
+          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
+          @select-asset="selectMediaAsset"
+          @import="importFiles"
+          @add-to-timeline="addClipForAsset"
         />
 
         <TranscriptionPanel
@@ -1195,12 +1369,14 @@ onBeforeUnmount(() => {
           @download-captions="downloadTranscriptCaptions"
         />
 
-        <InspectorPanel
-          :clip="selectedClip"
-          :asset="selectedAsset"
-          @update-transform="updateSelectedTransform"
-          @update-audio="updateSelectedAudio"
-          @delete-clip="removeSelectedClip"
+        <PreviewMonitor
+          :layers="activeVisualLayers"
+          :current-timecode="currentTimecode"
+          :total-timecode="totalTimecode"
+          :is-playing="isPlaying"
+          :can-play="canPlayTimeline"
+          @seek-source="updateFromPreview"
+          @playback-change="updatePlaybackState"
         />
       </div>
 
@@ -1227,7 +1403,7 @@ onBeforeUnmount(() => {
         :clip-count="tracks.reduce((count, track) => count + track.clips.length, 0)"
         :current-timecode="currentTimecode"
         :is-playing="isPlaying"
-        :project-status="projectStatus"
+        :project-status="projectStatusLabel"
       />
 
       <ExportDialog

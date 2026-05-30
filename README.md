@@ -33,6 +33,8 @@ For manual browser testing, import a local video file through the Media Pool and
 verify preview playback, timeline seek, split, trim, move, and inspector edits.
 Use the top-bar save/load controls to persist and restore the current project in
 the browser.
+The left navigation includes a Projects workspace for saved browser projects,
+including open, duplicate, delete, and refresh actions.
 
 The Fast Draft exporter uses Canvas, Web Audio, and MediaRecorder in the
 browser to render a downloadable WebM from the timeline. The MP4 exporter uses

@@ -17,6 +17,11 @@ integrations should not require an application backend.
   implementation target is the core editor workspace: media import, preview,
   timeline editing, clip transforms, and a responsive pro-tool UI.
 - Include AI-powered features as first-class workflows, not as unrelated add-ons.
+- Put transcription and transcript-driven tools in their own left-navigation
+  workspace section instead of embedding them inside the default editor layout.
+  The editor workspace should stay focused on manual video editing, while the
+  transcription workspace can grow into captions, transcript search, clipping,
+  silence removal, and prompt-based transcript edits.
 - Keep the project friendly to open source users, contributors, and reviewers.
 - Avoid an application-owned backend in the initial architecture.
 - Allow optional user-provided API keys for AI providers, while keeping key
@@ -194,10 +199,18 @@ integrations should not require an application backend.
 
 - Support project files that can be saved, reopened, imported, and exported.
 - Keep the initial sharing model file-based and browser-side.
-- The first persistence path can store a single browser-local project in
-  IndexedDB, including media blobs and the engine project snapshot. This gives
-  users a real save/load loop before broader project file import/export is
-  designed.
+- Browser-local persistence should save projects, original imported media
+  files/blobs, edit decisions, timeline state, asset metadata, and transcripts.
+- A dedicated Projects workspace should expose saved browser projects with
+  updated time, asset count, clip count, transcript count, duration, and direct
+  actions to open, duplicate, delete, and refresh local project records.
+- The app should track unsaved project changes explicitly. If the user attempts
+  to close or reload the browser tab with unsaved changes, use the browser's
+  default `beforeunload` confirmation rather than a custom modal.
+- The first persistence implementation can keep the UI simple, but the storage
+  model should evolve beyond a single hardcoded project id so future project
+  management, project duplication, and import/export do not require a storage
+  rewrite.
 
 ## Technical Considerations
 
@@ -263,6 +276,11 @@ integrations should not require an application backend.
 - The transcription engine should run outside Vue. Audio extraction, chunking,
   provider calls, transcript merging, and alignment should live in engine
   services or workers and report progress through typed events.
+- Remote transcription should upload an audio-only derivative whenever possible
+  instead of sending the full video file. Audio extraction must preserve original
+  source time, report progress, be cancellable, and run as a background task so
+  the editor remains usable while extraction and provider transcription are in
+  progress.
 - Browser-local transcription is a future enhancement, not an initial
   requirement. The first implementation should focus on the provider abstraction,
   OpenAI Whisper, AssemblyAI, transcript storage, and transcript-based editing

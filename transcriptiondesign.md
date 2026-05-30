@@ -19,12 +19,25 @@ Implemented:
   language hints, Whisper prompt, AssemblyAI diarization settings, progress,
   errors, transcript search, source-time seeking, timeline range creation, and
   VTT download.
+- Browser-side audio preparation before remote transcription. Audio assets reuse
+  the original `File` or `Blob`; video assets are decoded in the browser and
+  converted to a temporary mono 16 kHz 16-bit PCM WAV derivative when the
+  browser can decode the source media.
 - API keys remain browser UI state and are not stored in saved projects.
 
 Known limits in the current implementation:
 
-- Large media is uploaded as the original browser `File` or `Blob`; browser-side
-  audio extraction, compression, and chunking are still future work.
+- Video audio extraction depends on browser-supported containers and codecs. If
+  the browser cannot decode the media, transcription fails with a clear error
+  instead of falling back to uploading the original video.
+- The temporary WAV derivative is intentionally not persisted and can be larger
+  than a compressed audio stream. Compressed browser-side audio export remains a
+  future optimization.
+- The transcript UI now lives in a dedicated left-navigation workspace, but the
+  broader transcript tool surface is still early.
+- Transcription runs asynchronously from the UI point of view, but it is still
+  represented as a single active in-component job rather than a reusable
+  background job service.
 - Direct provider requests depend on each provider's current browser/CORS
   behavior.
 - Transcript correction, transcript diffing, and manual caption editing are not
@@ -61,6 +74,8 @@ transcription build.
 ## Product Goals
 
 - Let users transcribe imported video or audio assets.
+- Extract an audio-only derivative from video assets before remote
+  transcription when browser APIs can do so reliably.
 - Use transcripts as the semantic foundation for AI clipping, transcript-based
   editing, silence removal, captions, and recording-aware edit commands.
 - Keep transcript data tied to original source media time, not to the current
@@ -80,8 +95,26 @@ transcription build.
   edit operations.
 - Long-running work runs outside high-frequency Vue reactivity. Use typed
   progress events and abort signals.
+- Audio extraction and provider transcription are background jobs from the
+  user's perspective. Starting a job must not block timeline editing,
+  navigation between workspaces, or ordinary project operations.
 - Provider API keys are never committed, bundled, logged, or sent to Dexter
   Frame infrastructure.
+
+## Workspace Placement
+
+Transcription is a primary workspace, not an inspector widget.
+
+Requirements:
+
+- The left navigation exposes a transcription workspace entry.
+- The manual editor workspace should not reserve permanent panel space for
+  transcription.
+- The transcription workspace can reuse media selection and preview context, but
+  its main surface is optimized for provider settings, transcript status,
+  transcript review, caption export, transcript search, and future AI actions.
+- Future transcript-based features should be added to this workspace unless
+  they are direct timeline editing controls.
 
 ## Provider Strategy
 
@@ -169,6 +202,33 @@ Requirements:
 - Any provider SDK that warns about browser-side use should be evaluated before
   adoption. Direct `fetch` adapters may be preferable to avoid bundling broad
   SDK behavior into the editor.
+
+## Audio Extraction Before Upload
+
+Remote transcription should avoid uploading full video files when an audio-only
+input can be produced in the browser.
+
+Initial behavior:
+
+- Audio assets can be sent as their original file/blob.
+- Video assets should first pass through an audio preparation step.
+- The transcript's `sourceAssetId`, `sourceDuration`, and all normalized times
+  still refer to the original video asset, not to the temporary audio file.
+- If audio extraction fails because the browser cannot decode the container or
+  codec, the UI should show a clear error or explicitly fall back to uploading
+  the original file only when that behavior is acceptable to the user.
+- The prepared audio blob should be temporary job data. It should not be stored
+  as a project asset unless the user explicitly exports or saves it later.
+
+Implementation options:
+
+- Decode browser-supported media with Web Audio, then encode a WAV derivative.
+  This is simple and keeps the first version dependency-light, but WAV can be
+  larger than the original compressed audio.
+- Add a compressed audio path later with WebCodecs `AudioEncoder` and a muxer
+  when browser support and container choices are clear.
+- Real-time `MediaRecorder` capture can be a fallback for some browsers, but it
+  is too slow to be the preferred path for long-form transcription.
 
 ## Capability Model
 

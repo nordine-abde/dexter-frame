@@ -136,6 +136,7 @@ export type TranscriptionErrorCode =
   | "missing-api-key"
   | "unsupported-file-type"
   | "file-too-large"
+  | "audio-extraction-failed"
   | "browser-upload-blocked"
   | "provider-auth-failed"
   | "provider-rate-limited"
