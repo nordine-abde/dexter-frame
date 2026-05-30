@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Eye, EyeOff, FileText, Highlighter, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   TranscriptDocument,
@@ -174,17 +174,6 @@ function cancelWordHighlight() {
   resetWordHighlight();
 }
 
-function highlightSegment(segment: TranscriptSegment) {
-  const label = segmentLabel(segment);
-  emit('commitSelection', {
-    transcriptId: props.transcript?.id ?? '',
-    assetId: props.transcript?.sourceAssetId ?? '',
-    start: segment.start,
-    end: segment.end,
-    label,
-  });
-}
-
 function resetWordHighlight() {
   window.removeEventListener('pointerup', finishWordHighlight);
   window.removeEventListener('pointercancel', cancelWordHighlight);
@@ -222,11 +211,35 @@ function labelForRange(start: number, end: number) {
 }
 
 function wordIsSelected(word: TranscriptWord) {
-  return props.selectionRanges.some((range) => rangesOverlap(word.start, word.end, range.start, range.end));
+  return props.selectionRanges.some((range) => rangeCoversWord(word, range.start, range.end));
 }
 
 function wordIsDraftSelected(word: TranscriptWord) {
-  return props.draftSelection ? rangesOverlap(word.start, word.end, props.draftSelection.start, props.draftSelection.end) : false;
+  return props.draftSelection ? rangeCoversWord(word, props.draftSelection.start, props.draftSelection.end) : false;
+}
+
+function segmentIsSelected(segment: TranscriptSegment) {
+  return props.selectionRanges.some((range) => rangeCoversSpan(segment.start, segment.end, range.start, range.end, 0.2));
+}
+
+function segmentIsDraftSelected(segment: TranscriptSegment) {
+  return props.draftSelection ? rangeCoversSpan(segment.start, segment.end, props.draftSelection.start, props.draftSelection.end, 0.2) : false;
+}
+
+function rangeCoversWord(word: TranscriptWord, start: number, end: number) {
+  return rangeCoversSpan(word.start, word.end, start, end, 0.5);
+}
+
+function rangeCoversSpan(spanStart: number, spanEnd: number, rangeStart: number, rangeEnd: number, minimumCoverage: number) {
+  if (!rangesOverlap(spanStart, spanEnd, rangeStart, rangeEnd)) {
+    return false;
+  }
+
+  const duration = Math.max(0.001, spanEnd - spanStart);
+  const overlap = Math.max(0, Math.min(spanEnd, rangeEnd) - Math.max(spanStart, rangeStart));
+  const midpoint = spanStart + duration / 2;
+
+  return overlap / duration >= minimumCoverage || (midpoint >= rangeStart && midpoint <= rangeEnd);
 }
 
 function rangesOverlap(startA: number, endA: number, startB: number, endB: number) {
@@ -433,13 +446,24 @@ onBeforeUnmount(() => {
         </label>
 
         <div class="transcript-list">
-          <article v-for="segment in visibleSegments" :key="segment.id" class="transcript-segment">
+          <article
+            v-for="segment in visibleSegments"
+            :key="segment.id"
+            class="transcript-segment"
+            :class="{ selected: segmentIsSelected(segment), draft: segmentIsDraftSelected(segment) }"
+          >
             <div class="segment-body">
               <button class="segment-time segment-time-button" type="button" @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: segment.start })">
                 {{ formatDuration(segment.start) }}
               </button>
               <span v-if="segment.speakerId" class="speaker-chip">{{ segment.speakerId }}</span>
-              <span v-if="segmentWords(segment).length === 0" class="segment-text">{{ segment.text }}</span>
+              <span
+                v-if="segmentWords(segment).length === 0"
+                class="segment-text"
+                :class="{ selected: segmentIsSelected(segment), draft: segmentIsDraftSelected(segment) }"
+              >
+                {{ segment.text }}
+              </span>
               <span v-else class="segment-words">
                 <button
                   v-for="word in segmentWords(segment)"
@@ -463,14 +487,6 @@ onBeforeUnmount(() => {
                 @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: segment.start })"
               >
                 <Play :size="13" />
-              </button>
-              <button
-                class="icon-button small"
-                type="button"
-                title="Highlight segment"
-                @click="highlightSegment(segment)"
-              >
-                <Highlighter :size="13" />
               </button>
               <button
                 class="icon-button small"

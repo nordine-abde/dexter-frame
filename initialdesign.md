@@ -148,7 +148,9 @@ integrations should not require an application backend.
   semantic index for spoken-word video.
 - Transcript highlighting: let users drag across words like a highlighter,
   persist those transcript ranges, mirror them on matching timeline clips, and
-  review the selected-only pre-edit before applying it.
+  review the selected-only pre-edit before applying it. Overlapping or touching
+  transcript highlight ranges for the same source must merge into one canonical
+  range instead of stacking duplicate selections.
 - Instruction-based editing: let users request edits such as keeping only the
   sections where specific topics, phrases, or concepts are discussed.
 - Pre-editing: automatically remove or reduce silences before the user starts

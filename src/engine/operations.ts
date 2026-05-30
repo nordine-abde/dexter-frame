@@ -305,14 +305,81 @@ export function addTranscriptSelection(
 
   const id = input.id ?? createEngineId("transcript_selection");
   const selections = projectTranscriptSelections(project);
-  if (selections[id]) {
-    throw new EngineError("duplicate_id", `Transcript selection '${id}' already exists.`);
-  }
-
   const range = normalizeSourceRange(input.start, input.end, asset.duration ?? transcript.sourceDuration);
   assertMinimum(range.end - range.start, MIN_CLIP_DURATION_SECONDS, "Transcript selection duration");
 
   const now = nowIso();
+  const overlappingSelections = projectTranscriptSelectionOrder(project)
+    .map((selectionId) => selections[selectionId])
+    .filter((selection): selection is TranscriptSelectionRange =>
+      Boolean(selection) &&
+      selection.transcriptId === transcript.id &&
+      selection.sourceAssetId === asset.id &&
+      transcriptSelectionsOverlapOrTouch(selection, range),
+    );
+  const duplicateSelection = selections[id];
+
+  if (duplicateSelection && !overlappingSelections.some((selection) => selection.id === duplicateSelection.id)) {
+    throw new EngineError("duplicate_id", `Transcript selection '${id}' already exists.`);
+  }
+
+  if (overlappingSelections.length > 0) {
+    const existingContainer = overlappingSelections.find(
+      (selection) => range.start >= selection.start - TIME_EPSILON_SECONDS && range.end <= selection.end + TIME_EPSILON_SECONDS,
+    );
+    if (existingContainer) {
+      return {
+        project,
+        value: existingContainer,
+      };
+    }
+
+    const primarySelection =
+      duplicateSelection && overlappingSelections.some((selection) => selection.id === duplicateSelection.id)
+        ? duplicateSelection
+        : overlappingSelections[0];
+    const overlappingIds = new Set(overlappingSelections.map((selection) => selection.id));
+    const mergedStart = Math.min(range.start, ...overlappingSelections.map((selection) => selection.start));
+    const mergedEnd = Math.max(range.end, ...overlappingSelections.map((selection) => selection.end));
+    const mergedSelection: TranscriptSelectionRange = {
+      ...primarySelection,
+      start: mergedStart,
+      end: mergedEnd,
+      updatedAt: now,
+    };
+    const mergedLabel =
+      transcriptTextForSourceRange(transcript, mergedStart, mergedEnd) ??
+      mergedTranscriptSelectionLabel([
+        ...overlappingSelections,
+        {
+          start: range.start,
+          end: range.end,
+          label: input.label,
+        },
+      ]);
+    if (mergedLabel) {
+      assignOptional(mergedSelection, "label", mergedLabel);
+    }
+
+    const nextSelections = { ...selections };
+    for (const selectionId of overlappingIds) {
+      if (selectionId !== primarySelection.id) {
+        delete nextSelections[selectionId];
+      }
+    }
+    nextSelections[primarySelection.id] = mergedSelection;
+
+    return {
+      project: touchProject(project, {
+        transcriptSelections: nextSelections,
+        transcriptSelectionOrder: projectTranscriptSelectionOrder(project).filter(
+          (selectionId) => !overlappingIds.has(selectionId) || selectionId === primarySelection.id,
+        ),
+      }),
+      value: mergedSelection,
+    };
+  }
+
   const selection: TranscriptSelectionRange = {
     id,
     transcriptId: transcript.id,
@@ -358,6 +425,56 @@ export function removeTranscriptSelection(
     }),
     value: selection,
   };
+}
+
+function transcriptSelectionsOverlapOrTouch(
+  selection: Pick<TranscriptSelectionRange, "start" | "end">,
+  range: { readonly start: Seconds; readonly end: Seconds },
+) {
+  return selection.start <= range.end + TIME_EPSILON_SECONDS && selection.end >= range.start - TIME_EPSILON_SECONDS;
+}
+
+function mergedTranscriptSelectionLabel(
+  ranges: readonly { readonly start: Seconds; readonly end: Seconds; readonly label?: string }[],
+) {
+  const labels: string[] = [];
+
+  for (const range of [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const label = range.label?.trim();
+    if (!label || labels.some((existingLabel) => existingLabel === label || existingLabel.includes(label))) {
+      continue;
+    }
+
+    for (let index = labels.length - 1; index >= 0; index -= 1) {
+      const existingLabel = labels[index];
+      if (existingLabel && label.includes(existingLabel)) {
+        labels.splice(index, 1);
+      }
+    }
+
+    labels.push(label);
+  }
+
+  return labels.join(" ").slice(0, 160).trim() || undefined;
+}
+
+function transcriptTextForSourceRange(transcript: TranscriptDocument, start: Seconds, end: Seconds) {
+  const wordText = transcript.words
+    .filter((word) => word.start < end + TIME_EPSILON_SECONDS && word.end > start - TIME_EPSILON_SECONDS)
+    .map((word) => word.text)
+    .join(" ")
+    .trim();
+  if (wordText) {
+    return wordText.slice(0, 160);
+  }
+
+  const segmentText = transcript.segments
+    .filter((segment) => segment.start < end + TIME_EPSILON_SECONDS && segment.end > start - TIME_EPSILON_SECONDS)
+    .map((segment) => segment.text)
+    .join(" ")
+    .trim();
+
+  return segmentText ? segmentText.slice(0, 160) : undefined;
 }
 
 export function clearTranscriptSelections(

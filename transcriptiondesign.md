@@ -495,6 +495,9 @@ model:
 - Select transcript text and create a timeline range from matching source word
   times.
 - Drag over transcript words to create persistent source-time highlight ranges.
+- Merge overlapping or touching highlight ranges for the same transcript and
+  source asset so repeated highlighting expands the existing range instead of
+  creating stacked selections.
 - Show committed and in-progress transcript highlight ranges on every timeline
   clip that references the same source asset and source-time interval.
 - Preview a selected-only pre-edit by skipping unselected timeline spans before
@@ -520,7 +523,8 @@ Requirements:
 - Store enough provider metadata to know how the transcript was generated.
 - Store transcript highlight ranges with transcript id, source asset id,
   source start/end time, label, and stable ids so transcript-driven edits can
-  be saved and reopened.
+  be saved and reopened. Persisted highlight ranges for the same transcript and
+  source asset should be non-overlapping after normalization.
 - Allow replacing a transcript for an asset.
 - Allow deleting transcripts independently from media assets.
 - Preserve transcript ids so future caption and edit proposals can reference

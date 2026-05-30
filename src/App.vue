@@ -1035,18 +1035,25 @@ function clearSelectedTranscriptSelections() {
 }
 
 function toggleTranscriptPreEditPreview(enabled: boolean) {
-  transcriptPreEditPreviewActive.value = enabled && transcriptPreEditSpans.value.length > 0;
   transcriptDraftSelection.value = null;
 
-  if (!transcriptPreEditPreviewActive.value) {
+  if (!enabled) {
+    transcriptPreEditPreviewActive.value = false;
     updatePlaybackState(false);
     return;
   }
 
   const previewStart = transcriptPreEditStartForTime(playheadTime.value);
-  if (previewStart !== null) {
-    engine.setPlayheadTime(previewStart);
+  if (previewStart === null) {
+    transcriptPreEditPreviewActive.value = false;
+    updatePlaybackState(false);
+    projectStatus.value = 'Highlighted ranges are not on the timeline';
+    return;
   }
+
+  transcriptPreEditPreviewActive.value = true;
+  engine.setPlayheadTime(previewStart);
+  updatePlaybackState(true);
   projectStatus.value = 'Transcript pre-edit preview';
 }
 
