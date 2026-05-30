@@ -132,7 +132,7 @@ integrations should not require an application backend.
 - AI features should be integrated into concrete editing tasks.
 - Additional AI areas include:
   - Automatic transcription and caption generation.
-  - Subtitle styling and translation.
+  - Subtitle generation, styling, translation, preview, and export.
   - Scene detection and chaptering.
   - Silence removal and rough-cut generation.
   - Smart clip suggestions from long source footage.
@@ -168,6 +168,10 @@ integrations should not require an application backend.
 - Speech content is the first semantic layer. Visual understanding can be added
   later, but the initial AI workflows should maximize leverage from
   transcription, timestamps, speaker turns, pauses, and detected edit commands.
+- Subtitles should be built on top of the normalized transcript model instead
+  of a separate provider-specific pipeline. The first caption milestone should
+  favor soft caption outputs such as VTT/SRT and editable caption data; preview
+  overlays and burn-in export can follow once the caption track model is stable.
 
 ### Transcription Architecture
 

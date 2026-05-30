@@ -511,6 +511,41 @@ model:
 
 AI-generated edits must be proposals before they mutate the timeline.
 
+## Captions And Subtitles
+
+Subtitles should evolve from the transcript system rather than from a separate
+text-overlay feature. The normalized transcript already provides the essential
+source data: segment text, word timings, source asset ids, source-time offsets,
+language, confidence, and provider metadata.
+
+Recommended implementation phases:
+
+1. Soft captions: generate editable caption cues from transcript segments and
+   keep VTT/SRT export available as a sidecar file. This is low complexity
+   because the transcript model and VTT download path already exist.
+2. Caption preview: add a caption track and render active cues over the preview
+   monitor with basic style presets. This is medium complexity because captions
+   need timeline mapping, responsive placement, and shared renderer behavior.
+3. Caption editing: let users split, merge, retime, correct, hide, and restyle
+   caption cues. Edited captions should copy transcript text into independent
+   caption clips while preserving an optional link back to the source transcript
+   range for traceability.
+4. Burn-in export: draw caption overlays through the shared timeline renderer so
+   both draft WebM and WebCodecs MP4 exports can include visible subtitles. This
+   is higher complexity than sidecar export because preview and export must
+   match typography, positioning, timing, safe margins, and canvas scaling.
+5. Translation: translate caption cues into additional language tracks after
+   the editable caption model exists. Translation should not overwrite the
+   original transcript-derived caption track.
+
+Caption storage requirements:
+
+- Store caption tracks separately from transcript documents.
+- Store cues with timeline time, source transcript references when available,
+  text, style preset id, visibility, and stable ids.
+- Support both soft caption export and burn-in export settings.
+- Keep transcript replacement from silently destroying manually edited captions.
+
 ## Storage
 
 Transcript documents should be stored with project data in browser-local
