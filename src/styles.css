@@ -910,16 +910,71 @@ button:disabled {
   gap: 8px;
 }
 
+.ai-edit-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ai-edit-prompt {
+  min-height: 88px;
+}
+
 .caption-meta {
   gap: 5px;
 }
 
 .caption-actions,
-.caption-download-actions {
+.caption-download-actions,
+.ai-edit-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.ai-edit-actions,
+.ai-edit-proposal,
+.ai-edit-warnings {
+  grid-column: 1 / -1;
+}
+
+.ai-edit-proposal {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-edit-summary {
+  display: grid;
+  gap: 3px;
+  border: 1px solid rgba(189, 194, 255, 0.32);
+  border-radius: 4px;
+  background: rgba(189, 194, 255, 0.08);
+  padding: 7px;
+}
+
+.ai-edit-summary strong {
+  color: #e5e2e1;
+  font-size: 12px;
+}
+
+.ai-edit-summary span,
+.ai-edit-warnings {
+  color: #c5c5d9;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.ai-edit-range {
+  border: 1px solid rgba(189, 194, 255, 0.28);
+  border-radius: 4px;
+  background: rgba(189, 194, 255, 0.08);
+  padding: 6px;
+}
+
+.ai-edit-warnings {
+  display: grid;
+  gap: 4px;
 }
 
 .caption-download-actions .secondary-action.compact {

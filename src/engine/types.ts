@@ -99,6 +99,7 @@ export interface TranscriptSelectionRange {
   readonly start: Seconds;
   readonly end: Seconds;
   readonly label?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -221,6 +222,19 @@ export interface AddTranscriptSelectionInput {
   readonly start: Seconds;
   readonly end: Seconds;
   readonly label?: string;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface ReplaceTranscriptSelectionsInput {
+  readonly transcriptId: TranscriptDocumentId;
+  readonly sourceAssetId: MediaAssetId;
+  readonly ranges: readonly {
+    readonly id?: TranscriptSelectionId;
+    readonly start: Seconds;
+    readonly end: Seconds;
+    readonly label?: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  }[];
 }
 
 export interface ClearTranscriptSelectionsInput {
@@ -299,6 +313,7 @@ export type EditorOperationName =
   | "transcript-selection:add"
   | "transcript-selection:remove"
   | "transcript-selection:clear"
+  | "transcript-selection:replace"
   | "caption-track:replace"
   | "caption-track:remove"
   | "track:add"

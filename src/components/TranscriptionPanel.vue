@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   CaptionTrack,
   TranscriptDocument,
   TranscriptSelectionRange,
 } from '../engine';
+import type { AiEditValidatedProposal } from '../ai-editing';
 import type {
   TranscriptSegment,
   TranscriptWord,
@@ -45,6 +46,14 @@ const props = defineProps<{
   selectionRanges: readonly TranscriptSelectionRange[];
   draftSelection: TranscriptSelectionDraft | null;
   preEditPreviewActive: boolean;
+  aiEditBaseUrl: string;
+  aiEditModel: string;
+  aiEditApiKey: string;
+  aiEditPrompt: string;
+  aiEditJsonMode: boolean;
+  aiEditProposal: AiEditValidatedProposal | null;
+  isAiEditing: boolean;
+  aiEditError: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -55,6 +64,11 @@ const emit = defineEmits<{
   'update:speakerDiarization': [enabled: boolean];
   'update:expectedSpeakers': [expectedSpeakers: number | null];
   'update:searchQuery': [query: string];
+  'update:aiEditBaseUrl': [baseUrl: string];
+  'update:aiEditModel': [model: string];
+  'update:aiEditApiKey': [apiKey: string];
+  'update:aiEditPrompt': [prompt: string];
+  'update:aiEditJsonMode': [enabled: boolean];
   start: [];
   cancel: [];
   delete: [];
@@ -66,6 +80,10 @@ const emit = defineEmits<{
   clearSelections: [];
   previewEdit: [enabled: boolean];
   applyEdit: [];
+  startAiEdit: [];
+  cancelAiEdit: [];
+  useAiEditProposal: [];
+  clearAiEditProposal: [];
   generateCaptions: [];
   removeCaptions: [captionTrackId: string];
   downloadCaptions: [format: CaptionDownloadFormat];
@@ -106,7 +124,11 @@ const wordsById = computed(() => {
 
 const sortedSelectionRanges = computed(() => [...props.selectionRanges].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)));
 const selectedDuration = computed(() => props.selectionRanges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0));
+const aiEditProposalDuration = computed(() => props.aiEditProposal?.ranges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0) ?? 0);
 const progressPercent = computed(() => Math.round((props.progress?.progress ?? 0) * 100));
+const canStartAiEdit = computed(() =>
+  Boolean(props.transcript && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
+);
 
 const silenceGaps = computed(() => {
   const words = props.transcript?.words ?? [];
@@ -428,6 +450,130 @@ onBeforeUnmount(() => {
           >
             <Trash2 :size="16" />
           </button>
+        </div>
+      </section>
+
+      <section v-if="transcript" class="property-section ai-edit-controls">
+        <div class="section-title">
+          <h3>AI edit</h3>
+          <span class="selection-count">{{ aiEditProposal ? `${aiEditProposal.ranges.length} ranges` : 'Chat Completions' }}</span>
+        </div>
+
+        <label class="export-field compact full">
+          <span>Endpoint</span>
+          <input
+            class="text-control"
+            type="url"
+            spellcheck="false"
+            :value="aiEditBaseUrl"
+            :disabled="isAiEditing"
+            @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact">
+          <span>Model</span>
+          <input
+            class="text-control"
+            type="text"
+            spellcheck="false"
+            :value="aiEditModel"
+            :disabled="isAiEditing"
+            @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact">
+          <span>API key</span>
+          <input
+            class="text-control"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            :value="aiEditApiKey"
+            :disabled="isAiEditing"
+            @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
+          />
+        </label>
+
+        <label class="export-field compact full">
+          <span>Edit prompt</span>
+          <textarea
+            class="text-control textarea-control ai-edit-prompt"
+            rows="4"
+            :value="aiEditPrompt"
+            :disabled="isAiEditing"
+            @input="emit('update:aiEditPrompt', ($event.target as HTMLTextAreaElement).value)"
+          />
+        </label>
+
+        <label class="toggle-row transcript-toggle">
+          <span>JSON mode</span>
+          <input
+            type="checkbox"
+            :checked="aiEditJsonMode"
+            :disabled="isAiEditing"
+            @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
+
+        <p class="transcription-disclosure">
+          Chat Completions request from this browser. Keys stay in this browser session.
+        </p>
+
+        <div class="ai-edit-actions">
+          <button class="primary-action export-start" type="button" :disabled="!canStartAiEdit" @click="emit('startAiEdit')">
+            <Loader2 v-if="isAiEditing" class="spin" :size="15" />
+            <Sparkles v-else :size="15" />
+            <span>{{ isAiEditing ? 'Planning' : 'Generate' }}</span>
+          </button>
+          <button v-if="isAiEditing" class="icon-button danger" type="button" title="Cancel AI edit" @click="emit('cancelAiEdit')">
+            <Square :size="16" />
+          </button>
+          <button
+            class="secondary-action compact"
+            type="button"
+            :disabled="!aiEditProposal || isAiEditing"
+            @click="emit('useAiEditProposal')"
+          >
+            <Check :size="14" />
+            <span>Use proposal</span>
+          </button>
+          <button
+            class="icon-button danger"
+            type="button"
+            title="Clear AI edit proposal"
+            :disabled="!aiEditProposal && !aiEditError"
+            @click="emit('clearAiEditProposal')"
+          >
+            <X :size="15" />
+          </button>
+        </div>
+
+        <p v-if="aiEditError" class="export-error">{{ aiEditError }}</p>
+
+        <div v-if="aiEditProposal" class="ai-edit-proposal">
+          <div class="ai-edit-summary">
+            <strong>{{ aiEditProposal.proposal.title }}</strong>
+            <span>{{ formatDuration(aiEditProposalDuration) }} · {{ aiEditProposal.proposal.summary }}</span>
+          </div>
+
+          <div class="transcript-selection-list">
+            <button
+              v-for="range in aiEditProposal.ranges"
+              :key="`${range.start}:${range.end}:${range.label}`"
+              class="selection-jump ai-edit-range"
+              type="button"
+              @click="emit('seek', { assetId: transcript.sourceAssetId, sourceTime: range.start })"
+            >
+              <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
+              <strong>{{ range.label }}</strong>
+            </button>
+          </div>
+
+          <div v-if="aiEditProposal.warnings.length > 0" class="ai-edit-warnings">
+            <span v-for="warning in aiEditProposal.warnings" :key="warning">{{ warning }}</span>
+          </div>
         </div>
       </section>
 

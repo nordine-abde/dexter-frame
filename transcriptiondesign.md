@@ -516,6 +516,95 @@ model:
 
 AI-generated edits must be proposals before they mutate the timeline.
 
+## AI Editing Proposals
+
+The first AI editing workflow should build directly on the transcript selection
+system that already powers highlighted pre-edits. The model should propose
+source ranges to keep; the editor should convert those ranges into normal
+transcript selections so the user can inspect them on the transcript, see them on
+the timeline, preview the selected-only cut, and apply the edit through the
+existing engine operation.
+
+Recommended initial input:
+
+- The user's edit prompt.
+- A system instruction owned by Dexter Frame, including:
+  - prefer the best take when repeated takes appear;
+  - follow spoken edit commands such as "cut here", "remove this", "let me say
+    that again", or similar retake markers;
+  - keep the result coherent and avoid tiny isolated fragments unless explicitly
+    requested.
+- The complete transcript for the first implementation, serialized as structured
+  units with `segmentId`, optional `wordId`, text, speaker label when available,
+  `start`, and `end`.
+- Project context that is useful but not sensitive: source asset name, duration,
+  language, and existing selected transcript ranges when relevant.
+
+The initial provider integration should call a Chat Completions-compatible
+`/chat/completions` endpoint directly from the browser. It must not use the
+OpenAI Responses API. The UI should expose at least the API key, base URL, and
+model id so users can choose OpenAI or compatible model providers. Provider
+credentials remain session-only browser state and must not be saved into the
+project.
+
+The model output should be structured JSON, not prose. The editor should ask for
+ordered keep ranges with stable transcript references:
+
+```ts
+export interface AiEditProposal {
+  readonly transcriptId: string;
+  readonly sourceAssetId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly keepRanges: readonly AiEditKeepRange[];
+  readonly rejectedRanges?: readonly AiEditRejectedRange[];
+  readonly warnings?: readonly string[];
+}
+
+export interface AiEditKeepRange {
+  readonly startWordId?: string;
+  readonly endWordId?: string;
+  readonly startSegmentId?: string;
+  readonly endSegmentId?: string;
+  readonly approximateStart?: number;
+  readonly approximateEnd?: number;
+  readonly reason?: string;
+  readonly confidence?: number;
+}
+```
+
+Word ids are preferred because they preserve edit precision and survive repeated
+phrases better than matching text. Segment ids are the fallback when word timing
+is unavailable. `approximateStart` and `approximateEnd` are sanity-check fields
+only; they must not be the canonical edit reference because model-generated
+timestamps can drift, round incorrectly, or point outside the transcript.
+
+Validation rules:
+
+- Reject a proposal if it references a different transcript or source asset.
+- Resolve ids to transcript words or segments, then derive source-time start/end
+  from the normalized transcript model.
+- Clamp ranges to source duration and drop empty ranges.
+- Sort ranges by source time.
+- Merge overlapping or touching keep ranges before storing selections.
+- Verify advisory timestamps against resolved transcript times when present and
+  surface a warning if they differ meaningfully.
+- Store accepted proposal ranges as normal `TranscriptSelectionRange` records,
+  optionally with AI metadata in a future proposal history model.
+
+For the MVP, "keep ranges" are the canonical operation because the current
+pre-edit model already previews selected transcript ranges and cuts everything
+else. Later, a richer edit decision model can add explicit remove ranges, reorder
+operations, B-roll suggestions, captions, and multi-asset edits. Even then, the
+AI should still reference stable transcript ids first and let the engine perform
+timeline mutations.
+
+Long-form media can initially be sent as one transcript when it fits the chosen
+model limits. The scalable path is hierarchical: split the transcript into
+timestamp-preserving sections, ask for candidate keep ranges per section, then
+run a second pass that deduplicates, resolves repeated takes, and produces one
+final proposal.
+
 ## Captions And Subtitles
 
 Subtitles should evolve from the transcript system rather than from a separate

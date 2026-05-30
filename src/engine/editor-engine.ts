@@ -14,6 +14,7 @@ import {
   removeClip,
   removeTranscriptSelection,
   removeTranscript,
+  replaceTranscriptSelections,
   replaceTranscript,
   selectClips,
   setClipCrop,
@@ -45,6 +46,7 @@ import type {
   MoveClipInput,
   ProjectOperationResult,
   ReplaceTranscriptInput,
+  ReplaceTranscriptSelectionsInput,
   Seconds,
   SelectClipsInput,
   SplitClipInput,
@@ -128,6 +130,10 @@ export class EditorEngine {
 
   clearTranscriptSelections(input: ClearTranscriptSelectionsInput = {}): readonly TranscriptSelectionRange[] {
     return this.commit("transcript-selection:clear", clearTranscriptSelections(this.project, input));
+  }
+
+  replaceTranscriptSelections(input: ReplaceTranscriptSelectionsInput): readonly TranscriptSelectionRange[] {
+    return this.commit("transcript-selection:replace", replaceTranscriptSelections(this.project, input));
   }
 
   generateCaptionTrackFromTranscript(input: GenerateCaptionTrackFromTranscriptInput): CaptionTrack {

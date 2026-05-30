@@ -153,6 +153,17 @@ integrations should not require an application backend.
   range instead of stacking duplicate selections.
 - Instruction-based editing: let users request edits such as keeping only the
   sections where specific topics, phrases, or concepts are discussed.
+- AI editing proposals should reference transcript units first, not free-form
+  timestamps. The app should send the model structured transcript text with
+  segment ids, word ids, and source-time metadata, then ask for ordered keep
+  ranges using those ids. Returned timestamps are only advisory validation data;
+  the editor engine resolves ids to source-time ranges, clamps invalid output,
+  merges overlaps, and reuses the existing transcript highlight preview/apply
+  workflow.
+- The first prompt-based AI editing implementation should use a browser-side
+  Chat Completions-compatible request, not the OpenAI Responses API. Users should
+  be able to provide their own API key, base URL, and model id so the workflow can
+  target OpenAI or compatible providers without changing the editor engine.
 - Pre-editing: automatically remove or reduce silences before the user starts
   manual editing.
 - Recording-aware auto editing: support workflows where the creator records

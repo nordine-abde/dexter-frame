@@ -20,6 +20,7 @@ import type {
   MoveClipInput,
   ProjectOperationResult,
   ReplaceTranscriptInput,
+  ReplaceTranscriptSelectionsInput,
   SelectClipsInput,
   Seconds,
   SplitClipInput,
@@ -403,6 +404,10 @@ export function addTranscriptSelection(
     assignOptional(selection, "label", label);
   }
 
+  if (input.metadata !== undefined) {
+    assignOptional(selection, "metadata", input.metadata);
+  }
+
   return {
     project: touchProject(project, {
       transcriptSelections: {
@@ -524,6 +529,48 @@ export function clearTranscriptSelections(
       transcriptSelectionOrder: order,
     }),
     value: removed,
+  };
+}
+
+export function replaceTranscriptSelections(
+  project: EditorProject,
+  input: ReplaceTranscriptSelectionsInput,
+): ProjectOperationResult<readonly TranscriptSelectionRange[]> {
+  const transcript = requireTranscript(project, input.transcriptId);
+  const asset = requireAsset(project, input.sourceAssetId);
+
+  if (transcript.sourceAssetId !== asset.id) {
+    throw new EngineError(
+      "invalid_input",
+      `Transcript '${transcript.id}' belongs to media asset '${transcript.sourceAssetId}', not '${asset.id}'.`,
+    );
+  }
+
+  let nextProject = clearTranscriptSelections(project, {
+    transcriptId: transcript.id,
+    sourceAssetId: asset.id,
+  }).project;
+  const addedSelections: TranscriptSelectionRange[] = [];
+
+  for (const range of [...input.ranges].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const result = addTranscriptSelection(nextProject, {
+      id: range.id,
+      transcriptId: transcript.id,
+      sourceAssetId: asset.id,
+      start: range.start,
+      end: range.end,
+      label: range.label,
+      metadata: range.metadata,
+    });
+    nextProject = result.project;
+    if (!addedSelections.some((selection) => selection.id === result.value.id)) {
+      addedSelections.push(result.value);
+    }
+  }
+
+  return {
+    project: nextProject,
+    value: addedSelections,
   };
 }
 

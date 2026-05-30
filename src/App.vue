@@ -12,6 +12,11 @@ import TimelinePanel from './components/TimelinePanel.vue';
 import TopAppBar from './components/TopAppBar.vue';
 import TranscriptionPanel from './components/TranscriptionPanel.vue';
 import {
+  AiEditingError,
+  createChatCompletionsAiEditProposal,
+  type AiEditValidatedProposal,
+} from './ai-editing';
+import {
   serializeCaptionTrackToSrt,
   serializeCaptionTrackToWebVtt,
   serializeTranscriptDocumentToSrt,
@@ -177,6 +182,7 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'transcript-selection:add',
   'transcript-selection:remove',
   'transcript-selection:clear',
+  'transcript-selection:replace',
   'caption-track:replace',
   'caption-track:remove',
   'track:add',
@@ -231,6 +237,14 @@ const transcriptionController = ref<AbortController | null>(null);
 const transcriptSearchQuery = ref('');
 const transcriptDraftSelection = ref<TranscriptSelectionDraft | null>(null);
 const transcriptPreEditPreviewActive = ref(false);
+const aiEditBaseUrl = ref('https://api.openai.com/v1');
+const aiEditModel = ref('gpt-4o-mini');
+const aiEditApiKey = ref('');
+const aiEditPrompt = ref('Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.');
+const aiEditJsonMode = ref(true);
+const aiEditProposal = ref<AiEditValidatedProposal | null>(null);
+const aiEditError = ref<string | null>(null);
+const aiEditController = ref<AbortController | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -350,6 +364,7 @@ const transcriptionProviderOptions = computed<TranscriptionProviderCapabilities[
 const selectedTranscriptionProvider = computed(() => getTranscriptionProvider(transcriptionProviderId.value));
 const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcriptionProviderId.value]);
 const isTranscribing = computed(() => transcriptionController.value !== null);
+const isAiEditing = computed(() => aiEditController.value !== null);
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -548,6 +563,7 @@ function addClipForAsset(asset: EditorAsset) {
 function selectMediaAsset(asset: EditorAsset) {
   if (selectedMediaAssetId.value !== asset.id) {
     resetTranscriptEditPreview();
+    clearAiEditProposal();
   }
   selectedMediaAssetId.value = asset.id;
 }
@@ -557,6 +573,7 @@ function selectClip(clipId: string) {
   if (clip) {
     if (selectedMediaAssetId.value !== clip.assetId) {
       resetTranscriptEditPreview();
+      clearAiEditProposal();
     }
     selectedMediaAssetId.value = clip.assetId;
   }
@@ -778,6 +795,7 @@ async function loadSavedProject(projectId?: ProjectId) {
       mediaAssets,
     });
     resetTranscriptEditPreview();
+    clearAiEditProposal();
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
     markProjectClean('Loaded from browser');
     await refreshSavedProjects();
@@ -1019,6 +1037,7 @@ async function startTranscription() {
       progress: 1,
     };
     transcriptSearchQuery.value = '';
+    clearAiEditProposal();
   } catch (error) {
     transcriptionError.value = transcriptionErrorMessage(error);
     transcriptionProgress.value =
@@ -1041,6 +1060,7 @@ function deleteSelectedTranscript() {
   }
 
   resetTranscriptEditPreview();
+  clearAiEditProposal();
   engine.removeTranscript(transcript.id);
   transcriptionProgress.value = null;
   transcriptionError.value = null;
@@ -1106,6 +1126,93 @@ function clearSelectedTranscriptSelections() {
   } catch (error) {
     projectStatus.value = errorMessage(error);
   }
+}
+
+async function startAiEditProposal() {
+  if (isAiEditing.value) {
+    return;
+  }
+
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    aiEditError.value = 'Transcribe the selected asset before AI editing.';
+    return;
+  }
+
+  aiEditError.value = null;
+  aiEditProposal.value = null;
+  const controller = new AbortController();
+  aiEditController.value = controller;
+  updatePlaybackState(false);
+
+  try {
+    const proposal = await createChatCompletionsAiEditProposal(
+      {
+        transcript,
+        userPrompt: aiEditPrompt.value,
+        settings: {
+          apiKey: aiEditApiKey.value,
+          baseUrl: aiEditBaseUrl.value,
+          model: aiEditModel.value,
+          temperature: 0.2,
+          maxCompletionTokens: 4000,
+          jsonMode: aiEditJsonMode.value,
+        },
+      },
+      {
+        signal: controller.signal,
+      },
+    );
+    aiEditProposal.value = proposal;
+    projectStatus.value = `AI edit proposed ${proposal.ranges.length} ranges`;
+  } catch (error) {
+    aiEditError.value = aiEditingErrorMessage(error);
+  } finally {
+    aiEditController.value = null;
+  }
+}
+
+function cancelAiEditProposal() {
+  aiEditController.value?.abort();
+}
+
+function useAiEditProposal() {
+  const transcript = selectedTranscript.value;
+  const proposal = aiEditProposal.value;
+  if (!transcript || !proposal || proposal.ranges.length === 0) {
+    return;
+  }
+
+  try {
+    resetTranscriptEditPreview();
+    const generatedAt = new Date().toISOString();
+    const selections = engine.replaceTranscriptSelections({
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      ranges: proposal.ranges.map((range) => ({
+        start: range.start,
+        end: range.end,
+        label: range.label,
+        metadata: {
+          source: 'ai-edit',
+          proposalTitle: proposal.proposal.title,
+          proposalSummary: proposal.proposal.summary,
+          reason: range.reason,
+          confidence: range.confidence,
+          model: aiEditModel.value.trim(),
+          generatedAt,
+        },
+      })),
+    });
+    projectStatus.value = `AI edit highlighted ${selections.length} ranges`;
+  } catch (error) {
+    aiEditError.value = errorMessage(error);
+  }
+}
+
+function clearAiEditProposal() {
+  aiEditProposal.value = null;
+  aiEditError.value = null;
 }
 
 function toggleTranscriptPreEditPreview(enabled: boolean) {
@@ -1369,6 +1476,18 @@ function transcriptionErrorMessage(error: unknown) {
   }
 
   return error instanceof Error ? error.message : 'Transcription failed.';
+}
+
+function aiEditingErrorMessage(error: unknown) {
+  if (error instanceof AiEditingError) {
+    return error.message;
+  }
+
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return 'AI edit cancelled.';
+  }
+
+  return error instanceof Error ? error.message : 'AI edit failed.';
 }
 
 function appendStartForTrack(trackId: string) {
@@ -1740,6 +1859,7 @@ onBeforeUnmount(() => {
   unsubscribe();
   cancelExport();
   cancelTranscription();
+  cancelAiEditProposal();
   revokeExportUrl();
   timelineAudio.destroy();
   for (const url of objectUrls) {
@@ -1844,6 +1964,14 @@ onBeforeUnmount(() => {
           :selection-ranges="selectedTranscriptSelections"
           :draft-selection="transcriptDraftSelection"
           :pre-edit-preview-active="transcriptPreEditPreviewActive"
+          :ai-edit-base-url="aiEditBaseUrl"
+          :ai-edit-model="aiEditModel"
+          :ai-edit-api-key="aiEditApiKey"
+          :ai-edit-prompt="aiEditPrompt"
+          :ai-edit-json-mode="aiEditJsonMode"
+          :ai-edit-proposal="aiEditProposal"
+          :is-ai-editing="isAiEditing"
+          :ai-edit-error="aiEditError"
           @update:provider-id="updateTranscriptionProvider"
           @update:api-key="updateTranscriptionApiKey"
           @update:language="transcriptionLanguage = $event"
@@ -1862,6 +1990,15 @@ onBeforeUnmount(() => {
           @clear-selections="clearSelectedTranscriptSelections"
           @preview-edit="toggleTranscriptPreEditPreview"
           @apply-edit="applyTranscriptPreEdit"
+          @update:ai-edit-base-url="aiEditBaseUrl = $event"
+          @update:ai-edit-model="aiEditModel = $event"
+          @update:ai-edit-api-key="aiEditApiKey = $event"
+          @update:ai-edit-prompt="aiEditPrompt = $event"
+          @update:ai-edit-json-mode="aiEditJsonMode = $event"
+          @start-ai-edit="startAiEditProposal"
+          @cancel-ai-edit="cancelAiEditProposal"
+          @use-ai-edit-proposal="useAiEditProposal"
+          @clear-ai-edit-proposal="clearAiEditProposal"
           @generate-captions="generateSelectedCaptionTrack"
           @remove-captions="removeSelectedCaptionTrack"
           @download-captions="downloadTranscriptCaptions"
