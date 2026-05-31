@@ -319,6 +319,7 @@ export type EditorOperationName =
   | "caption-track:replace"
   | "caption-track:remove"
   | "track:add"
+  | "track:remove"
   | "clip:add"
   | "clip:remove"
   | "clip:move"

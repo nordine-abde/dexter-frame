@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, ref, watch, type CSSProperties } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import ExportDialog from '../components/ExportDialog.vue';
 import ClipsPanel from '../components/ClipsPanel.vue';
@@ -103,6 +103,7 @@ const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
 
 const route = useRoute();
+const router = useRouter();
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -248,6 +249,7 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'caption-track:replace',
   'caption-track:remove',
   'track:add',
+  'track:remove',
   'clip:add',
   'clip:remove',
   'clip:move',
@@ -1019,6 +1021,64 @@ function removeSelectedClip() {
   }
 
   engine.removeClip(clipId);
+}
+
+function newTimelineLayer() {
+  const firstVideoTrackIndex = timeline.value.tracks.findIndex((track) => track.kind === 'video');
+  const track = engine.addTrack({
+    kind: 'video',
+    name: nextVideoLayerName(),
+    index: firstVideoTrackIndex === -1 ? timeline.value.tracks.length : firstVideoTrackIndex,
+  });
+
+  projectStatus.value = `Added layer ${track.name}`;
+}
+
+function nextVideoLayerName() {
+  const existingNames = new Set(timeline.value.tracks.filter((track) => track.kind === 'video').map((track) => track.name));
+  let index = existingNames.size + 1;
+  while (existingNames.has(`V${index}`)) {
+    index += 1;
+  }
+
+  return `V${index}`;
+}
+
+function deleteSelectedLayer() {
+  const clipId = selectedClipId.value;
+  if (!clipId) {
+    projectStatus.value = 'Select a clip to delete its layer';
+    return;
+  }
+
+  const track = findEngineTrackForClip(clipId);
+  if (!track) {
+    projectStatus.value = 'Selected clip layer not found';
+    return;
+  }
+
+  if (track.clips.length > 0 && !window.confirm(`Delete layer "${track.name}" and its ${track.clips.length} clip(s)?`)) {
+    return;
+  }
+
+  try {
+    const removedTrack = engine.removeTrack(track.id);
+    projectStatus.value = `Deleted layer ${removedTrack.name}`;
+  } catch (error) {
+    projectStatus.value = errorMessage(error);
+  }
+}
+
+async function openProjects() {
+  if (hasUnsavedChanges.value && !window.confirm('Leave this project with unsaved changes?')) {
+    return;
+  }
+
+  await router.push({ name: 'projects' });
+}
+
+async function newProject() {
+  await openProjects();
 }
 
 async function saveProject() {
@@ -2540,6 +2600,10 @@ function findEngineClip(clipId: string) {
   return undefined;
 }
 
+function findEngineTrackForClip(clipId: string) {
+  return timeline.value.tracks.find((track) => track.clips.some((clip) => clip.id === clipId));
+}
+
 async function readMediaMetadata(url: string, kind: EditorAsset['kind']) {
   if (kind === 'image') {
     return new Promise<{ duration: number; width?: number; height?: number }>((resolve) => {
@@ -2686,8 +2750,12 @@ onBeforeUnmount(() => {
       :workspace-sections="WORKSPACE_SECTIONS"
       :visible-sections="visibleWorkspaceSectionIds"
       :workspace-presets="WORKSPACE_PRESETS"
+      @new-project="newProject"
+      @open-projects="openProjects"
       @split="splitSelectedClip"
       @delete="removeSelectedClip"
+      @new-layer="newTimelineLayer"
+      @delete-layer="deleteSelectedLayer"
       @export="openExportDialog"
       @save="saveProject"
       @load="loadSavedProject"

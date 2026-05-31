@@ -12,8 +12,12 @@ defineProps<{
 }>();
 
 defineEmits<{
+  newProject: [];
+  openProjects: [];
   split: [];
   delete: [];
+  newLayer: [];
+  deleteLayer: [];
   export: [];
   save: [];
   load: [];
@@ -30,8 +34,18 @@ defineEmits<{
       <span class="project-context">{{ projectName }}</span>
 
       <nav class="menu-strip" aria-label="Project menus">
-        <button type="button">File</button>
-        <button type="button">Edit</button>
+        <div class="menu-item">
+          <button type="button" aria-haspopup="menu">File</button>
+          <div class="menu-popover" role="menu">
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('newProject')">New Project</button>
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('openProjects')">Open Projects</button>
+            <div class="menu-divider" />
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('save')">Save</button>
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('load')">Load Saved Project</button>
+            <div class="menu-divider" />
+            <button class="menu-command" type="button" role="menuitem" :disabled="!canExport" @click="$emit('export')">Export</button>
+          </div>
+        </div>
         <div class="menu-item">
           <button type="button" aria-haspopup="menu">View</button>
           <div class="menu-popover" role="menu">
@@ -59,8 +73,16 @@ defineEmits<{
             </button>
           </div>
         </div>
-        <button type="button">Timeline</button>
-        <button type="button">Clip</button>
+        <div class="menu-item">
+          <button type="button" aria-haspopup="menu">Timeline</button>
+          <div class="menu-popover" role="menu">
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('newLayer')">New Layer</button>
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('deleteLayer')">Delete Layer</button>
+            <div class="menu-divider" />
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('split')">Split Selected Clip</button>
+            <button class="menu-command" type="button" role="menuitem" @click="$emit('delete')">Delete Selected Clip</button>
+          </div>
+        </div>
       </nav>
     </div>
 

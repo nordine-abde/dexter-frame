@@ -12,6 +12,7 @@ import {
   moveClip,
   removeCaptionTrack,
   removeClip,
+  removeTimelineTrack,
   removeTranscriptSelection,
   removeTranscript,
   replaceTranscriptSelections,
@@ -146,6 +147,10 @@ export class EditorEngine {
 
   addTrack(input: AddTimelineTrackInput): TimelineTrack {
     return this.commit("track:add", addTimelineTrack(this.project, input));
+  }
+
+  removeTrack(trackId: TimelineTrack["id"]): TimelineTrack {
+    return this.commit("track:remove", removeTimelineTrack(this.project, trackId));
   }
 
   addClip(input: AddClipInput): TimelineClip {

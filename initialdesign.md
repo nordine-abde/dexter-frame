@@ -24,6 +24,9 @@ integrations should not require an application backend.
   workspace switcher. The top View menu controls visible sections and exposes
   presets for editing, AI editing, captions, and clipping. Panels can be moved
   earlier or later and resized from their section headers.
+- The top File menu owns project navigation, browser save/load, and export
+  commands. The top Timeline menu owns layer creation/removal and selected clip
+  split/delete commands.
 - Transcription, captions, AI editing, clipping, media, preview, inspector, and
   timeline tools are configurable sections in one editor surface. Status remains
   fixed so project state stays visible while layouts change.

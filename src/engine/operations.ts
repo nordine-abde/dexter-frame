@@ -722,6 +722,20 @@ export function addTimelineTrack(
   };
 }
 
+export function removeTimelineTrack(project: EditorProject, trackId: TimelineTrackId): ProjectOperationResult<TimelineTrack> {
+  const track = requireTrack(project.timeline, trackId);
+  const removedClipIds = new Set(track.clips.map((clip) => clip.id));
+
+  return {
+    project: withTimeline(project, {
+      ...project.timeline,
+      tracks: project.timeline.tracks.filter((timelineTrack) => timelineTrack.id !== track.id),
+      selectedClipIds: project.timeline.selectedClipIds.filter((clipId) => !removedClipIds.has(clipId)),
+    }),
+    value: track,
+  };
+}
+
 export function addClip(project: EditorProject, input: AddClipInput): ProjectOperationResult<TimelineClip> {
   const asset = requireAsset(project, input.assetId);
   const expectedTrackKind = trackKindForAsset(asset.kind);
