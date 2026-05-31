@@ -30,6 +30,10 @@ integrations should not require an application backend.
 - Transcription, captions, AI editing, clipping, media, preview, inspector, and
   timeline tools are configurable sections in one editor surface. Status remains
   fixed so project state stays visible while layouts change.
+- Fast modes provide guided, task-specific pipelines for users who want a
+  finished result without assembling a custom workspace manually. They should
+  reuse the same project model, transcript model, clip proposal model, captions,
+  transforms, and export pipeline as the full editor.
 - Transcription generation should be a shared workspace section, not repeated
   inside each AI feature. Feature panels consume existing transcripts and guide
   users to the shared transcription panel when a transcript is missing.
@@ -175,6 +179,13 @@ integrations should not require an application backend.
 
 ### Primary AI Editing Features
 
+- Fast AI Clip Maker: create multiple vertical short-form clip candidates from
+  one long source with a guided pipeline. The first flow should transcribe the
+  selected source, generate AI clip proposals, apply a centered vertical crop
+  preset, create captions adapted to the vertical composition, and present the
+  result as a review queue where each candidate can be accepted, deleted, or
+  exported. The first crop implementation can use center crop only; face/subject
+  tracking can later replace or refine that crop as an editable transform.
 - AI clipping: extract multiple short-form candidates from long-form source
   material. The first implementation should use transcript-backed AI proposals
   with one or more source ranges per candidate, let users inspect and seek those
@@ -228,6 +239,39 @@ integrations should not require an application backend.
   VTT/SRT, preview overlays, timeline cue visualization, and burn-in export
   through the shared canvas renderer. Manual caption editing can follow once
   the generated caption track model is stable.
+
+### Fast Modes
+
+- Fast modes are guided pipelines, not separate editors. They should compose
+  existing capabilities into a minimal interface that asks only for the inputs
+  needed to produce a specific result.
+- Each fast mode run should be saved as a project-scoped record with the selected
+  source asset, transcript version, provider/model settings, user prompt or
+  preset, generated proposals, processing status, review state, and timestamps.
+  This keeps expensive AI outputs recoverable after reloads without requiring a
+  separate project file format.
+- Pipeline outputs should be stored as editable edit decisions and derived
+  artifacts rather than opaque rendered videos. A generated short should reference
+  the original source asset, source-time ranges, vertical crop settings, caption
+  track/cue ids, and export settings. Rendered files can be downloaded or cached
+  optionally, but the canonical saved data is the reproducible recipe.
+- Fast AI Clip Maker should persist clip candidates immediately after the AI
+  provider returns a valid response. Candidates start in a `pending` review
+  state, then move to `accepted` or `deleted`. Deleted candidates may be hidden
+  by default but should remain recoverable until the run is explicitly cleaned up.
+- Accepted fast-mode candidates can be exported directly or turned into normal
+  projects. Creating a project should reuse the original source media and build a
+  regular timeline containing the candidate's selected ranges, crop transform,
+  caption overlay, and export preset.
+- Long-running stages should be resumable where possible. Transcription, AI
+  proposal generation, caption generation, and export should each expose progress
+  and failure state so a failed later stage does not discard earlier paid or
+  time-consuming results.
+- The first Fast AI Clip Maker interface can be intentionally narrow: choose
+  source video, choose transcription provider, choose clip-generation provider,
+  choose vertical format, generate, review candidates, delete or accept, export.
+  Advanced editing remains available by opening an accepted candidate as a normal
+  editor project.
 
 ### Face Tracking and Auto Reframe
 
