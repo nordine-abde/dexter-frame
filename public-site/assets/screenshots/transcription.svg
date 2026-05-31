@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="760" viewBox="0 0 1160 760" role="img" aria-labelledby="title desc">
+  <title id="title">Dexter Frame transcription workflow preview</title>
+  <desc id="desc">Documentation preview of the Dexter Frame transcription panel with provider selection, API key field, language option, progress, and transcript output.</desc>
+  <defs>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .small { font-size: 16px; fill: #b9b0a6; }
+      .label { font-size: 18px; font-weight: 700; fill: #ece7df; }
+      .title { font-size: 26px; font-weight: 800; fill: #ece7df; }
+      .mono { font-size: 14px; fill: #80776e; }
+      .muted { fill: #b9b0a6; }
+      .panel { fill: #211f1d; stroke: #3c3832; stroke-width: 2; }
+      .panel-strong { fill: #2b2925; stroke: #5b544b; stroke-width: 2; }
+      .soft { fill: #191817; stroke: #3c3832; stroke-width: 2; }
+      .accent { fill: #96d6b8; }
+      .accent-text { fill: #101715; font-size: 16px; font-weight: 800; }
+      .amber { fill: #f0be6d; }
+      .violet { fill: #c5c2ff; }
+      .line { stroke: #3c3832; stroke-width: 2; }
+    </style>
+  </defs>
+
+  <rect width="1160" height="760" fill="#141312"/>
+  <rect x="32" y="32" width="1096" height="696" rx="18" fill="#191817" stroke="#3c3832" stroke-width="2"/>
+
+  <rect x="56" y="56" width="1048" height="62" rx="10" class="panel"/>
+  <circle cx="86" cy="87" r="11" fill="#96d6b8"/>
+  <text x="110" y="94" class="title">Dexter Frame</text>
+  <text x="890" y="93" class="small">Project: Interview edit</text>
+
+  <rect x="56" y="142" width="250" height="534" rx="12" class="panel"/>
+  <text x="80" y="178" class="label">Media Pool</text>
+  <rect x="80" y="204" width="202" height="74" rx="8" class="panel-strong"/>
+  <rect x="96" y="220" width="60" height="42" rx="5" fill="#141312"/>
+  <polygon points="118,230 118,252 140,241" fill="#f0be6d"/>
+  <text x="170" y="234" class="label">interview.mp4</text>
+  <text x="170" y="258" class="small">12:42 - transcript ready</text>
+  <rect x="80" y="296" width="202" height="50" rx="8" class="soft"/>
+  <text x="100" y="328" class="small">music-bed.wav</text>
+  <rect x="80" y="362" width="202" height="50" rx="8" class="soft"/>
+  <text x="100" y="394" class="small">cover-frame.png</text>
+
+  <rect x="330" y="142" width="454" height="334" rx="12" class="panel"/>
+  <text x="354" y="178" class="label">Source Preview</text>
+  <rect x="354" y="202" width="406" height="228" rx="10" fill="#0e0d0c" stroke="#3c3832" stroke-width="2"/>
+  <rect x="432" y="246" width="250" height="140" rx="14" fill="#2b2925"/>
+  <circle cx="520" cy="304" r="42" fill="#3c3832"/>
+  <rect x="574" y="276" width="74" height="80" rx="10" fill="#3c3832"/>
+  <rect x="386" y="450" width="214" height="8" rx="4" fill="#96d6b8"/>
+  <rect x="606" y="450" width="124" height="8" rx="4" fill="#3c3832"/>
+
+  <rect x="330" y="500" width="454" height="176" rx="12" class="panel"/>
+  <text x="354" y="536" class="label">Timeline</text>
+  <rect x="354" y="560" width="406" height="36" rx="6" fill="#2b2925"/>
+  <rect x="388" y="568" width="154" height="20" rx="4" fill="#96d6b8"/>
+  <rect x="552" y="568" width="124" height="20" rx="4" fill="#c5c2ff"/>
+  <rect x="354" y="612" width="406" height="36" rx="6" fill="#211f1d" stroke="#3c3832" stroke-width="2"/>
+  <rect x="390" y="620" width="244" height="20" rx="4" fill="#f0be6d"/>
+  <line x1="512" y1="552" x2="512" y2="656" stroke="#ece7df" stroke-width="3"/>
+
+  <rect x="808" y="142" width="296" height="534" rx="12" class="panel"/>
+  <text x="832" y="178" class="label">Transcription</text>
+  <rect x="832" y="202" width="248" height="44" rx="8" fill="#96d6b8"/>
+  <text x="894" y="230" class="accent-text">OpenAI Whisper</text>
+  <rect x="832" y="256" width="248" height="44" rx="8" class="soft"/>
+  <text x="904" y="284" class="small">AssemblyAI</text>
+  <text x="832" y="330" class="mono">API key</text>
+  <rect x="832" y="344" width="248" height="42" rx="7" class="panel-strong"/>
+  <text x="852" y="371" class="small">sk-••••••••••••••••</text>
+  <text x="832" y="414" class="mono">Language</text>
+  <rect x="832" y="428" width="112" height="40" rx="7" class="soft"/>
+  <text x="854" y="454" class="small">English</text>
+  <rect x="958" y="428" width="122" height="40" rx="7" class="soft"/>
+  <text x="978" y="454" class="small">Prompt</text>
+  <rect x="832" y="494" width="248" height="12" rx="6" fill="#3c3832"/>
+  <rect x="832" y="494" width="178" height="12" rx="6" fill="#96d6b8"/>
+  <text x="832" y="534" class="small">Extracting audio, then sending request...</text>
+  <rect x="832" y="556" width="116" height="44" rx="8" fill="#96d6b8"/>
+  <text x="858" y="584" class="accent-text">Start</text>
+  <rect x="964" y="556" width="116" height="44" rx="8" class="soft"/>
+  <text x="993" y="584" class="small">Cancel</text>
+  <rect x="832" y="622" width="248" height="32" rx="16" fill="#2b2925"/>
+  <text x="852" y="644" class="small">Transcript attached to asset</text>
+
+  <circle cx="84" cy="704" r="7" class="accent"/>
+  <text x="104" y="710" class="small">Remote transcription starts only after the provider key and selected asset are confirmed.</text>
+</svg>

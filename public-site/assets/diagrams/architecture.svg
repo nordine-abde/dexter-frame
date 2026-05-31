@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 1120 720">
+  <title id="title">Dexter Frame module architecture</title>
+  <desc id="desc">Vue and Vite browser app with project routes, EditorView state, EditorEngine operations, storage, transcription, AI, captions, and export modules.</desc>
+  <defs>
+    <style>
+      .bg { fill: #141312; }
+      .panel { fill: #211f1d; stroke: #3c3832; stroke-width: 2; }
+      .panel-strong { fill: #2b2925; stroke: #5b544b; stroke-width: 2; }
+      .accent { fill: #96d6b8; }
+      .amber { fill: #f0be6d; }
+      .violet { fill: #c5c2ff; }
+      .danger { fill: #f2a49a; }
+      .line { stroke: #80776e; stroke-width: 2.4; fill: none; marker-end: url(#arrow); }
+      .muted-line { stroke: #5b544b; stroke-width: 2; fill: none; marker-end: url(#arrow-muted); }
+      .title { fill: #ece7df; font: 800 22px Inter, Arial, sans-serif; }
+      .label { fill: #ece7df; font: 800 16px Inter, Arial, sans-serif; }
+      .text { fill: #b9b0a6; font: 500 13px Inter, Arial, sans-serif; }
+      .small { fill: #b9b0a6; font: 600 12px Inter, Arial, sans-serif; }
+      .chip { fill: #191817; stroke: #3c3832; stroke-width: 1.5; }
+      .chip-text { fill: #c5f2dc; font: 800 12px Inter, Arial, sans-serif; }
+    </style>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#96d6b8" />
+    </marker>
+    <marker id="arrow-muted" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#80776e" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1120" height="720" />
+  <text class="title" x="44" y="54">Dexter Frame technical architecture</text>
+  <text class="text" x="44" y="82">Browser-only Vue/Vite app. No app backend is present in this repository.</text>
+
+  <rect class="panel-strong" x="44" y="120" width="250" height="142" rx="8" />
+  <circle class="accent" cx="72" cy="150" r="9" />
+  <text class="label" x="92" y="156">Vue / Vite SPA</text>
+  <text class="text" x="70" y="190">src/main.ts</text>
+  <text class="text" x="70" y="214">src/App.vue</text>
+  <text class="text" x="70" y="238">src/router.ts</text>
+
+  <rect class="panel" x="44" y="304" width="250" height="158" rx="8" />
+  <circle class="violet" cx="72" cy="334" r="9" />
+  <text class="label" x="92" y="340">Routes</text>
+  <text class="text" x="70" y="374">/projects</text>
+  <text class="text" x="70" y="398">src/views/ProjectsView.vue</text>
+  <text class="text" x="70" y="430">/project/:id</text>
+  <text class="text" x="70" y="454">src/views/EditorView.vue</text>
+
+  <rect class="panel-strong" x="378" y="120" width="352" height="210" rx="8" />
+  <circle class="amber" cx="406" cy="150" r="9" />
+  <text class="label" x="426" y="156">EditorView central UI state</text>
+  <text class="text" x="404" y="190">Selection, playhead, panels, exports</text>
+  <text class="text" x="404" y="214">provider keys, prompts, progress</text>
+  <text class="text" x="404" y="238">local Object URL and Blob maps</text>
+  <rect class="chip" x="404" y="266" width="130" height="32" rx="5" />
+  <text class="chip-text" x="420" y="286">Vue refs</text>
+  <rect class="chip" x="548" y="266" width="142" height="32" rx="5" />
+  <text class="chip-text" x="564" y="286">computed views</text>
+
+  <rect class="panel" x="378" y="388" width="352" height="166" rx="8" />
+  <circle class="accent" cx="406" cy="418" r="9" />
+  <text class="label" x="426" y="424">EditorEngine mutation boundary</text>
+  <text class="text" x="404" y="458">src/engine/editor-engine.ts</text>
+  <text class="text" x="404" y="482">src/engine/operations.ts</text>
+  <text class="text" x="404" y="506">add media, tracks, clips, transcripts,</text>
+  <text class="text" x="404" y="530">caption tracks, selections, transforms</text>
+
+  <rect class="panel-strong" x="810" y="116" width="266" height="438" rx="8" />
+  <circle class="danger" cx="838" cy="146" r="9" />
+  <text class="label" x="858" y="152">Project model</text>
+  <text class="text" x="836" y="190">src/engine/types.ts</text>
+
+  <rect class="chip" x="836" y="220" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="242">mediaAssets</text>
+  <rect class="chip" x="836" y="268" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="290">timeline tracks / clips</text>
+  <rect class="chip" x="836" y="316" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="338">transcripts</text>
+  <rect class="chip" x="836" y="364" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="386">transcriptSelections</text>
+  <rect class="chip" x="836" y="412" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="434">captionTracks</text>
+  <rect class="chip" x="836" y="460" width="198" height="34" rx="5" />
+  <text class="chip-text" x="852" y="482">metadata</text>
+
+  <rect class="panel" x="44" y="594" width="240" height="74" rx="8" />
+  <text class="label" x="70" y="624">Storage</text>
+  <text class="text" x="70" y="648">src/storage/project-store.ts</text>
+
+  <rect class="panel" x="324" y="594" width="220" height="74" rx="8" />
+  <text class="label" x="350" y="624">Transcription</text>
+  <text class="text" x="350" y="648">src/transcription/*</text>
+
+  <rect class="panel" x="584" y="594" width="220" height="74" rx="8" />
+  <text class="label" x="610" y="624">AI editing</text>
+  <text class="text" x="610" y="648">src/ai-editing/*</text>
+
+  <rect class="panel" x="844" y="594" width="232" height="74" rx="8" />
+  <text class="label" x="870" y="624">Export / captions</text>
+  <text class="text" x="870" y="648">src/export/*, src/captions/*</text>
+
+  <path class="line" d="M294 191 H378" />
+  <path class="muted-line" d="M166 262 V304" />
+  <path class="line" d="M554 330 V388" />
+  <path class="line" d="M730 473 H810" />
+  <path class="muted-line" d="M166 462 V594" />
+  <path class="muted-line" d="M490 554 V594" />
+  <path class="muted-line" d="M620 554 C620 574 666 574 694 594" />
+  <path class="muted-line" d="M730 554 C782 572 854 572 940 594" />
+</svg>

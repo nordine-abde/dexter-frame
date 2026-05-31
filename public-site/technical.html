@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dexter Frame Technical Architecture | Browser Video Editor Docs</title>
+    <meta
+      name="description"
+      content="Technical documentation for Dexter Frame: Vue/Vite routes, editor engine, project model, browser storage, import flow, transcription, AI editing, captions, and WebM/MP4 export architecture."
+    />
+    <link rel="canonical" href="https://nordine-abde.github.io/dexter-frame/technical.html" />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#141312" />
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Dexter Frame" />
+    <meta property="og:title" content="Dexter Frame Technical Architecture" />
+    <meta
+      property="og:description"
+      content="Implementation notes for the browser-only Dexter Frame editor, including project storage, engine operations, transcription, AI proposals, captions, and export pipelines."
+    />
+    <meta property="og:url" content="https://nordine-abde.github.io/dexter-frame/technical.html" />
+
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Dexter Frame Technical Architecture" />
+    <meta
+      name="twitter:description"
+      content="Technical docs for Dexter Frame's browser-only architecture, project model, storage, provider calls, captions, and export paths."
+    />
+
+    <link rel="icon" href="assets/site-mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="styles.css" as="style" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        "@id": "https://nordine-abde.github.io/dexter-frame/technical.html#technical-docs",
+        "headline": "Dexter Frame Technical Architecture",
+        "description": "Technical documentation for Dexter Frame's browser-only Vue/Vite editor, local IndexedDB storage, editor engine, transcription providers, Chat Completions-compatible AI editing, captions, and browser export paths.",
+        "about": {
+          "@type": "SoftwareApplication",
+          "name": "Dexter Frame",
+          "applicationCategory": "MultimediaApplication",
+          "operatingSystem": "Modern web browsers"
+        },
+        "isPartOf": {
+          "@type": "CreativeWork",
+          "name": "Dexter Frame Documentation",
+          "url": "https://nordine-abde.github.io/dexter-frame/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header" data-header>
+      <a class="brand" href="index.html#top" aria-label="Dexter Frame home">
+        <img src="assets/site-mark.svg" width="36" height="36" alt="" aria-hidden="true" />
+        <span>Dexter Frame</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" data-nav-toggle>
+        <span class="nav-toggle-lines" aria-hidden="true"></span>
+        <span class="sr-only">Toggle navigation</span>
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Primary navigation" data-nav>
+        <a href="index.html">Home</a>
+        <a href="guide.html">Guide</a>
+        <a href="#top">Technical Docs</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#storage">Storage</a>
+        <a href="#export">Export</a>
+        <a href="#ai">AI</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Technical documentation</p>
+          <h1 id="hero-title">Dexter Frame architecture</h1>
+          <p class="hero-lede">
+            A repo-grounded map of the browser-only editor: Vue routes, central editor state, engine operations,
+            local media storage, transcription providers, AI proposal validation, captions, and export pipelines.
+          </p>
+          <div class="hero-actions" aria-label="Documentation links">
+            <a class="button primary" href="#toc">Read the technical map</a>
+            <a class="button secondary" href="index.html">Product overview</a>
+          </div>
+          <dl class="hero-facts" aria-label="Architecture facts">
+            <div>
+              <dt>App shell</dt>
+              <dd>Vue / Vite SPA</dd>
+            </div>
+            <div>
+              <dt>Backend</dt>
+              <dd>None in repo</dd>
+            </div>
+            <div>
+              <dt>Storage</dt>
+              <dd>IndexedDB</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-visual" aria-label="Dexter Frame architecture diagram">
+          <img
+            class="screen-image"
+            src="assets/diagrams/architecture.svg"
+            width="1120"
+            height="720"
+            alt="Dexter Frame architecture diagram showing Vue routes, EditorView, EditorEngine, project model, storage, transcription, AI, captions, and export modules."
+          />
+        </div>
+      </section>
+
+      <nav class="section-strip" id="toc" aria-label="Technical documentation table of contents">
+        <a class="scope-item" href="#architecture">
+          <span class="scope-kicker">01</span>
+          <strong>Application architecture</strong>
+          <p>Vue/Vite, routes, EditorView state, engine operations, and the project model.</p>
+        </a>
+        <a class="scope-item" href="#storage">
+          <span class="scope-kicker">02</span>
+          <strong>Media and storage</strong>
+          <p>Local File and Blob import, Object URLs, project JSON, and IndexedDB blobs.</p>
+        </a>
+        <a class="scope-item" href="#export">
+          <span class="scope-kicker">03</span>
+          <strong>Export, transcription, AI</strong>
+          <p>Browser renderers, provider calls, caption burn-in, and validated proposal ranges.</p>
+        </a>
+      </nav>
+
+      <section class="content-section workspace-section" id="architecture" aria-labelledby="architecture-title">
+        <div class="section-copy">
+          <p class="eyebrow">Application shell</p>
+          <h2 id="architecture-title">Vue Router owns navigation; the editor has no app backend in this repository.</h2>
+          <p>
+            The app starts in <code>src/main.ts</code>, mounts <code>src/App.vue</code>, and installs Vue Router from
+            <code>src/router.ts</code>. The route table redirects <code>/</code> to <code>/projects</code>, renders
+            <code>src/views/ProjectsView.vue</code> at <code>/projects</code>, and renders
+            <code>src/views/EditorView.vue</code> at <code>/project/:id</code>.
+          </p>
+          <p>
+            There is no server-side application layer in this repo. Persistent project state, media import, transcription,
+            AI proposal requests, and export all run from browser-side TypeScript.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">UI</span>
+            <h3>Central editor state</h3>
+            <p>
+              <code>EditorView</code> keeps UI-only state such as active tools, selected media, panel layout, progress,
+              provider keys, prompts, export URLs, and local Blob maps.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">OP</span>
+            <h3>Engine mutations</h3>
+            <p>
+              Project changes go through <code>src/engine/editor-engine.ts</code>, which commits named operations from
+              <code>src/engine/operations.ts</code> and emits snapshots.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">DB</span>
+            <h3>Project records</h3>
+            <p>
+              <code>ProjectsView</code> creates, lists, opens, and deletes browser-local projects through
+              <code>src/storage/project-store.ts</code>.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">WS</span>
+            <h3>Workspace presets</h3>
+            <p>
+              New project metadata stores a workspace type and preset. Runtime layout state is built from
+              <code>src/workspace/layout.ts</code>.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workflow-section" id="project-model" aria-labelledby="model-title">
+        <div class="visual-panel" aria-label="Project model reference">
+          <img
+            class="screen-image"
+            src="assets/diagrams/data-flow.svg"
+            width="1120"
+            height="720"
+            alt="Dexter Frame data flow diagram showing local file import, IndexedDB project records, provider requests, and export downloads."
+          />
+        </div>
+
+        <div class="section-copy">
+          <p class="eyebrow">Project model</p>
+          <h2 id="model-title">The saved project is a typed editor document plus separate media blobs.</h2>
+          <p>
+            <code>src/engine/types.ts</code> defines <code>EditorProject</code>. It contains ordered media assets,
+            timeline tracks and clips, transcripts, transcript selections, caption tracks, and project metadata.
+          </p>
+          <ul class="check-list">
+            <li><code>MediaAsset</code> records source identity, kind, duration, dimensions, and metadata.</li>
+            <li><code>TimelineTrack</code> and <code>TimelineClip</code> hold clip placement, source ranges, transforms, crop, and audio state.</li>
+            <li><code>TranscriptDocument</code> values come from <code>src/transcription/types.ts</code> and are normalized before storage.</li>
+            <li><code>TranscriptSelectionRange</code> stores source-time ranges used for transcript-driven edits.</li>
+            <li><code>CaptionTrack</code> and <code>CaptionCue</code> store timeline-mapped caption cues.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="storage" aria-labelledby="storage-title">
+        <div class="section-copy">
+          <p class="eyebrow">Import and storage</p>
+          <h2 id="storage-title">Local media is imported as browser blobs and saved separately from project JSON.</h2>
+          <p>
+            <code>EditorView.importFiles</code> accepts browser <code>File</code> objects, creates Object URLs, reads
+            metadata with image, video, or audio elements, adds media through <code>engine.addMediaAsset</code>, and
+            automatically adds video or audio clips on the primary timeline track.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>Runtime import</h3>
+            <p>
+              Imported media lives in <code>assetFiles</code> as <code>File</code> or <code>Blob</code> values and in
+              <code>objectUrls</code> as revokable Object URLs for preview, playback, and export.
+            </p>
+            <span><code>src/views/EditorView.vue</code></span>
+          </article>
+          <article class="export-panel">
+            <h3>IndexedDB schema</h3>
+            <p>
+              <code>src/storage/project-store.ts</code> opens the <code>dexter-frame-projects</code> database with
+              <code>projects</code>, <code>project-assets</code>, and a legacy <code>assets</code> store.
+            </p>
+            <span>Browser-local</span>
+          </article>
+          <article class="export-panel">
+            <h3>Load hydration</h3>
+            <p>
+              Saving serializes asset <code>src</code> values to <code>dexter-frame://...</code>. Loading recreates Object
+              URLs from stored blobs and puts them back onto the media assets.
+            </p>
+            <span>Blob restore</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="browser-apis" aria-labelledby="browser-api-title">
+        <div class="section-copy">
+          <p class="eyebrow">Browser API surface</p>
+          <h2 id="browser-api-title">Dexter Frame depends on media APIs exposed by the current browser.</h2>
+          <p>
+            The implementation uses <code>File</code>, <code>Blob</code>, Object URLs, IndexedDB, Canvas 2D, Web Audio,
+            <code>OfflineAudioContext</code>, <code>MediaRecorder</code>, WebCodecs, <code>fetch</code>, and HTML media
+            decode. Unsupported containers, unsupported codecs, missing encoders, or provider CORS behavior can limit
+            transcription, media loading, audio mixing, or export.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">AV</span>
+            <h3>Decode constraints</h3>
+            <p>Preview, metadata reads, transcription extraction, and export rely on the browser being able to decode the source media.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">CO</span>
+            <h3>CORS constraints</h3>
+            <p>Renderable sources set anonymous CORS where relevant, and audio export uses <code>fetch</code>. Remote media URLs need compatible provider policy.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">EN</span>
+            <h3>Encoder constraints</h3>
+            <p>WebM requires <code>MediaRecorder</code>. MP4 requires WebCodecs video encoding and browser-supported codecs selected through Mediabunny.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">IDB</span>
+            <h3>Storage constraints</h3>
+            <p>IndexedDB media blobs are browser-local storage. They are not encrypted secret storage and remain subject to browser quota behavior.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="export" aria-labelledby="export-title">
+        <div class="section-copy">
+          <p class="eyebrow">Export architecture</p>
+          <h2 id="export-title">Both export paths share the same timeline renderer and caption burn-in pass.</h2>
+          <p>
+            <code>src/export/timeline-canvas-renderer.ts</code> re-exports the shared <code>TimelineCanvasRenderer</code>
+            implemented in <code>src/export/media-recorder-webm-draft-exporter.ts</code>. The renderer finds active video
+            clips, seeks source video elements, draws layer order, applies crop and transform, then calls
+            <code>src/export/caption-renderer.ts</code> to burn visible captions into the canvas.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>WebM draft</h3>
+            <p>
+              <code>src/export/media-recorder-webm-draft-exporter.ts</code> renders frames to a canvas, uses
+              <code>canvas.captureStream</code>, optionally mixes audio with Web Audio, and records with
+              <code>MediaRecorder</code>.
+            </p>
+            <span>Fast Draft WebM</span>
+          </article>
+          <article class="export-panel">
+            <h3>MP4 high quality</h3>
+            <p>
+              <code>src/export/webcodecs-mp4-exporter.ts</code> uses the shared renderer, WebCodecs, and Mediabunny
+              <code>CanvasSource</code>/<code>Output</code> APIs. AAC audio is included only when supported.
+            </p>
+            <span>High Quality MP4</span>
+          </article>
+          <article class="export-panel">
+            <h3>Audio mix</h3>
+            <p>
+              <code>src/export/timeline-audio-mix.ts</code> decodes clip audio through <code>fetch</code> and
+              <code>OfflineAudioContext</code>, schedules clips by timeline time, and returns a mixed buffer.
+            </p>
+            <span>Optional audio</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workflow-section" id="transcription" aria-labelledby="transcription-title">
+        <div class="visual-panel">
+          <div class="proposal-mock" aria-hidden="true">
+            <div class="proposal-header">
+              <strong>Transcription pipeline</strong>
+              <span>browser -> provider -> normalized model</span>
+            </div>
+            <div class="proposal-line wide"></div>
+            <div class="proposal-line"></div>
+            <div class="proposal-ranges">
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+            <div class="proposal-transcript">
+              <p><span></span><span></span><span></span><span></span></p>
+              <p><span></span><span></span><span></span></p>
+              <p><span></span><span></span><span></span><span></span></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-copy">
+          <p class="eyebrow">Transcription</p>
+          <h2 id="transcription-title">Provider output is normalized before it enters the editor model.</h2>
+          <p>
+            <code>src/transcription/audio-preparation.ts</code> uses the original audio file directly for audio assets.
+            For video assets, it decodes audio in the browser, resamples with <code>OfflineAudioContext</code>, and creates
+            a 16 kHz mono WAV upload.
+          </p>
+          <ul class="check-list">
+            <li><code>src/transcription/providers.ts</code> calls OpenAI Whisper directly through <code>/v1/audio/transcriptions</code>.</li>
+            <li>AssemblyAI uses upload, transcript job creation, polling, and provider-job error handling.</li>
+            <li><code>src/transcription/normalization.ts</code> clamps times, normalizes text, creates stable ids, and returns the internal transcript model.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="ai" aria-labelledby="ai-title">
+        <div class="section-copy">
+          <p class="eyebrow">AI editing and clipping</p>
+          <h2 id="ai-title">AI requests are browser-side Chat Completions-compatible calls, not Responses API calls.</h2>
+          <p>
+            <code>src/ai-editing/chat-completions-provider.ts</code> and
+            <code>src/ai-clipping/chat-completions-provider.ts</code> post to a configurable
+            <code>/chat/completions</code> endpoint with the user-provided API key, model, temperature, token limit, and
+            optional JSON mode. The code does not use the Responses API.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">IDs</span>
+            <h3>Canonical references</h3>
+            <p>
+              Prompt payloads include transcript segments and words. Returned word ids or segment ids are canonical;
+              timestamps are advisory fallback references.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">OK</span>
+            <h3>Validation</h3>
+            <p>
+              <code>src/ai-editing/proposal.ts</code> and <code>src/ai-clipping/proposal.ts</code> parse JSON, validate
+              transcript and asset ids, resolve ranges, clamp times, merge overlaps, and collect warnings.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">CUT</span>
+            <h3>Editing result</h3>
+            <p>
+              AI edit ranges become transcript selections through <code>engine.replaceTranscriptSelections</code>. Applying
+              selections removes matching clips and adds range-based timeline clips.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">CLIP</span>
+            <h3>Clipping result</h3>
+            <p>
+              AI clip candidates can be saved in project metadata, exported as separate files, or converted into candidate
+              projects with <code>src/ai-clipping/export.ts</code>.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="captions" aria-labelledby="captions-title">
+        <div class="section-copy">
+          <p class="eyebrow">Captions</p>
+          <h2 id="captions-title">Transcript captions are mapped from source time to timeline time.</h2>
+          <p>
+            <code>src/captions/transcript.ts</code> groups word-timed captions and falls back to segment-derived cues when
+            needed. <code>generateCaptionTrackFromTranscript</code> in <code>src/engine/operations.ts</code> maps source
+            cues onto every timeline clip that uses the transcript's source asset, creating non-editable caption tracks.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>Preview overlay</h3>
+            <p><code>EditorView</code> computes active visible cues and sends them to preview UI as overlay captions.</p>
+            <span>Timeline time</span>
+          </article>
+          <article class="export-panel">
+            <h3>Export burn-in</h3>
+            <p><code>src/export/caption-renderer.ts</code> lays out active cues and draws caption boxes into the shared canvas renderer.</p>
+            <span>Canvas 2D</span>
+          </article>
+          <article class="export-panel">
+            <h3>Sidecars</h3>
+            <p><code>src/captions/serialization.ts</code> serializes caption tracks or transcript-derived cues to WebVTT and SRT text files.</p>
+            <span>VTT / SRT</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="workspace" aria-labelledby="workspace-title">
+        <div class="section-copy">
+          <p class="eyebrow">Workspace customization</p>
+          <h2 id="workspace-title">Layout is UI state; project metadata only seeds the initial workspace.</h2>
+          <p>
+            <code>src/workspace/layout.ts</code> defines presets for editing, AI editing, captions, and clipping. The
+            visible sections can be shown, hidden, moved, and resized in <code>EditorView</code>. Project metadata stores
+            the initial workspace type or preset created by <code>src/engine/project-factory.ts</code>; it does not persist
+            every runtime layout adjustment.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">ED</span>
+            <h3>Editing</h3>
+            <p>Media, preview, inspector, and timeline panels for manual assembly.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">AI</span>
+            <h3>AI editing</h3>
+            <p>Media, transcription, transcript, preview, and timeline panels for prompt-assisted range selection.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">CC</span>
+            <h3>Captions</h3>
+            <p>Transcription and transcript panels are visible so caption tracks can be generated and downloaded.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">SC</span>
+            <h3>Clipping</h3>
+            <p>Media, transcription, clips, preview, and timeline panels support short-form candidates.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="security" aria-labelledby="security-title">
+        <div class="section-copy">
+          <p class="eyebrow">Security and key handling</p>
+          <h2 id="security-title">Keys are session UI state and provider calls are direct browser requests.</h2>
+          <p>
+            Transcription and AI API keys are held in <code>EditorView</code> refs and entered into password fields with
+            <code>autocomplete="off"</code>. They are not saved into project JSON by <code>project-store.ts</code>.
+            Remote calls send media, transcript text, prompts, and credentials directly from the browser to the configured
+            provider endpoint.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>Not secret storage</h3>
+            <p>IndexedDB stores project JSON and media blobs locally, but the implementation does not encrypt them or treat them as secret storage.</p>
+            <span>Local browser data</span>
+          </article>
+          <article class="export-panel">
+            <h3>Provider data leaves browser</h3>
+            <p>OpenAI Whisper, AssemblyAI, and Chat Completions-compatible requests send the relevant media or transcript data to the provider.</p>
+            <span>User initiated</span>
+          </article>
+          <article class="export-panel">
+            <h3>Abort behavior</h3>
+            <p>Several workflows use <code>AbortController</code>, but provider-side cancellation support depends on the provider and request type.</p>
+            <span>Best effort</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="limitations" aria-labelledby="limitations-title">
+        <div class="section-copy">
+          <p class="eyebrow">Limitations</p>
+          <h2 id="limitations-title">Current constraints are mostly browser, codec, storage, and provider boundaries.</h2>
+          <ul class="check-list">
+            <li>No app backend is included for server-side media processing, proxying, auth, or durable multi-device project sync.</li>
+            <li>Export success depends on browser Canvas, MediaRecorder, WebCodecs, Web Audio, and codec availability.</li>
+            <li>Video transcription extraction depends on the browser decoding the video's audio track.</li>
+            <li>Remote URLs and providers can fail when CORS policy blocks fetches or media element reads.</li>
+            <li>IndexedDB persistence depends on browser quota and site data retention behavior.</li>
+          </ul>
+        </div>
+
+        <div class="section-copy">
+          <p class="eyebrow">Extension points</p>
+          <h2 id="extension-title">Most additions fit cleanly at module boundaries already present in the repo.</h2>
+          <ul class="check-list">
+            <li>Add project mutations in <code>src/engine/operations.ts</code> and expose them through <code>EditorEngine</code>.</li>
+            <li>Add export formats by implementing <code>ProjectExporter</code> from <code>src/export/types.ts</code>.</li>
+            <li>Add transcription providers behind the <code>TranscriptionProvider</code> shape in <code>src/transcription/types.ts</code>.</li>
+            <li>Add AI providers by matching the validated proposal contracts in <code>src/ai-editing/types.ts</code> or <code>src/ai-clipping/types.ts</code>.</li>
+            <li>Extend workspace presets in <code>src/workspace/layout.ts</code> without changing project document semantics.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="docs-band" id="contributing" aria-labelledby="contributing-title">
+        <div>
+          <p class="eyebrow">Contribution notes</p>
+          <h2 id="contributing-title">Keep editor behavior behind engine operations and keep browser assumptions explicit.</h2>
+          <p>
+            Contributors should prefer typed project operations, avoid persisting transient UI secrets, keep provider calls
+            clear about what leaves the browser, and add feature checks around APIs such as WebCodecs, MediaRecorder, and
+            OfflineAudioContext.
+          </p>
+        </div>
+        <div class="docs-actions">
+          <a class="button primary" href="index.html">Overview</a>
+          <a class="button secondary" href="#top">Back to top</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div>
+        <a class="brand footer-brand" href="index.html#top" aria-label="Dexter Frame home">
+          <img src="assets/site-mark.svg" width="32" height="32" alt="" aria-hidden="true" />
+          <span>Dexter Frame</span>
+        </a>
+        <p>Technical documentation for the current browser-only implementation in this repository.</p>
+      </div>
+      <nav aria-label="Documentation links">
+        <a href="index.html">Home</a>
+        <a href="guide.html">Guide</a>
+        <a href="#top">Technical Docs</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#storage">Storage</a>
+        <a href="#export">Export</a>
+      </nav>
+    </footer>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>

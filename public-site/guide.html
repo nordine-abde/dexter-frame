@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dexter Frame User Guide | Projects, Timeline, Transcription, Captions, Clips, Export</title>
+    <meta
+      name="description"
+      content="A practical Dexter Frame user guide covering projects, media import, timeline editing, layers, preview, transcription, transcript edits, AI editing, captions, clips, export, saving, and privacy."
+    />
+    <link rel="canonical" href="https://nordine-abde.github.io/dexter-frame/guide.html" />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#141312" />
+
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Dexter Frame" />
+    <meta property="og:title" content="Dexter Frame User Guide" />
+    <meta
+      property="og:description"
+      content="Step-by-step guide for Dexter Frame projects, timeline editing, transcription, AI workflows, captions, clipping, export, and privacy."
+    />
+    <meta property="og:url" content="https://nordine-abde.github.io/dexter-frame/guide.html" />
+
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Dexter Frame User Guide" />
+    <meta
+      name="twitter:description"
+      content="Learn how to use Dexter Frame for local browser projects, transcript-driven editing, AI proposals, captions, clips, and export."
+    />
+
+    <link rel="icon" href="assets/site-mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="styles.css" as="style" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://nordine-abde.github.io/dexter-frame/#software",
+            "name": "Dexter Frame",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "Modern web browsers",
+            "isAccessibleForFree": true,
+            "url": "https://nordine-abde.github.io/dexter-frame/",
+            "description": "Browser-based video editing with local projects, timeline editing, transcription workflows, AI edit proposals, captions, clipping, and browser export."
+          },
+          {
+            "@type": "TechArticle",
+            "@id": "https://nordine-abde.github.io/dexter-frame/guide.html#guide",
+            "headline": "Dexter Frame User Guide",
+            "description": "Step-by-step guide for creating projects, importing media, editing timelines, transcribing media, editing from transcripts, generating captions and clip candidates, exporting, saving, and understanding privacy in Dexter Frame.",
+            "dateModified": "2026-05-31",
+            "inLanguage": "en",
+            "about": {
+              "@id": "https://nordine-abde.github.io/dexter-frame/#software"
+            },
+            "mainEntityOfPage": "https://nordine-abde.github.io/dexter-frame/guide.html"
+          },
+          {
+            "@type": "BreadcrumbList",
+            "@id": "https://nordine-abde.github.io/dexter-frame/guide.html#breadcrumbs",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Dexter Frame",
+                "item": "https://nordine-abde.github.io/dexter-frame/"
+              },
+              {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "User Guide",
+                "item": "https://nordine-abde.github.io/dexter-frame/guide.html"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header" data-header>
+      <a class="brand" href="index.html" aria-label="Dexter Frame home">
+        <img src="assets/site-mark.svg" width="36" height="36" alt="" aria-hidden="true" />
+        <span>Dexter Frame</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" data-nav-toggle>
+        <span class="nav-toggle-lines" aria-hidden="true"></span>
+        <span class="sr-only">Toggle navigation</span>
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Primary navigation" data-nav>
+        <a href="index.html">Home</a>
+        <a href="#top">Guide</a>
+        <a href="technical.html">Technical Docs</a>
+        <a href="#projects">Projects</a>
+        <a href="#timeline">Timeline</a>
+        <a href="#transcription">Transcription</a>
+        <a href="#clips">Clips</a>
+        <a href="#export">Export</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="guide-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Dexter Frame user guide</p>
+          <h1 id="guide-title">Dexter Frame User Guide</h1>
+          <p class="hero-lede">
+            Use this guide to move from a new browser project to a finished export: import media, edit the timeline,
+            transcribe source material, create transcript-based edits, generate captions, review AI proposals, build clips,
+            and save the work locally.
+          </p>
+          <div class="hero-actions" aria-label="Guide shortcuts">
+            <a class="button primary" href="#quick-start">Quick start</a>
+            <a class="button secondary" href="#privacy">Privacy notes</a>
+          </div>
+          <dl class="hero-facts" aria-label="Important guide facts">
+            <div>
+              <dt>Projects</dt>
+              <dd>IndexedDB</dd>
+            </div>
+            <div>
+              <dt>API keys</dt>
+              <dd>Session only</dd>
+            </div>
+            <div>
+              <dt>Exports</dt>
+              <dd>Browser APIs</dd>
+            </div>
+          </dl>
+        </div>
+
+        <figure class="hero-visual">
+          <img
+            class="screen-image"
+            src="assets/screenshots/editor-workspace.png"
+            width="1160"
+            height="760"
+            alt="Dexter Frame editor workspace with media pool, preview monitor, timeline tracks, and transcript tools"
+          />
+          <figcaption>
+            <p>
+              The editor workspace combines the media pool, preview, timeline, layer controls, transcript tools,
+              captions, clipping, and export actions in one browser project.
+            </p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="section-strip" id="quick-start" aria-labelledby="quick-start-title">
+        <div class="scope-item">
+          <span class="scope-kicker">Quick start</span>
+          <strong id="quick-start-title">A typical first edit takes four passes.</strong>
+          <p>
+            Create a project, import media, assemble timeline clips, then export a WebM draft or MP4 render from the
+            export modal.
+          </p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Local storage</span>
+          <strong>Projects and media blobs are saved in the browser.</strong>
+          <p>
+            Use File &gt; Save or the save icon. Dexter Frame shows dirty status and warns before browser unload when
+            there are unsaved changes.
+          </p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Remote services</span>
+          <strong>Transcription and AI actions use your configured providers.</strong>
+          <p>
+            Provider API keys are typed into session-only password fields. They are not saved into project storage.
+          </p>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" aria-labelledby="toc-title">
+        <div class="section-copy">
+          <p class="eyebrow">Table of contents</p>
+          <h2 id="toc-title">Find the workflow you need.</h2>
+          <p>
+            Each section below describes the user action, what Dexter Frame changes in the project, and the limits to
+            keep in mind before applying or exporting.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">01</span>
+            <h3><a href="#projects">Projects and workspace types</a></h3>
+            <p>Start from the Projects page, choose Editing, AI Editing, Captions, or Clipping, and reopen saved work.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">02</span>
+            <h3><a href="#media">Media import</a></h3>
+            <p>Import video, audio, and image assets through the media pool or drag and drop.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">03</span>
+            <h3><a href="#timeline">Timeline, layers, and preview</a></h3>
+            <p>Select, trim, split, delete, move, seek, zoom, composite layers, and preview active layers.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">04</span>
+            <h3><a href="#transcription">Transcription</a></h3>
+            <p>Transcribe a video or audio asset with OpenAI Whisper or AssemblyAI using your own key.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">05</span>
+            <h3><a href="#edit-from-transcription">Edit from transcription</a></h3>
+            <p>Search transcripts, highlight word ranges, preview selections, and apply selected ranges to the timeline.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">06</span>
+            <h3><a href="#ai-editing">AI editing</a></h3>
+            <p>Configure a Chat Completions-compatible endpoint, generate proposals, review warnings, and apply ranges.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">07</span>
+            <h3><a href="#captions">Captions</a></h3>
+            <p>Download VTT or SRT, generate a non-editable caption track, preview overlays, replace, remove, and burn in.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">08</span>
+            <h3><a href="#clips">Clipping</a></h3>
+            <p>Generate clip candidates from a transcribed asset, preview, export, or create a new project from a candidate.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="projects" aria-labelledby="projects-title">
+        <div class="section-copy">
+          <p class="eyebrow">Projects page</p>
+          <h2 id="projects-title">Create a project and choose the workspace you need.</h2>
+          <p>
+            Opening the app root routes you to <strong>/projects</strong>. This page is the project library and the place
+            where new browser projects start.
+          </p>
+          <ol>
+            <li>Select <strong>New Project</strong>.</li>
+            <li>Choose a workspace type: <strong>Editing</strong>, <strong>AI Editing</strong>, <strong>Captions</strong>, or <strong>Clipping</strong>.</li>
+            <li>Open an existing project card when you want to continue work already stored in the browser.</li>
+            <li>Use the delete action on a project card only when you mean to remove that stored project record.</li>
+            <li>Use <strong>Refresh</strong> to reload the project list from local browser storage.</li>
+          </ol>
+        </div>
+
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/projects.png"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Dexter Frame Projects page showing New Project controls and saved project cards"
+          />
+          <figcaption>
+            <p>
+              Project cards show a cover, name, updated stats, duration, Open action, delete action, and refreshable
+              project library state.
+            </p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="content-section workflow-section" id="media" aria-labelledby="media-title">
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/editor-workspace.png"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Dexter Frame project editor with media pool import controls and timeline tracks"
+          />
+          <figcaption>
+            <p>
+              The project editor accepts video, audio, and image files through the media pool import flow or drag and drop.
+            </p>
+          </figcaption>
+        </figure>
+
+        <div class="section-copy">
+          <p class="eyebrow">Media import</p>
+          <h2 id="media-title">Bring source media into the current project.</h2>
+          <p>
+            Use the Media Pool import control or drag files into the project editor. Dexter Frame accepts video, audio,
+            and image assets.
+          </p>
+          <ul class="check-list">
+            <li>Video and audio assets are automatically appended to <strong>V1</strong> and <strong>A1</strong>, then selected.</li>
+            <li>Image assets are stored in the media pool first; double-click an image asset to add it to the timeline.</li>
+            <li>Imported media blobs are stored with browser project data in IndexedDB after saving.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="timeline" aria-labelledby="timeline-title">
+        <div class="section-copy">
+          <p class="eyebrow">Timeline and layers</p>
+          <h2 id="timeline-title">Assemble the edit with clips, tracks, and active layers.</h2>
+          <p>
+            The default project timeline starts with <strong>V2</strong>, <strong>V1</strong>, and <strong>A1</strong>.
+            Higher video layers composite above lower video layers in the preview and export render.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">A</span>
+            <h3>Select, move, and trim</h3>
+            <p>
+              Select clips on the timeline, drag clips to reposition them, and use trim handles to adjust clip edges.
+              Moves are rejected when they overlap another clip or target an incompatible track type.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">B</span>
+            <h3>Seek and zoom</h3>
+            <p>
+              Use the ruler to seek through the project and the zoom slider to change timeline scale while keeping the
+              same edit structure.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">C</span>
+            <h3>Blade, split, and delete</h3>
+            <p>
+              Use Blade or Split selected clip when a selected clip needs to be cut at the current playhead. Delete removes
+              the selected timeline item.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">D</span>
+            <h3>Add and remove video layers</h3>
+            <p>
+              Use Timeline &gt; New Layer to add a video layer. Timeline &gt; Delete Layer removes the layer containing the
+              selected clip after confirmation.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section-strip" id="preview" aria-labelledby="preview-title">
+        <div class="scope-item">
+          <span class="scope-kicker">Preview</span>
+          <strong id="preview-title">Use the monitor to check the active timeline state.</strong>
+          <p>
+            Preview includes active layers, transform and crop state, safe guides, captions overlay, timecode, and
+            play or pause controls.
+          </p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">AI clip preview</span>
+          <strong>Candidate preview temporarily switches the monitor.</strong>
+          <p>
+            When previewing an AI clip candidate, the Preview area temporarily switches from the main timeline to that
+            candidate range.
+          </p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Layer order</span>
+          <strong>Use higher video layers for overlays.</strong>
+          <p>
+            A clip on a higher video layer composites above clips on lower video layers during preview and export.
+          </p>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="transcription" aria-labelledby="transcription-title">
+        <div class="section-copy">
+          <p class="eyebrow">Transcription</p>
+          <h2 id="transcription-title">Create a transcript from selected video or audio.</h2>
+          <p>
+            Select a video or audio asset, then choose a transcription provider in the panel. Video audio is extracted in
+            the browser before the remote transcription request is sent.
+          </p>
+          <ol>
+            <li>Select the video or audio asset to transcribe.</li>
+            <li>Choose <strong>OpenAI Whisper</strong> or <strong>AssemblyAI</strong>.</li>
+            <li>Enter the provider API key in the password field.</li>
+            <li>Optionally set the language.</li>
+            <li>For OpenAI Whisper, add an optional prompt when useful for names, terminology, or context.</li>
+            <li>For AssemblyAI, configure speaker labels and speaker count when diarization is needed.</li>
+            <li>Start transcription, watch progress, or cancel while it is running.</li>
+            <li>Retranscribe when you want to replace the transcript, or delete it when it should no longer be attached.</li>
+          </ol>
+        </div>
+
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/transcription.svg"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Documentation preview of the Dexter Frame transcription panel with provider selection, API key field, language options, and progress"
+          />
+          <figcaption>
+            <p>
+              This documentation preview shows the asset-based transcription flow. A completed transcript can later power
+              captions, transcript edits, AI editing, and clip candidate generation.
+            </p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="content-section workflow-section" id="edit-from-transcription" aria-labelledby="edit-transcript-title">
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/edit-from-transcription.svg"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Documentation preview of the Dexter Frame edit from transcription panel with searchable transcript words and selected timeline ranges"
+          />
+          <figcaption>
+            <p>
+              This documentation preview shows transcript selections as highlighted spans, selected list entries, and
+              timeline highlights before they are applied.
+            </p>
+          </figcaption>
+        </figure>
+
+        <div class="section-copy">
+          <p class="eyebrow">Edit from transcription</p>
+          <h2 id="edit-transcript-title">Build timeline material from transcript ranges.</h2>
+          <p>
+            Edit from Transcription is for choosing spoken sections directly from a transcript and then replacing source
+            timeline material with those selected ranges.
+          </p>
+          <ol>
+            <li>Search the transcript for the topic, phrase, or speaker moment you need.</li>
+            <li>Click transcript times or play controls to seek the source media.</li>
+            <li>Use the <strong>+ segment</strong> action to add a transcript segment to the timeline selection list.</li>
+            <li>Drag across words to highlight a custom range.</li>
+            <li>Review selected list highlights and timeline highlights together.</li>
+            <li>Preview highlighted spans before committing them.</li>
+            <li>Apply the selection to replace source timeline material with the selected transcript ranges.</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="ai-editing" aria-labelledby="ai-editing-title">
+        <div class="section-copy">
+          <p class="eyebrow">AI editing</p>
+          <h2 id="ai-editing-title">Generate an edit proposal, then review it before use.</h2>
+          <p>
+            The <strong>Use AI</strong> control expands AI editing settings. Dexter Frame sends the transcript and edit
+            prompt to the configured Chat Completions-compatible endpoint, then returns a proposal for review.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">01</span>
+            <h3>Configure the request</h3>
+            <p>
+              Set the endpoint, model, API key, edit prompt, JSON mode, temperature, and max tokens. Defaults are
+              endpoint <strong>https://api.openai.com/v1</strong>, model <strong>gpt-4o-mini</strong>, temperature
+              <strong>0.2</strong>, and max tokens <strong>4000</strong>.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">02</span>
+            <h3>Generate and inspect</h3>
+            <p>
+              Generate the proposal, read any warnings, and use range seek actions to check the suggested sections against
+              the source media.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">03</span>
+            <h3>Use the proposal</h3>
+            <p>
+              Use proposal replaces the current transcript highlights with the proposed ranges so you can preview and
+              apply them through the same transcript-editing path.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">04</span>
+            <h3>Preview, then apply</h3>
+            <p>
+              Preview proposed ranges before applying them. Apply commits the selected ranges into the timeline edit.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="captions" aria-labelledby="captions-title">
+        <div class="section-copy">
+          <p class="eyebrow">Captions</p>
+          <h2 id="captions-title">Create caption files and preview caption overlays.</h2>
+          <p>
+            Captions are generated from a transcript. Dexter Frame can download sidecar files and generate a non-editable
+            caption track for preview and export.
+          </p>
+          <ul class="check-list">
+            <li>Download <strong>VTT</strong> or <strong>SRT</strong> from the transcript.</li>
+            <li>Generate a non-editable caption track when captions should appear in the timeline.</li>
+            <li>Replace captions when you need to regenerate from updated transcript data.</li>
+            <li>Remove captions when the project should export without caption burn-in.</li>
+            <li>Use the preview overlay and timeline row to check caption timing before export.</li>
+          </ul>
+        </div>
+
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/captions.svg"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Documentation preview of the Dexter Frame captions workflow showing transcript download options, caption track controls, and preview overlay"
+          />
+          <figcaption>
+            <p>
+              This documentation preview shows generated captions as a timeline row and preview overlay. Visible captions
+              are burned into exports.
+            </p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="content-section workflow-section" id="clips" aria-labelledby="clips-title">
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/clips.png"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Dexter Frame clipping workspace with AI clip candidate cards and highlighted transcript ranges"
+          />
+          <figcaption>
+            <p>
+              Clip candidates are saved into project metadata and can be previewed, exported, or turned into new browser
+              projects.
+            </p>
+          </figcaption>
+        </figure>
+
+        <div class="section-copy">
+          <p class="eyebrow">Clipping</p>
+          <h2 id="clips-title">Generate candidate clips from a transcribed asset.</h2>
+          <p>
+            Select a transcribed asset, configure the AI request, and generate candidates. Range clicks and colored
+            transcript highlights help you inspect why each clip candidate was selected.
+          </p>
+          <ol>
+            <li>Select the asset that already has a transcript.</li>
+            <li>Configure endpoint, model, API key, prompt, JSON mode, temperature, and max tokens.</li>
+            <li>Generate clip candidates. Candidates are saved into project metadata.</li>
+            <li>Use <strong>Preview</strong> on a candidate card to temporarily switch the preview to that candidate.</li>
+            <li>Use range clicks and colored transcript highlights to inspect the source moments.</li>
+            <li>Use <strong>Create project</strong> to save a new browser project from the candidate.</li>
+            <li>Use <strong>Export</strong> when you want a rendered candidate clip instead of a new project.</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="clip-export" aria-labelledby="clip-export-title">
+        <div class="section-copy">
+          <p class="eyebrow">Clip export and create project</p>
+          <h2 id="clip-export-title">Export one candidate, export all candidates, or save a candidate as a project.</h2>
+          <p>
+            Clip export settings mirror the main export modal. The clipping workflow defaults to a vertical
+            <strong>1080x1920</strong> WebM draft at <strong>30 fps</strong> and <strong>4 Mbps</strong>.
+          </p>
+          <ul class="check-list">
+            <li>Export one candidate when you only need a single rendered clip.</li>
+            <li>Export all candidates when the generated candidate set should be rendered together as separate outputs.</li>
+            <li>Cancel an active clip export if the current render should stop.</li>
+            <li>Clear finished clip exports when you no longer need the generated export list.</li>
+            <li>Download each completed clip export from the export result.</li>
+            <li>Create project saves a new browser project from the chosen candidate.</li>
+          </ul>
+        </div>
+
+        <figure class="visual-panel">
+          <img
+            class="screen-image"
+            src="assets/screenshots/export.png"
+            width="1160"
+            height="760"
+            loading="lazy"
+            alt="Dexter Frame export modal with WebM and MP4 modes, size, quality, frame rate, bitrate, cancel, download, and export again controls"
+          />
+          <figcaption>
+            <p>
+              Main exports and clip exports use the same size, quality, frame rate, bitrate, start, cancel, download, and
+              export-again concepts.
+            </p>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="content-section exports-section" id="export" aria-labelledby="export-title">
+        <div class="section-copy">
+          <p class="eyebrow">Export</p>
+          <h2 id="export-title">Render the timeline as a WebM draft or high-quality MP4.</h2>
+          <p>
+            The export modal renders from the browser. Captions are burned into the rendered video when the project has
+            visible generated captions.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>Format</h3>
+            <p>
+              Choose <strong>Fast Draft WebM</strong> for quick review output or <strong>High Quality MP4</strong> for the
+              higher-quality MP4 path.
+            </p>
+            <span>Export mode</span>
+          </article>
+          <article class="export-panel">
+            <h3>Size</h3>
+            <p>
+              Choose Use timeline size, <strong>1920x1080</strong>, <strong>1280x720</strong>, <strong>1080x1920</strong>,
+              or <strong>1080x1080</strong>.
+            </p>
+            <span>Frame size</span>
+          </article>
+          <article class="export-panel">
+            <h3>Quality</h3>
+            <p>
+              Choose <strong>Draft</strong>, <strong>Good</strong>, or <strong>High</strong>, then set
+              <strong>24</strong>, <strong>30</strong>, or <strong>60</strong> fps and <strong>4</strong>,
+              <strong>8</strong>, or <strong>16</strong> Mbps.
+            </p>
+            <span>Render settings</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="section-strip" aria-labelledby="export-actions-title">
+        <div class="scope-item">
+          <span class="scope-kicker">Start</span>
+          <strong id="export-actions-title">Start export after checking the settings.</strong>
+          <p>Wait for the browser render to complete, then download the finished file from the export result.</p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Cancel</span>
+          <strong>Cancel when the current render should stop.</strong>
+          <p>After canceling or completing an export, adjust settings and use export again when another render is needed.</p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Browser support</span>
+          <strong>Codec availability affects export success.</strong>
+          <p>WebM and MP4 rendering depend on the browser APIs and codecs available in the current browser environment.</p>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="privacy" aria-labelledby="privacy-title">
+        <div class="section-copy">
+          <p class="eyebrow">Persistence and privacy</p>
+          <h2 id="privacy-title">Know what is local and what leaves the browser.</h2>
+          <p>
+            Dexter Frame is browser-based, but some workflows intentionally call remote providers. Use the notes below to
+            decide which workflows fit your media and account policies.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">01</span>
+            <h3>Project storage</h3>
+            <p>
+              Projects and media blobs are stored in IndexedDB. Saving through File &gt; Save or the save icon writes the
+              current project state to browser storage.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">02</span>
+            <h3>Unsaved changes</h3>
+            <p>
+              Dexter Frame tracks dirty status and shows a browser unload warning when there are unsaved project changes.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">03</span>
+            <h3>API keys</h3>
+            <p>
+              API keys are entered into session-only password fields. They are not saved into project storage.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">04</span>
+            <h3>Remote requests</h3>
+            <p>
+              Remote transcription sends media or extracted audio to the selected provider. AI edit and clipping requests
+              send the transcript and prompt to the configured Chat Completions endpoint.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="limitations" aria-labelledby="limitations-title">
+        <div class="section-copy">
+          <p class="eyebrow">Limitations and checks</p>
+          <h2 id="limitations-title">Common constraints to check before you apply or export.</h2>
+          <p>
+            These limits are part of the current browser editor behavior and should shape how you prepare each workflow.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">A</span>
+            <h3>Timeline moves can be rejected</h3>
+            <p>
+              If a move overlaps another clip or targets an incompatible track type, Dexter Frame rejects the move. Pick a
+              compatible track and leave room for the clip duration.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">B</span>
+            <h3>Caption tracks are generated</h3>
+            <p>
+              Generated caption tracks are non-editable. Replace captions from transcript data or remove them when they
+              should not appear in preview or exports.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">C</span>
+            <h3>AI results need review</h3>
+            <p>
+              AI editing and clipping return proposals or candidates. Review warnings, seek ranges, preview spans, and
+              apply only the ranges you intend to use.
+            </p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">D</span>
+            <h3>Browser export support varies</h3>
+            <p>
+              Export depends on available browser APIs and codec support. If one export mode is not supported by the
+              current browser, use a supported mode for that environment.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="docs-band" aria-labelledby="finish-title">
+        <div>
+          <p class="eyebrow">End-to-end flow</p>
+          <h2 id="finish-title">Create, save, review, and export from the browser project.</h2>
+        </div>
+        <div class="docs-actions">
+          <a class="button primary" href="#projects">Start at projects</a>
+          <a class="button secondary" href="#export">Export settings</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div>
+        <a class="brand footer-brand" href="index.html" aria-label="Dexter Frame home">
+          <img src="assets/site-mark.svg" width="32" height="32" alt="" aria-hidden="true" />
+          <span>Dexter Frame</span>
+        </a>
+        <p>
+          Browser video editing guide for projects, local media, transcripts, captions, AI proposals, clips, and exports.
+        </p>
+      </div>
+      <nav aria-label="Guide links">
+        <a href="index.html">Home</a>
+        <a href="#top">Guide</a>
+        <a href="technical.html">Technical Docs</a>
+        <a href="#projects">Projects</a>
+        <a href="#timeline">Timeline</a>
+        <a href="#transcription">Transcription</a>
+        <a href="#captions">Captions</a>
+        <a href="#clips">Clips</a>
+        <a href="#privacy">Privacy</a>
+      </nav>
+    </footer>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>

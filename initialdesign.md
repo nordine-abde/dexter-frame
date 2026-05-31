@@ -51,6 +51,24 @@ integrations should not require an application backend.
 - Transparent architecture: contributors should be able to understand, run,
   and extend the project without hidden external dependencies.
 
+## Public Site and SEO Documentation
+
+- The public documentation site lives in `public-site` as static HTML, CSS, and
+  JavaScript. It should stay framework-free so it can be served directly from a
+  static host such as GitHub Pages.
+- Treat the public site as SEO-first documentation: keep canonical URLs,
+  Open Graph metadata, JSON-LD, `sitemap.xml`, and `robots.txt` consistent.
+- The core public pages are the landing page, the user guide, and the technical
+  documentation. Each page should expose navigation to Home, Guide, and
+  Technical Docs.
+- Use screenshots from `public-site/assets/screenshots` when they exist, and
+  keep diagrams in `public-site/assets/diagrams`. Missing screenshots should
+  fall back to the designed static mockups rather than broken images.
+- Privacy and provider copy must stay precise: browser-local project storage is
+  local, while transcription and AI workflows can send media, transcripts,
+  prompts, and credentials to user-configured providers when the user starts
+  those workflows.
+
 ## Initial Feature Areas
 
 ### Video Editing
@@ -281,8 +299,8 @@ integrations should not require an application backend.
   be persisted.
 - A dedicated Projects workspace should expose saved browser projects with
   updated time, asset count, clip count, transcript count, duration, generated
-  cover thumbnails when available, and direct actions to open, duplicate,
-  delete, and refresh local project records.
+  cover thumbnails when available, and direct actions to open, delete, and
+  refresh local project records.
 - The app should track unsaved project changes explicitly. If the user attempts
   to close or reload the browser tab with unsaved changes, use the browser's
   default `beforeunload` confirmation rather than a custom modal.

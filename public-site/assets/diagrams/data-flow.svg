@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 1120 720">
+  <title id="title">Dexter Frame media and provider data flow</title>
+  <desc id="desc">Local imports become object URLs and project assets, blobs are saved separately from project JSON in IndexedDB, exports render through browser APIs, and remote providers receive data only from user-started browser requests.</desc>
+  <defs>
+    <style>
+      .bg { fill: #141312; }
+      .panel { fill: #211f1d; stroke: #3c3832; stroke-width: 2; }
+      .panel-strong { fill: #2b2925; stroke: #5b544b; stroke-width: 2; }
+      .storage { fill: #191817; stroke: #96d6b8; stroke-width: 2; }
+      .remote { fill: #211f1d; stroke: #f0be6d; stroke-width: 2; }
+      .export { fill: #211f1d; stroke: #c5c2ff; stroke-width: 2; }
+      .line { stroke: #96d6b8; stroke-width: 2.4; fill: none; marker-end: url(#arrow); }
+      .remote-line { stroke: #f0be6d; stroke-width: 2.4; fill: none; marker-end: url(#arrow-amber); stroke-dasharray: 7 7; }
+      .export-line { stroke: #c5c2ff; stroke-width: 2.4; fill: none; marker-end: url(#arrow-violet); }
+      .muted-line { stroke: #80776e; stroke-width: 2; fill: none; marker-end: url(#arrow-muted); }
+      .title { fill: #ece7df; font: 800 22px Inter, Arial, sans-serif; }
+      .label { fill: #ece7df; font: 800 16px Inter, Arial, sans-serif; }
+      .text { fill: #b9b0a6; font: 500 13px Inter, Arial, sans-serif; }
+      .small { fill: #b9b0a6; font: 600 12px Inter, Arial, sans-serif; }
+      .badge { fill: #141312; stroke: #5b544b; stroke-width: 1.5; }
+      .badge-text { fill: #ece7df; font: 800 12px Inter, Arial, sans-serif; }
+    </style>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#96d6b8" />
+    </marker>
+    <marker id="arrow-amber" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#f0be6d" />
+    </marker>
+    <marker id="arrow-violet" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#c5c2ff" />
+    </marker>
+    <marker id="arrow-muted" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M2 2 L10 6 L2 10 Z" fill="#80776e" />
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1120" height="720" />
+  <text class="title" x="44" y="54">Media, storage, provider, and export flow</text>
+  <text class="text" x="44" y="82">All project editing runs in the browser. Provider calls are direct browser fetch requests.</text>
+
+  <rect class="panel-strong" x="48" y="128" width="214" height="116" rx="8" />
+  <text class="label" x="74" y="162">Local file input</text>
+  <text class="text" x="74" y="194">File / Blob</text>
+  <text class="text" x="74" y="218">URL.createObjectURL</text>
+
+  <rect class="panel" x="336" y="128" width="242" height="116" rx="8" />
+  <text class="label" x="362" y="162">Import in EditorView</text>
+  <text class="text" x="362" y="194">read metadata with media</text>
+  <text class="text" x="362" y="218">add asset and clips</text>
+
+  <rect class="panel" x="652" y="128" width="238" height="116" rx="8" />
+  <text class="label" x="678" y="162">EditorEngine</text>
+  <text class="text" x="678" y="194">media:add</text>
+  <text class="text" x="678" y="218">clip:add, timeline ops</text>
+
+  <rect class="storage" x="48" y="330" width="238" height="148" rx="8" />
+  <text class="label" x="74" y="364">IndexedDB</text>
+  <text class="text" x="74" y="396">dexter-frame-projects</text>
+  <text class="text" x="74" y="424">projects store: JSON</text>
+  <text class="text" x="74" y="452">project-assets store: blobs</text>
+
+  <rect class="storage" x="354" y="330" width="242" height="148" rx="8" />
+  <text class="label" x="380" y="364">Serialized media src</text>
+  <text class="text" x="380" y="396">dexter-frame://project/...</text>
+  <text class="text" x="380" y="424">load recreates object URLs</text>
+  <text class="text" x="380" y="452">from saved blobs</text>
+
+  <rect class="remote" x="674" y="330" width="194" height="148" rx="8" />
+  <text class="label" x="700" y="364">Transcription</text>
+  <text class="text" x="700" y="396">16 kHz mono WAV</text>
+  <text class="text" x="700" y="424">OpenAI Whisper</text>
+  <text class="text" x="700" y="452">AssemblyAI job polling</text>
+
+  <rect class="remote" x="906" y="330" width="166" height="148" rx="8" />
+  <text class="label" x="932" y="364">AI proposals</text>
+  <text class="text" x="932" y="396">Chat Completions</text>
+  <text class="text" x="932" y="424">transcript ids</text>
+  <text class="text" x="932" y="452">validated ranges</text>
+
+  <rect class="export" x="266" y="566" width="248" height="106" rx="8" />
+  <text class="label" x="292" y="600">WebM draft export</text>
+  <text class="text" x="292" y="632">Canvas capture stream</text>
+  <text class="text" x="292" y="656">MediaRecorder, optional audio</text>
+
+  <rect class="export" x="596" y="566" width="262" height="106" rx="8" />
+  <text class="label" x="622" y="600">MP4 high quality export</text>
+  <text class="text" x="622" y="632">WebCodecs and Mediabunny</text>
+  <text class="text" x="622" y="656">optional AAC audio</text>
+
+  <rect class="panel" x="908" y="566" width="164" height="106" rx="8" />
+  <text class="label" x="934" y="600">Downloads</text>
+  <text class="text" x="934" y="632">video blobs</text>
+  <text class="text" x="934" y="656">VTT / SRT text</text>
+
+  <rect class="badge" x="444" y="270" width="214" height="34" rx="5" />
+  <text class="badge-text" x="462" y="292">project JSON != media blobs</text>
+
+  <path class="line" d="M262 186 H336" />
+  <path class="line" d="M578 186 H652" />
+  <path class="line" d="M710 244 C612 296 462 296 286 356" />
+  <path class="line" d="M286 404 H354" />
+  <path class="muted-line" d="M476 478 C476 526 388 526 388 566" />
+  <path class="muted-line" d="M596 478 C658 522 718 522 728 566" />
+  <path class="remote-line" d="M578 214 C706 256 766 272 772 330" />
+  <path class="remote-line" d="M652 220 C838 256 982 284 990 330" />
+  <path class="export-line" d="M514 619 H596" />
+  <path class="export-line" d="M858 619 H908" />
+</svg>

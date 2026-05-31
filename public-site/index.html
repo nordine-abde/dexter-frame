@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dexter Frame | Browser-Only Video Editor</title>
+    <meta
+      name="description"
+      content="Dexter Frame is an open-source, browser-only video editor with local projects, timeline editing, transcription workflows, AI edit proposals, clipping, captions, and browser-based WebM and MP4 export."
+    />
+    <link rel="canonical" href="https://nordine-abde.github.io/dexter-frame/" />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#141312" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Dexter Frame" />
+    <meta property="og:title" content="Dexter Frame | Browser-Only Video Editor" />
+    <meta
+      property="og:description"
+      content="An open-source editor for local timeline work, transcription-driven edits, AI proposals, clips, captions, and browser export."
+    />
+    <meta property="og:url" content="https://nordine-abde.github.io/dexter-frame/" />
+
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Dexter Frame | Browser-Only Video Editor" />
+    <meta
+      name="twitter:description"
+      content="Open-source, browser-only video editing with local projects, transcription workflows, AI edit proposals, captions, and browser export."
+    />
+
+    <link rel="icon" href="assets/site-mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="styles.css" as="style" />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://nordine-abde.github.io/dexter-frame/#software",
+            "name": "Dexter Frame",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "Modern web browsers",
+            "softwareVersion": "0.1.0",
+            "isAccessibleForFree": true,
+            "license": "https://opensource.org/licenses/MIT",
+            "url": "https://nordine-abde.github.io/dexter-frame/",
+            "codeRepository": "https://github.com/nordine-abde/dexter-frame",
+            "description": "Open-source, browser-only video editor with local media and project storage, classic timeline editing, transcription workflows, AI edit proposals through Chat Completions-compatible endpoints, AI clipping, captions, WebM draft export, and MP4 export through browser APIs.",
+            "featureList": [
+              "Browser-only editing workspace",
+              "Local media import and browser-local project storage",
+              "Timeline trim, split, move, crop, and transform controls",
+              "Transcription through user-provided OpenAI Whisper or AssemblyAI keys",
+              "Edit ranges from transcript selections",
+              "AI edit proposals through Chat Completions-compatible endpoints",
+              "AI clipping proposals from transcripts",
+              "Caption generation, preview, and sidecar downloads",
+              "WebM draft export with browser APIs",
+              "MP4 export with WebCodecs and browser codec availability"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          },
+          {
+            "@type": "CreativeWork",
+            "@id": "https://nordine-abde.github.io/dexter-frame/#docs",
+            "name": "Dexter Frame Guide and Technical Documentation",
+            "url": "https://nordine-abde.github.io/dexter-frame/guide.html",
+            "isPartOf": {
+              "@id": "https://nordine-abde.github.io/dexter-frame/#software"
+            },
+            "about": {
+              "@id": "https://nordine-abde.github.io/dexter-frame/#software"
+            }
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header" data-header>
+      <a class="brand" href="#top" aria-label="Dexter Frame home">
+        <img src="assets/site-mark.svg" width="36" height="36" alt="" aria-hidden="true" />
+        <span>Dexter Frame</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-controls="site-nav" aria-expanded="false" data-nav-toggle>
+        <span class="nav-toggle-lines" aria-hidden="true"></span>
+        <span class="sr-only">Toggle navigation</span>
+      </button>
+
+      <nav class="site-nav" id="site-nav" aria-label="Primary navigation" data-nav>
+        <a href="#top">Home</a>
+        <a href="#workspace">Workspace</a>
+        <a href="#workflow">Workflow</a>
+        <a href="#positioning">Positioning</a>
+        <a href="#exports">Export</a>
+        <a href="guide.html">Guide</a>
+        <a href="technical.html">Technical Docs</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">Open source video editing in the browser</p>
+          <h1 id="hero-title">Dexter Frame</h1>
+          <p class="hero-lede">
+            A workstation-style editor for local media, timeline cuts, transcript-driven edits, captions, AI edit proposals,
+            clipping, and browser-based draft or MP4 export.
+          </p>
+          <div class="hero-actions" aria-label="Primary calls to action">
+            <a class="button primary" href="guide.html">Read the guide</a>
+            <a class="button secondary" href="technical.html">Technical docs</a>
+          </div>
+          <dl class="hero-facts" aria-label="Project facts">
+            <div>
+              <dt>Runtime</dt>
+              <dd>Browser-only</dd>
+            </div>
+            <div>
+              <dt>Storage</dt>
+              <dd>Local projects</dd>
+            </div>
+            <div>
+              <dt>License</dt>
+              <dd>MIT</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-visual" aria-label="Dexter Frame editor preview">
+          <img
+            class="screen-image"
+            alt="Dexter Frame editor workspace screenshot"
+            width="1160"
+            height="760"
+            data-screenshot="editor-workspace"
+            hidden
+          />
+          <div class="editor-mock" aria-hidden="true">
+            <div class="mock-topbar">
+              <span class="mock-brand-dot"></span>
+              <strong>Dexter Frame</strong>
+              <span>Scene assembly</span>
+              <span>Timeline</span>
+              <span>Transcript</span>
+              <button type="button" tabindex="-1">Export</button>
+            </div>
+            <div class="mock-workspace">
+              <div class="mock-media">
+                <span>Media Pool</span>
+                <div></div>
+                <div></div>
+                <div></div>
+              </div>
+              <div class="mock-monitor">
+                <div class="mock-frame-lines"></div>
+                <span>Preview Monitor</span>
+              </div>
+              <div class="mock-transcript">
+                <span>Transcript Edit</span>
+                <p></p>
+                <p></p>
+                <p></p>
+                <p></p>
+              </div>
+            </div>
+            <div class="mock-timeline">
+              <div class="mock-ruler"></div>
+              <div class="mock-track track-a"></div>
+              <div class="mock-track track-b"></div>
+              <div class="mock-track track-c"></div>
+              <span class="mock-playhead"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-strip" aria-label="Current project scope">
+        <div class="scope-item">
+          <span class="scope-kicker">Privacy model</span>
+          <strong>Media and saved projects stay in browser-local storage.</strong>
+          <p>Remote transcription or AI requests happen only when a user configures provider credentials and starts that workflow.</p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Provider model</span>
+          <strong>User-provided keys, not bundled cloud accounts.</strong>
+          <p>Transcription supports OpenAI Whisper and AssemblyAI. AI proposals use Chat Completions-compatible endpoints.</p>
+        </div>
+        <div class="scope-item">
+          <span class="scope-kicker">Export model</span>
+          <strong>Browser APIs render WebM drafts and MP4 output.</strong>
+          <p>Codec support depends on the browser. Captions are burned into the rendered video path.</p>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="workspace" aria-labelledby="workspace-title">
+        <div class="section-copy">
+          <p class="eyebrow">Workspace</p>
+          <h2 id="workspace-title">A classic editing surface, built for local projects.</h2>
+          <p>
+            Dexter Frame focuses on the core shape of a desktop editor: media pool, preview monitor, inspector, timeline,
+            clips panel, transcript panel, and export controls.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">01</span>
+            <h3>Timeline editing</h3>
+            <p>Trim, split, move, select, crop, and transform clips on a browser-rendered timeline with audio playback.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">02</span>
+            <h3>Browser project library</h3>
+            <p>Save, load, refresh, and delete project records with local media blobs in browser storage.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">03</span>
+            <h3>Caption tracks</h3>
+            <p>Generate non-editable caption tracks from transcripts, preview captions, and download VTT or SRT sidecars.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">04</span>
+            <h3>Transcript editing path</h3>
+            <p>Select transcript ranges, seek source media by transcript time, and add selected ranges back to the timeline.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section workflow-section" id="workflow" aria-labelledby="workflow-title">
+        <div class="visual-panel">
+          <img
+            class="screen-image"
+            alt="Dexter Frame transcription and AI proposal screenshot"
+            width="980"
+            height="720"
+            data-screenshot="transcript-ai"
+            hidden
+          />
+          <div class="proposal-mock" aria-hidden="true">
+            <div class="proposal-header">
+              <strong>AI edit proposal</strong>
+              <span>Chat Completions-compatible</span>
+            </div>
+            <div class="proposal-line wide"></div>
+            <div class="proposal-line"></div>
+            <div class="proposal-ranges">
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+            <div class="proposal-transcript">
+              <p><span></span><span></span><span></span><span></span></p>
+              <p><span></span><span></span><span></span></p>
+              <p><span></span><span></span><span></span><span></span></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-copy">
+          <p class="eyebrow">Transcription and AI</p>
+          <h2 id="workflow-title">Turn transcripts into edits without hiding the decision trail.</h2>
+          <p>
+            Transcription is available through user-supplied OpenAI Whisper or AssemblyAI keys. From the completed transcript,
+            Dexter Frame can prepare timeline ranges, caption tracks, AI edit proposals, and AI clip candidates.
+          </p>
+          <ul class="check-list">
+            <li>Provider keys are supplied by the user in the browser workflow.</li>
+            <li>AI edit and clipping prompts target configurable Chat Completions-compatible endpoints.</li>
+            <li>Proposal ranges remain visible before they are applied to the timeline.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="content-section workspace-section" id="positioning" aria-labelledby="positioning-title">
+        <div class="section-copy">
+          <p class="eyebrow">Positioning</p>
+          <h2 id="positioning-title">Built for inspectable editing, not opaque automation.</h2>
+          <p>
+            Many browser editors focus on hosted workspaces, templates, or fully automated short-form output. Dexter Frame
+            takes a different direction: the timeline, transcript ranges, AI proposals, captions, and exports remain visible
+            and reviewable inside an open-source browser project.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">OS</span>
+            <h3>Open source surface</h3>
+            <p>Core editor behavior, storage, transcription, AI proposal handling, and export paths are part of the repo.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">BY</span>
+            <h3>Bring your own providers</h3>
+            <p>AI and transcription workflows use user-configured keys and endpoints instead of a bundled cloud account.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">TR</span>
+            <h3>Transcript-first edits</h3>
+            <p>Spoken content becomes a selectable editing layer, with ranges that can be previewed before applying cuts.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">RV</span>
+            <h3>Review before commit</h3>
+            <p>AI edit and clip outputs are proposals or candidates, not irreversible final videos.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="content-section exports-section" id="exports" aria-labelledby="exports-title">
+        <div class="section-copy">
+          <p class="eyebrow">Export paths</p>
+          <h2 id="exports-title">Draft fast, then render through available browser codecs.</h2>
+          <p>
+            Dexter Frame includes a WebM draft exporter and a higher-quality MP4 exporter. Both are browser-side paths, and
+            codec support depends on the user's browser environment.
+          </p>
+        </div>
+
+        <div class="export-grid">
+          <article class="export-panel">
+            <h3>Fast Draft WebM</h3>
+            <p>Canvas, Web Audio, and MediaRecorder render a downloadable WebM for review loops.</p>
+            <span>Draft path</span>
+          </article>
+          <article class="export-panel">
+            <h3>High-Quality MP4</h3>
+            <p>WebCodecs and Mediabunny power the MP4 path when the browser exposes the needed codecs.</p>
+            <span>Browser API path</span>
+          </article>
+          <article class="export-panel">
+            <h3>Caption Burn-In</h3>
+            <p>Visible caption tracks are rendered through the shared canvas pass for both supported export paths.</p>
+            <span>Shared renderer</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="docs-band" aria-labelledby="docs-title">
+        <div>
+          <p class="eyebrow">Documentation</p>
+          <h2 id="docs-title">Use the guide for workflows and the technical docs for implementation details.</h2>
+        </div>
+        <div class="docs-actions">
+          <a class="button primary" href="guide.html">Guide</a>
+          <a class="button secondary" href="technical.html">Technical docs</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div>
+        <a class="brand footer-brand" href="#top" aria-label="Dexter Frame home">
+          <img src="assets/site-mark.svg" width="32" height="32" alt="" aria-hidden="true" />
+          <span>Dexter Frame</span>
+        </a>
+        <p>Open-source browser video editing. Built for contributors who want the editor surface to stay inspectable.</p>
+      </div>
+      <nav aria-label="Contributor links">
+        <a href="#top">Home</a>
+        <a href="https://github.com/nordine-abde/dexter-frame" rel="noopener noreferrer">GitHub</a>
+        <a href="https://www.linkedin.com/company/dexter-frame" rel="noopener noreferrer">LinkedIn</a>
+        <a href="guide.html">Guide</a>
+        <a href="technical.html">Technical Docs</a>
+      </nav>
+    </footer>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>

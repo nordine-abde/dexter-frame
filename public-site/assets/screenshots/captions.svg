@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="760" viewBox="0 0 1160 760" role="img" aria-labelledby="title desc">
+  <title id="title">Dexter Frame captions workflow preview</title>
+  <desc id="desc">Documentation preview showing caption sidecar downloads, generated caption track controls, timeline row, and preview overlay.</desc>
+  <defs>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .small { font-size: 16px; fill: #b9b0a6; }
+      .label { font-size: 18px; font-weight: 700; fill: #ece7df; }
+      .title { font-size: 26px; font-weight: 800; fill: #ece7df; }
+      .mono { font-size: 14px; fill: #80776e; }
+      .panel { fill: #211f1d; stroke: #3c3832; stroke-width: 2; }
+      .panel-strong { fill: #2b2925; stroke: #5b544b; stroke-width: 2; }
+      .soft { fill: #191817; stroke: #3c3832; stroke-width: 2; }
+      .accent { fill: #96d6b8; }
+      .accent-text { fill: #101715; font-size: 16px; font-weight: 800; }
+    </style>
+  </defs>
+
+  <rect width="1160" height="760" fill="#141312"/>
+  <rect x="32" y="32" width="1096" height="696" rx="18" fill="#191817" stroke="#3c3832" stroke-width="2"/>
+
+  <rect x="56" y="56" width="1048" height="62" rx="10" class="panel"/>
+  <circle cx="86" cy="87" r="11" fill="#96d6b8"/>
+  <text x="110" y="94" class="title">Captions Workspace</text>
+  <text x="874" y="93" class="small">Visible caption track: on</text>
+
+  <rect x="56" y="142" width="686" height="374" rx="12" class="panel"/>
+  <text x="80" y="178" class="label">Preview</text>
+  <rect x="82" y="204" width="634" height="264" rx="10" fill="#0e0d0c" stroke="#3c3832" stroke-width="2"/>
+  <rect x="154" y="242" width="492" height="160" rx="14" fill="#2b2925"/>
+  <circle cx="314" cy="312" r="46" fill="#3c3832"/>
+  <rect x="384" y="276" width="136" height="96" rx="12" fill="#3c3832"/>
+  <rect x="198" y="408" width="404" height="42" rx="8" fill="#141312" opacity="0.92"/>
+  <text x="236" y="435" fill="#ece7df" font-size="20" font-weight="800">Generated captions appear in the canvas preview.</text>
+  <rect x="82" y="484" width="634" height="8" rx="4" fill="#3c3832"/>
+  <rect x="82" y="484" width="306" height="8" rx="4" fill="#96d6b8"/>
+
+  <rect x="766" y="142" width="338" height="374" rx="12" class="panel"/>
+  <text x="790" y="178" class="label">Transcript Captions</text>
+  <rect x="790" y="204" width="136" height="44" rx="8" fill="#96d6b8"/>
+  <text x="823" y="232" class="accent-text">VTT</text>
+  <rect x="944" y="204" width="136" height="44" rx="8" class="soft"/>
+  <text x="976" y="232" class="small">SRT</text>
+  <rect x="790" y="274" width="290" height="58" rx="9" class="panel-strong"/>
+  <text x="814" y="309" class="label">Generate caption track</text>
+  <rect x="790" y="350" width="136" height="44" rx="8" class="soft"/>
+  <text x="819" y="378" class="small">Replace</text>
+  <rect x="944" y="350" width="136" height="44" rx="8" class="soft"/>
+  <text x="976" y="378" class="small">Remove</text>
+  <rect x="790" y="422" width="290" height="58" rx="9" fill="#2b2925"/>
+  <circle cx="818" cy="451" r="9" fill="#96d6b8"/>
+  <text x="842" y="457" class="small">Burn captions into visible exports</text>
+
+  <rect x="56" y="540" width="1048" height="136" rx="12" class="panel"/>
+  <text x="80" y="576" class="label">Timeline</text>
+  <rect x="168" y="594" width="874" height="26" rx="6" fill="#2b2925"/>
+  <rect x="230" y="594" width="224" height="26" rx="5" fill="#96d6b8"/>
+  <rect x="470" y="594" width="186" height="26" rx="5" fill="#c5c2ff"/>
+  <text x="80" y="613" class="mono">V1</text>
+  <rect x="168" y="636" width="874" height="26" rx="6" fill="#211f1d" stroke="#3c3832" stroke-width="2"/>
+  <rect x="230" y="636" width="612" height="26" rx="5" fill="#f0be6d"/>
+  <text x="80" y="655" class="mono">CAP</text>
+  <line x1="522" y1="586" x2="522" y2="670" stroke="#ece7df" stroke-width="3"/>
+  <text x="560" y="655" fill="#16110b" font-size="15" font-weight="800">caption row generated from transcript timing</text>
+</svg>
