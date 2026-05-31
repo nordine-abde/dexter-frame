@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 
 import ExportDialog from '../components/ExportDialog.vue';
 import ClipsPanel from '../components/ClipsPanel.vue';
+import FastAiClipMakerPanel from '../components/FastAiClipMakerPanel.vue';
 import InspectorPanel from '../components/InspectorPanel.vue';
 import MediaPool from '../components/MediaPool.vue';
 import PreviewMonitor from '../components/PreviewMonitor.vue';
@@ -53,6 +54,24 @@ import {
 import { mediaRecorderWebMDraftExporter } from '../export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from '../export/types';
 import { webCodecsMp4Exporter } from '../export/webcodecs-mp4-exporter';
+import {
+  FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT,
+  FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH,
+  FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY,
+  FAST_MODE_RUNS_METADATA_KEY,
+  createFastModeCandidateRecord,
+  createFastModeRunRecord,
+  getActiveFastModeRunId,
+  getFastModeRuns,
+  replaceFastModeRuns,
+  setActiveFastModeRunId,
+  updateFastModeCandidateReviewState,
+  upsertFastModeRun,
+  type FastModeCandidateRecord,
+  type FastModeCandidateReviewState,
+  type FastModeOutputRequest,
+  type FastModeRunRecord,
+} from '../fast-modes';
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
@@ -193,6 +212,33 @@ interface SavedAiClipProposalRecord {
   readonly proposal: AiClipValidatedProposal;
 }
 
+interface StartTranscriptionOptions {
+  readonly signal?: AbortSignal;
+}
+
+interface FastAiClipMakerGenerateRequest {
+  readonly prompt?: string;
+  readonly output?: FastModeOutputRequest;
+  readonly initialReviewState?: FastModeCandidateReviewState;
+}
+
+interface FastAiClipMakerCandidateReviewPayload {
+  readonly runId?: string;
+  readonly candidateId: string;
+  readonly reviewState: FastModeCandidateReviewState;
+}
+
+interface FastAiClipMakerCandidateRequest {
+  readonly runId?: string;
+  readonly candidateId: string;
+}
+
+interface FastAiClipMakerExportRequest {
+  readonly runId?: string;
+  readonly candidateId?: string;
+  readonly acceptedOnly?: boolean;
+}
+
 const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
   {
     id: 'webm-draft',
@@ -324,9 +370,13 @@ const aiClipExportError = ref<string | null>(null);
 const aiClipExportResults = ref<AiClipExportResultView[]>([]);
 const aiClipExportCandidateId = ref<string | null>(null);
 const aiClipPreviewCandidateId = ref<string | null>(null);
+const aiClipPreviewSource = ref<'ai-clip' | 'fast-ai-clip-maker' | null>(null);
 const aiClipPreviewTime = ref(0);
 const isAiClipPreviewPlaying = ref(false);
 const aiClipCreateProjectController = ref<AbortController | null>(null);
+const fastAiClipMakerController = ref<AbortController | null>(null);
+const fastAiClipMakerPhase = ref('Ready');
+const fastAiClipMakerError = ref<string | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -485,6 +535,7 @@ const isAiEditing = computed(() => aiEditController.value !== null);
 const isAiClipping = computed(() => aiClipController.value !== null);
 const isAiClipExporting = computed(() => aiClipExportController.value !== null);
 const isAiClipCreatingProject = computed(() => aiClipCreateProjectController.value !== null);
+const isFastAiClipMakerRunning = computed(() => fastAiClipMakerController.value !== null);
 const savedAiClipProposalRecords = computed(() => savedAiClipProposalsForProject(project.value));
 const savedAiClipProposalCount = computed(() => savedAiClipProposalRecords.value.length);
 const selectedAiClipProposalRecords = computed(() => {
@@ -497,6 +548,65 @@ const selectedAiClipProposalRecords = computed(() => {
     (record) => record.transcriptId === transcript.id && record.sourceAssetId === transcript.sourceAssetId,
   );
 });
+const fastAiClipMakerRunRecords = computed(() => getFastModeRuns(project.value));
+const selectedFastAiClipMakerRunRecords = computed(() => {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return [];
+  }
+
+  return fastAiClipMakerRunRecords.value.filter(
+    (run) => run.transcriptId === transcript.id && run.sourceAssetId === transcript.sourceAssetId,
+  );
+});
+const activeFastAiClipMakerRun = computed(() => {
+  const activeRunId = getActiveFastModeRunId(project.value);
+  const matchingRuns = selectedFastAiClipMakerRunRecords.value;
+  return (
+    matchingRuns.find((run) => run.id === activeRunId) ??
+    [...matchingRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ??
+    null
+  );
+});
+const acceptedFastAiClipMakerCandidates = computed(() =>
+  activeFastAiClipMakerRun.value?.candidates.filter((candidate) => candidate.reviewState === 'accepted') ?? [],
+);
+const activeFastAiClipMakerProposal = computed<AiClipValidatedProposal | null>(() => {
+  const run = activeFastAiClipMakerRun.value;
+  if (!run) {
+    return null;
+  }
+
+  const clips = run.candidates.map(toFastAiClipResolvedCandidate);
+  return {
+    proposal: {
+      transcriptId: run.transcriptId,
+      sourceAssetId: run.sourceAssetId,
+      clips: run.candidates.map((candidate) => ({
+        id: candidate.id,
+        title: candidate.title,
+        summary: candidate.summary,
+        reason: candidate.reason,
+        platform: candidate.platform,
+        aspectRatio: candidate.aspectRatio,
+        durationSeconds: candidate.durationSeconds,
+        sourceRanges: candidate.sourceRanges.map((range) => ({
+          approximateStart: range.start,
+          approximateEnd: range.end,
+          reason: range.reason,
+          confidence: range.confidence,
+        })),
+      })),
+      warnings: run.warnings,
+    },
+    clips,
+    warnings: run.warnings ?? [],
+    rawText: '',
+  };
+});
+const fastAiClipMakerCandidateStatuses = computed<Record<string, FastModeCandidateReviewState>>(() =>
+  Object.fromEntries((activeFastAiClipMakerRun.value?.candidates ?? []).map((candidate) => [candidate.id, candidate.reviewState])),
+);
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -530,7 +640,41 @@ const aiClipPreviewCandidate = computed(() => {
   return aiClipProposal.value?.clips.find((candidate) => candidate.id === candidateId) ?? null;
 });
 
+const fastAiClipPreviewCandidateRecord = computed(() => {
+  const candidateId = aiClipPreviewCandidateId.value;
+  const run = activeFastAiClipMakerRun.value;
+  if (!candidateId || !run || aiClipPreviewSource.value !== 'fast-ai-clip-maker') {
+    return null;
+  }
+
+  return run.candidates.find((candidate) => candidate.id === candidateId && candidate.reviewState !== 'deleted') ?? null;
+});
+
+const fastAiClipPreviewProject = computed(() => {
+  const run = activeFastAiClipMakerRun.value;
+  const candidate = fastAiClipPreviewCandidateRecord.value;
+  if (!run || !candidate) {
+    return null;
+  }
+
+  try {
+    return buildFastAiClipCandidateExportProject({
+      run,
+      candidate,
+      output: currentFastAiClipMakerOutputRequest(),
+      generatedAt: new Date(0).toISOString(),
+    }).project;
+  } catch {
+    return null;
+  }
+});
+
 const aiClipPreviewProject = computed(() => {
+  const fastPreviewProject = fastAiClipPreviewProject.value;
+  if (fastPreviewProject) {
+    return fastPreviewProject;
+  }
+
   const candidate = aiClipPreviewCandidate.value;
   const transcript = selectedTranscript.value;
   const asset = selectedTranscriptionAsset.value;
@@ -552,6 +696,11 @@ const aiClipPreviewProject = computed(() => {
 });
 
 const aiClipPreviewDuration = computed(() => (aiClipPreviewProject.value ? computeTimelineDuration(aiClipPreviewProject.value) : 0));
+const aiClipPreviewAspectRatio = computed(() => {
+  const previewProject = aiClipPreviewProject.value;
+  const settings = previewProject?.timeline.settings ?? timeline.value.settings;
+  return settings.width / settings.height;
+});
 const aiClipPreviewLayers = computed(() => {
   const previewProject = aiClipPreviewProject.value;
   if (!previewProject) {
@@ -566,6 +715,14 @@ const aiClipPreviewTotalTimecode = computed(() =>
 );
 const canPlayAiClipPreview = computed(() => aiClipPreviewDuration.value > 0 && aiClipPreviewProject.value !== null);
 const clipsPreviewModeActive = computed(() => aiClipPreviewProject.value !== null);
+const aiClipPreviewCaptions = computed<PreviewCaption[]>(() => {
+  const previewProject = aiClipPreviewProject.value;
+  if (!previewProject) {
+    return [];
+  }
+
+  return captionCuesForProject(previewProject, aiClipPreviewTime.value);
+});
 
 watch(
   () => clipsSectionVisible.value,
@@ -579,9 +736,12 @@ watch(
 );
 
 const activeCaptionCues = computed<PreviewCaption[]>(() => {
-  const time = playheadTime.value;
-  const tracksById = project.value.captionTracks ?? {};
-  const orderedIds = project.value.captionTrackOrder ?? Object.keys(tracksById);
+  return captionCuesForProject(project.value, playheadTime.value);
+});
+
+function captionCuesForProject(sourceProject: EditorProject, time: number): PreviewCaption[] {
+  const tracksById = sourceProject.captionTracks ?? {};
+  const orderedIds = sourceProject.captionTrackOrder ?? Object.keys(tracksById);
   const captions: PreviewCaption[] = [];
 
   for (const trackId of orderedIds) {
@@ -605,7 +765,7 @@ const activeCaptionCues = computed<PreviewCaption[]>(() => {
   }
 
   return captions;
-});
+}
 
 function visualLayersAt(time: number) {
   return visualLayersForProject(project.value, time, 'timeline');
@@ -853,6 +1013,7 @@ function previewAiClipCandidateRange(payload: { candidateId: string; sourceTime?
   stopTransportClock();
   timelineAudio.stop();
   aiClipPreviewCandidateId.value = candidate.id;
+  aiClipPreviewSource.value = 'ai-clip';
   aiClipPreviewTime.value = localAiClipPreviewTimeForSource(candidate, sourceTime);
   updateAiClipPreviewPlaybackState(true);
   projectStatus.value = `Previewing ${candidate.title}`;
@@ -908,6 +1069,7 @@ function stopAiClipPreviewPlayback() {
 function clearAiClipPreview() {
   stopAiClipPreviewPlayback();
   aiClipPreviewCandidateId.value = null;
+  aiClipPreviewSource.value = null;
   aiClipPreviewTime.value = 0;
 }
 
@@ -1287,26 +1449,26 @@ function updateTranscriptionApiKey(apiKey: string) {
   };
 }
 
-async function startTranscription() {
+async function startTranscription(options: StartTranscriptionOptions = {}): Promise<TranscriptDocument | null> {
   if (isTranscribing.value) {
-    return;
+    return null;
   }
 
   const asset = selectedTranscriptionAsset.value;
   if (!asset || asset.kind === 'image') {
     transcriptionError.value = 'Select a video or audio asset.';
-    return;
+    return null;
   }
 
   const file = assetFiles.get(asset.id);
   if (!file) {
     transcriptionError.value = 'The original media blob is not available in this browser session.';
-    return;
+    return null;
   }
 
   if (!transcriptionApiKey.value.trim()) {
     transcriptionError.value = `${selectedTranscriptionProvider.value.capabilities.label} requires an API key.`;
-    return;
+    return null;
   }
 
   transcriptionError.value = null;
@@ -1317,6 +1479,12 @@ async function startTranscription() {
   };
   const jobId = transcriptionProgress.value.jobId;
   const controller = new AbortController();
+  if (options.signal?.aborted) {
+    transcriptionProgress.value = { jobId, phase: 'cancelled', progress: 0 };
+    return null;
+  }
+  const abortTranscription = () => controller.abort();
+  options.signal?.addEventListener('abort', abortTranscription, { once: true });
   transcriptionController.value = controller;
   updatePlaybackState(false);
 
@@ -1369,13 +1537,16 @@ async function startTranscription() {
     transcriptSearchQuery.value = '';
     clearAiEditProposal();
     clearActiveAiClipProposalState();
+    return transcript;
   } catch (error) {
     transcriptionError.value = transcriptionErrorMessage(error);
     transcriptionProgress.value =
       error instanceof TranscriptionError && error.code === 'cancelled'
         ? { jobId: transcriptionProgress.value?.jobId ?? jobId, phase: 'cancelled', progress: transcriptionProgress.value?.progress ?? 0 }
         : { jobId: transcriptionProgress.value?.jobId ?? 'transcription', phase: 'failed', progress: transcriptionProgress.value?.progress ?? 0 };
+    return null;
   } finally {
+    options.signal?.removeEventListener('abort', abortTranscription);
     transcriptionController.value = null;
   }
 }
@@ -1649,6 +1820,212 @@ async function clearAiClipProposal() {
   }
 }
 
+async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest = {}) {
+  if (isFastAiClipMakerRunning.value) {
+    return;
+  }
+
+  const controller = new AbortController();
+  fastAiClipMakerController.value = controller;
+  fastAiClipMakerError.value = null;
+  fastAiClipMakerPhase.value = 'Preparing transcript';
+  updatePlaybackState(false);
+
+  try {
+    const transcript = await ensureCompletedTranscriptForFastAiClipMaker(controller.signal);
+    throwIfAborted(controller.signal);
+    const sourceAsset = project.value.mediaAssets[transcript.sourceAssetId];
+    if (!sourceAsset || sourceAsset.kind === 'image') {
+      throw new Error('Fast AI Clip Maker requires a video or audio source asset.');
+    }
+
+    const prompt = request.prompt?.trim() || aiClipPrompt.value.trim();
+    fastAiClipMakerPhase.value = 'Generating candidates';
+    const proposal = await createChatCompletionsAiClipProposal(
+      {
+        transcript,
+        userPrompt: prompt,
+        settings: {
+          apiKey: aiEditApiKey.value,
+          baseUrl: aiEditBaseUrl.value,
+          model: aiEditModel.value,
+          temperature: normalizedAiEditTemperature.value,
+          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+          jsonMode: aiEditJsonMode.value,
+        },
+      },
+      {
+        signal: controller.signal,
+      },
+    );
+    throwIfAborted(controller.signal);
+
+    fastAiClipMakerPhase.value = 'Saving run';
+    const run = createFastAiClipMakerRunRecordFromProposal({
+      proposal,
+      transcript,
+      sourceAsset,
+      prompt,
+      output: request.output,
+      initialReviewState: request.initialReviewState,
+    });
+    replaceProjectWithFastModeRun(run);
+    await persistCurrentProjectToBrowser('Fast AI Clip Maker run saved');
+    throwIfAborted(controller.signal);
+
+    fastAiClipMakerPhase.value = 'Generating captions';
+    ensureFastAiClipMakerCaptionTrack(transcript, run);
+    await persistCurrentProjectToBrowser('Fast AI Clip Maker captions saved');
+    fastAiClipMakerPhase.value = 'Review';
+    projectStatus.value = `Fast AI Clip Maker generated ${run.candidates.length} candidates`;
+  } catch (error) {
+    fastAiClipMakerError.value =
+      error instanceof DOMException && error.name === 'AbortError'
+        ? 'Fast AI Clip Maker cancelled.'
+        : errorMessage(error);
+    fastAiClipMakerPhase.value = 'Stopped';
+  } finally {
+    if (fastAiClipMakerController.value === controller) {
+      fastAiClipMakerController.value = null;
+    }
+  }
+}
+
+function cancelFastAiClipMakerRun() {
+  fastAiClipMakerController.value?.abort();
+  cancelTranscription();
+}
+
+async function setActiveFastAiClipMakerRun(runId: string | null) {
+  try {
+    engine.replaceProject(setActiveFastModeRunId(project.value, runId));
+    clearAiClipPreview();
+    await persistCurrentProjectToBrowser(runId ? 'Fast AI Clip Maker run selected' : 'Fast AI Clip Maker run cleared');
+  } catch (error) {
+    fastAiClipMakerError.value = errorMessage(error);
+  }
+}
+
+async function clearFastAiClipMakerRun(runId?: string) {
+  const run = resolveFastAiClipMakerRun(runId);
+  if (!run) {
+    return;
+  }
+
+  try {
+    const remainingRuns = fastAiClipMakerRunRecords.value.filter((item) => item.id !== run.id);
+    engine.replaceProject(
+      replaceFastModeRuns(project.value, remainingRuns, {
+        activeRunId: remainingRuns[0]?.id ?? null,
+      }),
+    );
+    clearAiClipPreview();
+    await persistCurrentProjectToBrowser('Fast AI Clip Maker run deleted');
+  } catch (error) {
+    fastAiClipMakerError.value = errorMessage(error);
+  }
+}
+
+async function updateFastAiClipMakerCandidateReviewState(payload: FastAiClipMakerCandidateReviewPayload) {
+  const run = resolveFastAiClipMakerRun(payload.runId);
+  if (!run) {
+    fastAiClipMakerError.value = 'Select a Fast AI Clip Maker run.';
+    return;
+  }
+
+  try {
+    engine.replaceProject(updateFastModeCandidateReviewState(project.value, run.id, payload.candidateId, payload.reviewState));
+    if (payload.reviewState === 'deleted' && aiClipPreviewCandidateId.value === payload.candidateId) {
+      clearAiClipPreview();
+    }
+    await persistCurrentProjectToBrowser(`Fast AI Clip Maker candidate ${payload.reviewState}`);
+  } catch (error) {
+    fastAiClipMakerError.value = errorMessage(error);
+  }
+}
+
+async function acceptFastAiClipMakerCandidate(payload: FastAiClipMakerCandidateRequest) {
+  await updateFastAiClipMakerCandidateReviewState({
+    ...payload,
+    reviewState: 'accepted',
+  });
+}
+
+async function deleteFastAiClipMakerCandidate(payload: FastAiClipMakerCandidateRequest) {
+  await updateFastAiClipMakerCandidateReviewState({
+    ...payload,
+    reviewState: 'deleted',
+  });
+}
+
+async function restoreFastAiClipMakerCandidate(payload: FastAiClipMakerCandidateRequest) {
+  await updateFastAiClipMakerCandidateReviewState({
+    ...payload,
+    reviewState: 'pending',
+  });
+}
+
+function previewFastAiClipMakerCandidate(payload: FastAiClipMakerCandidateRequest & { sourceTime?: number }) {
+  const run = resolveFastAiClipMakerRun(payload.runId);
+  const candidate = run?.candidates.find((item) => item.id === payload.candidateId && item.reviewState !== 'deleted') ?? null;
+  if (!run || !candidate) {
+    fastAiClipMakerError.value = 'Select a Fast AI Clip Maker candidate to preview.';
+    return;
+  }
+
+  updatePlaybackState(false);
+  stopTransportClock();
+  timelineAudio.stop();
+  aiClipPreviewCandidateId.value = candidate.id;
+  aiClipPreviewSource.value = 'fast-ai-clip-maker';
+  aiClipPreviewTime.value = localAiClipPreviewTimeForSource(toFastAiClipResolvedCandidate(candidate), payload.sourceTime ?? candidate.sourceRanges[0]?.start ?? 0);
+  updateAiClipPreviewPlaybackState(true);
+  projectStatus.value = `Previewing ${candidate.title}`;
+}
+
+async function createFastAiClipMakerProject(payload: FastAiClipMakerCandidateRequest) {
+  if (isAiClipCreatingProject.value) {
+    return;
+  }
+
+  const run = resolveFastAiClipMakerRun(payload.runId);
+  const candidate = run?.candidates.find((item) => item.id === payload.candidateId && item.reviewState === 'accepted') ?? null;
+  if (!run || !candidate) {
+    fastAiClipMakerError.value = 'Accept a Fast AI Clip Maker candidate before creating a project.';
+    return;
+  }
+
+  const sourceBlob = assetFiles.get(run.sourceAssetId);
+  if (!sourceBlob) {
+    fastAiClipMakerError.value = 'The original media blob is not available in this browser session.';
+    return;
+  }
+
+  const controller = new AbortController();
+  aiClipCreateProjectController.value = controller;
+  fastAiClipMakerError.value = null;
+
+  try {
+    const result = buildFastAiClipCandidateExportProject({
+      run,
+      candidate,
+      output: currentFastAiClipMakerOutputRequest(),
+      generatedAt: new Date().toISOString(),
+    });
+    if (controller.signal.aborted) {
+      return;
+    }
+
+    const coverImageDataUrl = await generateCoverForProjectSave(result.project);
+    await saveProjectToBrowser(result.project, new Map([[result.sourceAsset.id, sourceBlob]]), { coverImageDataUrl });
+    projectStatus.value = `Created project ${result.project.name}`;
+  } catch (error) {
+    fastAiClipMakerError.value = errorMessage(error);
+  } finally {
+    aiClipCreateProjectController.value = null;
+  }
+}
+
 async function createAiClipProject(candidateId: string) {
   if (isAiClipCreatingProject.value) {
     return;
@@ -1719,6 +2096,34 @@ async function startAllAiClipCandidateExports() {
   if (candidates.length > 0) {
     await exportAiClipCandidates(candidates);
   }
+}
+
+async function exportFastAiClipMakerCandidates(request: FastAiClipMakerExportRequest = {}) {
+  const run = resolveFastAiClipMakerRun(request.runId);
+  if (!run) {
+    aiClipExportError.value = 'Select a Fast AI Clip Maker run before exporting.';
+    return;
+  }
+
+  const candidates =
+    request.candidateId !== undefined
+      ? run.candidates.filter((candidate) =>
+          candidate.id === request.candidateId &&
+          (request.acceptedOnly === false ? candidate.reviewState !== 'deleted' : candidate.reviewState === 'accepted'),
+        )
+      : run.candidates.filter((candidate) =>
+          request.acceptedOnly === false ? candidate.reviewState !== 'deleted' : candidate.reviewState === 'accepted',
+        );
+
+  if (candidates.length === 0) {
+    aiClipExportError.value =
+      request.candidateId !== undefined
+        ? 'Accept the selected Fast AI Clip Maker candidate before exporting.'
+        : 'Accept at least one Fast AI Clip Maker candidate before exporting.';
+    return;
+  }
+
+  await exportFastAiClipCandidateRecords(run, candidates);
 }
 
 async function exportAiClipCandidates(candidates: readonly AiClipResolvedCandidate[]) {
@@ -1798,6 +2203,92 @@ async function exportAiClipCandidates(candidates: readonly AiClipResolvedCandida
     projectStatus.value = `Exported ${candidates.length} AI clip${candidates.length === 1 ? '' : 's'}`;
   } catch (error) {
     aiClipExportError.value = error instanceof DOMException && error.name === 'AbortError' ? 'AI clip export cancelled.' : errorMessage(error);
+    aiClipExportPhase.value = 'Stopped';
+  } finally {
+    aiClipExportController.value = null;
+    aiClipExportCandidateId.value = null;
+  }
+}
+
+async function exportFastAiClipCandidateRecords(run: FastModeRunRecord, candidates: readonly FastModeCandidateRecord[]) {
+  if (isAiClipExporting.value) {
+    return;
+  }
+
+  const transcript = project.value.transcripts[run.transcriptId];
+  const asset = project.value.mediaAssets[run.sourceAssetId];
+  if (!transcript || !asset || asset.kind === 'image') {
+    aiClipExportError.value = 'Select a transcribed video or audio asset before exporting fast clips.';
+    return;
+  }
+  if (transcript.status !== 'completed') {
+    aiClipExportError.value = 'Wait for the selected transcript to finish before exporting fast clips.';
+    return;
+  }
+
+  clearAiClipExportResults();
+  resetAiClipExportProgress();
+  updatePlaybackState(false);
+  timelineAudio.stop();
+  stopTransportClock();
+
+  const controller = new AbortController();
+  aiClipExportController.value = controller;
+  const exportFormat = selectedAiClipExportFormat.value;
+  const generatedAt = new Date().toISOString();
+
+  try {
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      aiClipExportCandidateId.value = candidate.id;
+      aiClipExportPhase.value = `Preparing ${candidate.title}`;
+
+      const exportProject = buildFastAiClipCandidateExportProject({
+        run,
+        candidate,
+        output: currentFastAiClipMakerOutputRequest(),
+        generatedAt,
+      });
+      const exportDimensions = {
+        width: exportProject.project.timeline.settings.width,
+        height: exportProject.project.timeline.settings.height,
+      };
+
+      const result = await exportFormat.exporter.export(exportProject.project, {
+        width: exportDimensions.width,
+        height: exportDimensions.height,
+        fps: aiClipExportSettings.value.fps,
+        bitrate: aiClipExportSettings.value.bitrate,
+        videoBitrate: aiClipExportSettings.value.bitrate,
+        mimeType: exportFormat.mimeType,
+        signal: controller.signal,
+        onProgress: (progress) => updateAiClipExportProgress(progress, index, candidates.length, candidate.title),
+      });
+
+      const url = URL.createObjectURL(result.blob);
+      aiClipExportResults.value = [
+        ...aiClipExportResults.value,
+        {
+          candidateId: candidate.id,
+          title: candidate.title,
+          downloadName: `${exportProject.filenameStem}.${exportFormat.extension}`,
+          url,
+          size: result.blob.size,
+          duration: result.duration,
+          width: result.width,
+          height: result.height,
+          audioIncluded: result.audioIncluded,
+        },
+      ];
+      aiClipExportProgress.value = (index + 1) / candidates.length;
+      aiClipExportPhase.value = `Finished ${index + 1}/${candidates.length}`;
+    }
+
+    aiClipExportProgress.value = 1;
+    aiClipExportPhase.value = 'Ready';
+    projectStatus.value = `Exported ${candidates.length} fast AI clip${candidates.length === 1 ? '' : 's'}`;
+  } catch (error) {
+    aiClipExportError.value = error instanceof DOMException && error.name === 'AbortError' ? 'Fast AI clip export cancelled.' : errorMessage(error);
     aiClipExportPhase.value = 'Stopped';
   } finally {
     aiClipExportController.value = null;
@@ -2056,6 +2547,236 @@ function clearAiClipExportResults() {
   revokeAiClipExportUrls();
   aiClipExportResults.value = [];
   resetAiClipExportProgress();
+}
+
+async function ensureCompletedTranscriptForFastAiClipMaker(signal: AbortSignal): Promise<TranscriptDocument> {
+  const existingTranscript = selectedTranscript.value;
+  if (existingTranscript?.status === 'completed') {
+    return existingTranscript;
+  }
+
+  if (isTranscribing.value) {
+    throw new Error('Wait for the current transcription to finish before starting Fast AI Clip Maker.');
+  }
+
+  const transcript = await startTranscription({ signal });
+  throwIfAborted(signal);
+  if (transcript?.status === 'completed') {
+    return transcript;
+  }
+
+  throw new Error(transcriptionError.value ?? 'Fast AI Clip Maker needs a completed transcript.');
+}
+
+function createFastAiClipMakerRunRecordFromProposal(input: {
+  readonly proposal: AiClipValidatedProposal;
+  readonly transcript: TranscriptDocument;
+  readonly sourceAsset: MediaAsset;
+  readonly prompt: string;
+  readonly output?: FastModeOutputRequest;
+  readonly initialReviewState?: FastModeCandidateReviewState;
+}) {
+  const createdAt = new Date().toISOString();
+  const output = input.output ?? currentFastAiClipMakerOutputRequest();
+  const candidates = input.proposal.clips.map((candidate) =>
+    createFastModeCandidateRecord(candidate, {
+      sourceAsset: input.sourceAsset,
+      output,
+      reviewState: input.initialReviewState ?? 'pending',
+      createdAt,
+      updatedAt: createdAt,
+    }),
+  );
+
+  return createFastModeRunRecord({
+    transcriptId: input.transcript.id,
+    sourceAssetId: input.transcript.sourceAssetId,
+    sourceAssetName: input.transcript.sourceAssetName,
+    prompt: input.prompt,
+    provider: 'chat-completions',
+    model: aiEditModel.value.trim(),
+    baseUrl: aiEditBaseUrl.value.trim(),
+    temperature: normalizedAiEditTemperature.value,
+    maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    jsonMode: aiEditJsonMode.value,
+    output,
+    candidates,
+    warnings: input.proposal.warnings,
+    createdAt,
+    updatedAt: createdAt,
+  });
+}
+
+function replaceProjectWithFastModeRun(run: FastModeRunRecord) {
+  engine.replaceProject(
+    upsertFastModeRun(project.value, run, {
+      setActive: true,
+      updatedAt: run.updatedAt,
+    }),
+  );
+}
+
+function ensureFastAiClipMakerCaptionTrack(transcript: TranscriptDocument, run: FastModeRunRecord) {
+  const existingTrack = selectedCaptionTrack.value;
+  if (existingTrack?.source?.transcriptId === transcript.id && existingTrack.source.sourceAssetId === transcript.sourceAssetId) {
+    return existingTrack;
+  }
+
+  return engine.generateCaptionTrackFromTranscript({
+    transcriptId: transcript.id,
+    name: `${transcript.sourceAssetName} Captions`,
+    metadata: {
+      source: 'fast-ai-clip-maker',
+      fastModeRunId: run.id,
+    },
+  });
+}
+
+function resolveFastAiClipMakerRun(runId?: string) {
+  if (runId) {
+    return fastAiClipMakerRunRecords.value.find((run) => run.id === runId) ?? null;
+  }
+
+  return activeFastAiClipMakerRun.value;
+}
+
+function buildFastAiClipCandidateExportProject(input: {
+  readonly run: FastModeRunRecord;
+  readonly candidate: FastModeCandidateRecord;
+  readonly output?: FastModeOutputRequest;
+  readonly generatedAt: string;
+}) {
+  const candidate = toFastAiClipResolvedCandidate(input.candidate);
+  const output = fastAiClipOutputForCandidate(input.run, input.candidate, input.output);
+  const result = buildAiClipExportProject({
+    project: project.value,
+    source: input.run.sourceAssetId,
+    transcriptId: input.run.transcriptId,
+    candidate,
+    output: {
+      ...output,
+      cropMode: 'center-crop',
+    },
+    captions: {
+      include: true,
+      trackName: `${input.candidate.title} Captions`,
+    },
+    generatedAt: input.generatedAt,
+  });
+    const projectWithFastSettings: EditorProject = {
+      ...result.project,
+      name: input.candidate.title.trim() || result.project.name,
+      metadata: standaloneFastAiClipProjectMetadata(result.project.metadata, input.run.id, input.candidate.id),
+    timeline: {
+      ...result.project.timeline,
+      settings: {
+        ...result.project.timeline.settings,
+        width: output.width,
+        height: output.height,
+      },
+      tracks: result.project.timeline.tracks.map((track) =>
+        track.kind === 'video'
+          ? {
+              ...track,
+              clips: track.clips.map((clip) => ({
+                ...clip,
+                metadata: {
+                  ...(clip.metadata ?? {}),
+                  fastModeRunId: input.run.id,
+                  fastModeCandidateId: input.candidate.id,
+                  fastModeReviewState: input.candidate.reviewState,
+                },
+              })),
+            }
+          : track,
+      ),
+    },
+  };
+
+  return {
+    ...result,
+    project: projectWithFastSettings,
+  };
+}
+
+function standaloneFastAiClipProjectMetadata(
+  sourceMetadata: Readonly<Record<string, unknown>> | undefined,
+  runId: string,
+  candidateId: string,
+): Readonly<Record<string, unknown>> {
+  const metadata: Record<string, unknown> = { ...(sourceMetadata ?? {}) };
+  delete metadata[FAST_MODE_RUNS_METADATA_KEY];
+  delete metadata[FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY];
+
+  return {
+    ...metadata,
+    fastModeRunId: runId,
+    fastModeCandidateId: candidateId,
+    fastModeSource: 'fast-ai-clip-maker',
+  };
+}
+
+function fastAiClipOutputForCandidate(
+  run: FastModeRunRecord,
+  candidate: FastModeCandidateRecord,
+  override?: FastModeOutputRequest,
+): Required<Pick<FastModeOutputRequest, 'width' | 'height' | 'aspectRatio'>> {
+  if (override?.width !== undefined || override?.height !== undefined || override?.aspectRatio !== undefined) {
+    const width = positiveIntegerOrFallback(override.width, FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH);
+    const height = positiveIntegerOrFallback(override.height, FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT);
+    return {
+      width,
+      height,
+      aspectRatio: override.aspectRatio ?? `${width}:${height}`,
+    };
+  }
+
+  return {
+    width: positiveIntegerOrFallback(candidate.verticalCrop.outputWidth, run.output?.width ?? FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH),
+    height: positiveIntegerOrFallback(candidate.verticalCrop.outputHeight, run.output?.height ?? FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT),
+    aspectRatio: candidate.verticalCrop.aspectRatioLabel ?? run.output?.aspectRatioLabel ?? `${candidate.verticalCrop.outputWidth}:${candidate.verticalCrop.outputHeight}`,
+  };
+}
+
+function toFastAiClipResolvedCandidate(candidate: FastModeCandidateRecord): AiClipResolvedCandidate {
+  return {
+    id: candidate.id,
+    title: candidate.title,
+    summary: candidate.summary,
+    reason: candidate.reason,
+    transcriptId: candidate.transcriptId,
+    sourceAssetId: candidate.sourceAssetId,
+    platform: candidate.platform,
+    aspectRatio: candidate.aspectRatio,
+    durationSeconds: candidate.durationSeconds,
+    resolvedDuration: candidate.resolvedDuration,
+    sourceRanges: candidate.sourceRanges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      label: range.label,
+      reason: range.reason,
+      confidence: range.confidence,
+    })),
+  };
+}
+
+function currentFastAiClipMakerOutputRequest(): FastModeOutputRequest {
+  const output = selectedAiClipExportSize.value;
+  return {
+    width: output.width,
+    height: output.height,
+    aspectRatio: `${output.width}:${output.height}`,
+  };
+}
+
+function positiveIntegerOrFallback(value: number | undefined, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback;
+}
+
+function throwIfAborted(signal: AbortSignal) {
+  if (signal.aborted) {
+    throw new DOMException('Operation cancelled.', 'AbortError');
+  }
 }
 
 async function persistAiClipProposal(proposal: AiClipValidatedProposal) {
@@ -2709,6 +3430,31 @@ function workspacePanelStyle(panel: WorkspacePanelState): CSSProperties {
   };
 }
 
+defineExpose({
+  fastAiClipMaker: {
+    runs: fastAiClipMakerRunRecords,
+    selectedRuns: selectedFastAiClipMakerRunRecords,
+    activeRun: activeFastAiClipMakerRun,
+    activeProposal: activeFastAiClipMakerProposal,
+    candidateStatuses: fastAiClipMakerCandidateStatuses,
+    acceptedCandidates: acceptedFastAiClipMakerCandidates,
+    isRunning: isFastAiClipMakerRunning,
+    phase: fastAiClipMakerPhase,
+    error: fastAiClipMakerError,
+    start: startFastAiClipMakerRun,
+    cancel: cancelFastAiClipMakerRun,
+    setActiveRun: setActiveFastAiClipMakerRun,
+    clearRun: clearFastAiClipMakerRun,
+    updateCandidateReviewState: updateFastAiClipMakerCandidateReviewState,
+    acceptCandidate: acceptFastAiClipMakerCandidate,
+    deleteCandidate: deleteFastAiClipMakerCandidate,
+    restoreCandidate: restoreFastAiClipMakerCandidate,
+    previewCandidate: previewFastAiClipMakerCandidate,
+    createProject: createFastAiClipMakerProject,
+    exportCandidates: exportFastAiClipMakerCandidates,
+  },
+});
+
 watch(
   () => route.params.id,
   (nextProjectId, previousProjectId) => {
@@ -2738,6 +3484,7 @@ onBeforeUnmount(() => {
   cancelTranscription();
   cancelAiEditProposal();
   cancelAiClipProposal();
+  cancelFastAiClipMakerRun();
   cancelAiClipExport();
   revokeExportUrl();
   revokeAiClipExportUrls();
@@ -2816,7 +3563,8 @@ onBeforeUnmount(() => {
             <PreviewMonitor
               v-else-if="panel.id === 'preview'"
               :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
-              :active-captions="clipsPreviewModeActive ? [] : activeCaptionCues"
+              :active-captions="clipsPreviewModeActive ? aiClipPreviewCaptions : activeCaptionCues"
+              :aspect-ratio="clipsPreviewModeActive ? aiClipPreviewAspectRatio : timeline.settings.width / timeline.settings.height"
               :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
               :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
               :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
@@ -2952,6 +3700,63 @@ onBeforeUnmount(() => {
               @cancel-ai-clip-export="cancelAiClipExport"
               @clear-ai-clip-export-results="clearAiClipExportResults"
               @request-transcription="revealWorkspaceSection('transcription')"
+              @seek="seekTranscriptSource"
+            />
+
+            <FastAiClipMakerPanel
+              v-else-if="panel.id === 'fast-ai-clip-maker'"
+              :asset="selectedTranscriptionAsset"
+              :transcript="selectedTranscript"
+              :is-transcribing="isTranscribing"
+              :transcription-progress="transcriptionProgress?.progress ?? null"
+              :transcription-phase="transcriptionProgress?.phase ?? null"
+              :ai-edit-base-url="aiEditBaseUrl"
+              :ai-edit-model="aiEditModel"
+              :ai-edit-api-key="aiEditApiKey"
+              :ai-clip-prompt="aiClipPrompt"
+              :ai-edit-temperature="normalizedAiEditTemperature"
+              :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+              :ai-edit-json-mode="aiEditJsonMode"
+              :ai-clip-proposal="activeFastAiClipMakerProposal"
+              :candidate-statuses="fastAiClipMakerCandidateStatuses"
+              :is-ai-clipping="isFastAiClipMakerRunning"
+              :ai-clip-error="fastAiClipMakerError"
+              :export-settings="aiClipExportSettings"
+              :export-format-options="EXPORT_FORMAT_OPTIONS"
+              :export-size-options="EXPORT_SIZE_OPTIONS"
+              :export-quality-options="EXPORT_QUALITY_OPTIONS"
+              :export-fps-options="EXPORT_FPS_OPTIONS"
+              :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
+              :export-resolved-width="selectedAiClipExportSize.width"
+              :export-resolved-height="selectedAiClipExportSize.height"
+              :is-exporting="isAiClipExporting"
+              :export-progress="aiClipExportProgress"
+              :export-phase="aiClipExportPhase"
+              :export-error="aiClipExportError"
+              :export-results="aiClipExportResults"
+              :export-candidate-id="aiClipExportCandidateId"
+              :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
+              @update:ai-edit-base-url="aiEditBaseUrl = $event"
+              @update:ai-edit-model="aiEditModel = $event"
+              @update:ai-edit-api-key="aiEditApiKey = $event"
+              @update:ai-clip-prompt="aiClipPrompt = $event"
+              @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+              @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+              @update:ai-edit-json-mode="aiEditJsonMode = $event"
+              @update:export-settings="updateAiClipExportSettings"
+              @request-transcription="revealWorkspaceSection('transcription')"
+              @start-ai-clip="startFastAiClipMakerRun"
+              @cancel-ai-clip="cancelFastAiClipMakerRun"
+              @clear-ai-clip-proposal="clearFastAiClipMakerRun()"
+              @preview-ai-clip-candidate="previewFastAiClipMakerCandidate({ candidateId: $event.candidateId, sourceTime: $event.start })"
+              @accept-ai-clip-candidate="acceptFastAiClipMakerCandidate({ candidateId: $event })"
+              @delete-ai-clip-candidate="deleteFastAiClipMakerCandidate({ candidateId: $event })"
+              @restore-ai-clip-candidate="restoreFastAiClipMakerCandidate({ candidateId: $event })"
+              @create-ai-clip-project="createFastAiClipMakerProject({ candidateId: $event })"
+              @export-ai-clip-candidate="exportFastAiClipMakerCandidates({ candidateId: $event })"
+              @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
+              @cancel-ai-clip-export="cancelAiClipExport"
+              @clear-ai-clip-export-results="clearAiClipExportResults"
               @seek="seekTranscriptSource"
             />
 

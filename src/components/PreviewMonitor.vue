@@ -15,6 +15,7 @@ interface PreviewLayer {
 const props = defineProps<{
   layers: PreviewLayer[];
   activeCaptions: PreviewCaption[];
+  aspectRatio?: number;
   currentTimecode: string;
   totalTimecode: string;
   isPlaying: boolean;
@@ -32,6 +33,9 @@ const lastLayerSourceSeconds = new Map<string, number>();
 const ready = ref(false);
 const topLayerId = computed(() => props.layers[props.layers.length - 1]?.mediaElementId ?? null);
 const showImportPrompt = computed(() => props.layers.length === 0 && !props.canPlay);
+const frameStyle = computed(() => ({
+  aspectRatio: Number.isFinite(props.aspectRatio) && props.aspectRatio && props.aspectRatio > 0 ? String(props.aspectRatio) : '16 / 9',
+}));
 const PAUSED_SYNC_TOLERANCE_SECONDS = 0.03;
 const PLAYING_SYNC_TOLERANCE_SECONDS = 0.35;
 const PLAYING_SOURCE_JUMP_SYNC_SECONDS = 0.08;
@@ -278,7 +282,7 @@ function onTimeUpdate(event: Event) {
 <template>
   <section class="panel preview-panel">
     <div class="monitor-stage">
-      <div class="video-frame">
+      <div class="video-frame" :style="frameStyle">
         <div v-for="layer in layers" :key="layer.mediaElementId" class="preview-layer" :style="layerTransformStyle(layer)">
           <video
             v-if="layer.asset.kind === 'video'"

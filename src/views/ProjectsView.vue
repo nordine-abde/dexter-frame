@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Bot, Captions, Clapperboard, FolderOpen, Plus, RefreshCw, Scissors, Trash2 } from '@lucide/vue';
+import { Bot, Captions, Clapperboard, FolderOpen, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from '@lucide/vue';
 import { useRouter } from 'vue-router';
 
 import {
@@ -55,6 +55,12 @@ const workspaceTypeOptions: readonly WorkspaceTypeOption[] = [
     label: 'Clipping',
     summary: 'Start in clips for short-form candidate generation.',
     icon: Scissors,
+  },
+  {
+    id: 'fast ai clip maker',
+    label: 'Fast AI Clip Maker',
+    summary: 'Guided vertical clip generation, review, and export.',
+    icon: Sparkles,
   },
 ];
 
