@@ -405,7 +405,13 @@ button:disabled {
   display: grid;
   aspect-ratio: 16 / 9;
   place-items: center;
+  overflow: hidden;
   border-bottom: 1px solid #2e2e2e;
+  background: #121212;
+}
+
+.project-card-cover.placeholder,
+.project-list-cover.placeholder {
   background:
     linear-gradient(135deg, rgba(189, 194, 255, 0.16), transparent 42%),
     #171717;
@@ -414,6 +420,13 @@ button:disabled {
   font-weight: 800;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+}
+
+.project-card-cover img,
+.project-list-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .project-card-body {
@@ -492,13 +505,26 @@ button:disabled {
 
 .project-list-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px 16px;
   border: 1px solid #2e2e2e;
   border-radius: 4px;
   background: #201f1f;
   padding: 12px;
+}
+
+.project-list-cover {
+  display: grid;
+  width: 84px;
+  aspect-ratio: 16 / 9;
+  grid-column: 1 / 2;
+  grid-row: 1 / span 2;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #2e2e2e;
+  border-radius: 4px;
+  background: #121212;
 }
 
 .project-list-item:hover,
@@ -532,13 +558,16 @@ button:disabled {
 
 .project-list-meta {
   display: flex;
-  grid-column: 1 / 2;
   gap: 14px;
+}
+
+.project-list-item > .project-list-meta {
+  grid-column: 2 / 3;
 }
 
 .project-list-actions {
   display: flex;
-  grid-column: 2 / 3;
+  grid-column: 3 / 4;
   grid-row: 1 / span 2;
   align-items: center;
   gap: 8px;
@@ -2316,6 +2345,11 @@ button:disabled {
 
   .project-list-item {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .project-list-cover {
+    grid-column: auto;
+    grid-row: auto;
   }
 
   .project-list-meta,

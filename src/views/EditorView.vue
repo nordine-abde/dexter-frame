@@ -54,6 +54,7 @@ import {
 import { mediaRecorderWebMDraftExporter } from '../export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from '../export/types';
 import { webCodecsMp4Exporter } from '../export/webcodecs-mp4-exporter';
+import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
   deleteProjectFromBrowser,
@@ -975,7 +976,8 @@ async function saveProject() {
 
 async function persistCurrentProjectToBrowser(status: string) {
   try {
-    await saveProjectToBrowser(project.value, assetFiles);
+    const coverImageDataUrl = await generateCoverForProjectSave(project.value);
+    await saveProjectToBrowser(project.value, assetFiles, { coverImageDataUrl });
     markProjectClean(status);
     await refreshSavedProjects();
   } catch (error) {
@@ -1644,13 +1646,27 @@ async function createAiClipProject(candidateId: string) {
       return;
     }
 
-    await saveProjectToBrowser(result.project, new Map([[result.sourceAsset.id, sourceBlob]]));
+    const coverImageDataUrl = await generateCoverForProjectSave(result.project);
+    await saveProjectToBrowser(result.project, new Map([[result.sourceAsset.id, sourceBlob]]), { coverImageDataUrl });
     projectStatus.value = `Created project ${result.project.name}`;
     await refreshSavedProjects();
   } catch (error) {
     aiClipError.value = errorMessage(error);
   } finally {
     aiClipCreateProjectController.value = null;
+  }
+}
+
+async function generateCoverForProjectSave(sourceProject: EditorProject) {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 3500);
+
+  try {
+    return await generateProjectCoverDataUrl(sourceProject, { signal: controller.signal });
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 

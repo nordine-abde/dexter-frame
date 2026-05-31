@@ -189,8 +189,9 @@ function errorMessage(value: unknown) {
 
       <div v-else class="projects-grid">
         <article v-for="savedProject in projects" :key="savedProject.id" class="project-card">
-          <div class="project-card-cover" aria-hidden="true">
-            <span>Cover</span>
+          <div class="project-card-cover" :class="{ placeholder: !savedProject.coverImageDataUrl }" aria-hidden="true">
+            <img v-if="savedProject.coverImageDataUrl" :src="savedProject.coverImageDataUrl" alt="" loading="lazy" />
+            <span v-else>Cover</span>
           </div>
 
           <div class="project-card-body">

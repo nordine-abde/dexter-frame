@@ -60,6 +60,11 @@ function formatProjectStats(project: SavedProjectSummary) {
         class="project-list-item"
         :class="{ active: savedProject.projectId === activeProjectId }"
       >
+        <div class="project-list-cover" :class="{ placeholder: !savedProject.coverImageDataUrl }" aria-hidden="true">
+          <img v-if="savedProject.coverImageDataUrl" :src="savedProject.coverImageDataUrl" alt="" loading="lazy" />
+          <span v-else>Cover</span>
+        </div>
+
         <div class="project-list-main">
           <strong>{{ savedProject.name }}</strong>
           <span>{{ formatUpdatedAt(savedProject.updatedAt) }}</span>

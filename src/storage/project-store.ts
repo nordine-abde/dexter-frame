@@ -22,6 +22,7 @@ export interface PersistedProjectRecord {
   readonly id: string;
   readonly project: EditorProject;
   readonly updatedAt: string;
+  readonly coverImageDataUrl?: string;
 }
 
 export interface LoadedProject {
@@ -37,10 +38,15 @@ export interface SavedProjectSummary {
   readonly name: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly coverImageDataUrl?: string;
   readonly assetCount: number;
   readonly clipCount: number;
   readonly transcriptCount: number;
   readonly duration: number;
+}
+
+export interface SaveProjectToBrowserOptions {
+  readonly coverImageDataUrl?: string | null;
 }
 
 interface LegacyPersistedAssetBlob {
@@ -51,16 +57,23 @@ interface LegacyPersistedAssetBlob {
   readonly updatedAt: string;
 }
 
-export async function saveProjectToBrowser(project: EditorProject, files: ReadonlyMap<string, File | Blob>) {
+export async function saveProjectToBrowser(
+  project: EditorProject,
+  files: ReadonlyMap<string, File | Blob>,
+  options: SaveProjectToBrowserOptions = {},
+) {
   const db = await openProjectDatabase();
   const transaction = db.transaction([PROJECT_STORE, PROJECT_ASSET_STORE], 'readwrite');
   const done = transactionDone(transaction);
   const updatedAt = new Date().toISOString();
+  const existingProjectRecord = await get<PersistedProjectRecord>(transaction.objectStore(PROJECT_STORE), project.id);
 
   await put(transaction.objectStore(PROJECT_STORE), {
     id: project.id,
     project: serializeProjectForStorage(project),
     updatedAt,
+    coverImageDataUrl:
+      options.coverImageDataUrl === undefined ? existingProjectRecord?.coverImageDataUrl : options.coverImageDataUrl ?? undefined,
   } satisfies PersistedProjectRecord);
 
   const assetStore = transaction.objectStore(PROJECT_ASSET_STORE);
@@ -177,6 +190,7 @@ export async function duplicateProjectInBrowser(projectId: ProjectId): Promise<P
     id: duplicatedProjectId,
     project: serializeProjectForStorage(duplicatedProject),
     updatedAt: now,
+    coverImageDataUrl: projectRecord.coverImageDataUrl,
   } satisfies PersistedProjectRecord);
 
   const assetStore = writeTransaction.objectStore(PROJECT_ASSET_STORE);
@@ -359,6 +373,7 @@ function summarizeProjectRecord(record: PersistedProjectRecord): SavedProjectSum
     name: project.name,
     createdAt: project.createdAt,
     updatedAt: record.updatedAt || project.updatedAt,
+    coverImageDataUrl: record.coverImageDataUrl,
     assetCount: project.mediaAssetOrder.length,
     clipCount: countTimelineClips(project),
     transcriptCount: project.transcriptOrder.length,

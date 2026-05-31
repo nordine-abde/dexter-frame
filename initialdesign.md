@@ -245,8 +245,9 @@ integrations should not require an application backend.
   generated AI clip proposals. API keys remain session-only state and must not
   be persisted.
 - A dedicated Projects workspace should expose saved browser projects with
-  updated time, asset count, clip count, transcript count, duration, and direct
-  actions to open, duplicate, delete, and refresh local project records.
+  updated time, asset count, clip count, transcript count, duration, generated
+  cover thumbnails when available, and direct actions to open, duplicate,
+  delete, and refresh local project records.
 - The app should track unsaved project changes explicitly. If the user attempts
   to close or reload the browser tab with unsaved changes, use the browser's
   default `beforeunload` confirmation rather than a custom modal.
