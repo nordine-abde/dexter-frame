@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { CircleHelp, Clapperboard, FileText, Folder, Scissors, Settings } from '@lucide/vue';
+import { CircleHelp, Clapperboard, FileText, Scissors, Settings } from '@lucide/vue';
 
 type WorkspaceId = 'projects' | 'editor' | 'transcription' | 'clips';
+type NavWorkspaceId = Exclude<WorkspaceId, 'projects'>;
 
 defineProps<{
   activeWorkspace: WorkspaceId;
 }>();
 
 const emit = defineEmits<{
-  workspaceChange: [workspace: WorkspaceId];
+  workspaceChange: [workspace: NavWorkspaceId];
 }>();
 
-const navItems: readonly { id: WorkspaceId; label: string; title: string; icon: typeof Clapperboard }[] = [
-  { id: 'projects', label: 'Projects', title: 'Projects', icon: Folder },
+const navItems: readonly { id: NavWorkspaceId; label: string; title: string; icon: typeof Clapperboard }[] = [
   { id: 'editor', label: 'Editor', title: 'Editor', icon: Clapperboard },
   { id: 'transcription', label: 'Transcription', title: 'Transcription', icon: FileText },
   { id: 'clips', label: 'Clips', title: 'Clips', icon: Scissors },
