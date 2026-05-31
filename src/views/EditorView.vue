@@ -34,7 +34,11 @@ import {
 import {
   type CaptionTrack,
   computeTimelineDuration,
+  createDefaultEditorProject,
   type CaptionTrackId,
+  DEFAULT_AUDIO_PRIMARY_TRACK_ID,
+  DEFAULT_VIDEO_OVERLAY_TRACK_ID,
+  DEFAULT_VIDEO_PRIMARY_TRACK_ID,
   EditorEngine,
   type EditorProject,
   type EditorOperationName,
@@ -42,6 +46,7 @@ import {
   findActiveClips,
   type MediaAsset,
   type ProjectId,
+  type ProjectWorkspaceType,
   type TimelineClip,
   type TimelineTrack,
   type TranscriptSelectionRange,
@@ -82,9 +87,9 @@ import { formatTimecode, framesToSeconds, secondsToFrames } from '../utils/timec
 const FPS = 30;
 const MIN_INTERACTIVE_CLIP_SECONDS = 0.5;
 const PREVIEW_BOUNDARY_BRIDGE_SECONDS = 1 / FPS;
-const VIDEO_OVERLAY_TRACK_ID = 'track-video-2';
-const VIDEO_PRIMARY_TRACK_ID = 'track-video-1';
-const AUDIO_PRIMARY_TRACK_ID = 'track-audio-1';
+const VIDEO_OVERLAY_TRACK_ID = DEFAULT_VIDEO_OVERLAY_TRACK_ID;
+const VIDEO_PRIMARY_TRACK_ID = DEFAULT_VIDEO_PRIMARY_TRACK_ID;
+const AUDIO_PRIMARY_TRACK_ID = DEFAULT_AUDIO_PRIMARY_TRACK_ID;
 const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
 const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
 const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
@@ -245,14 +250,7 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'clip:mute',
 ]);
 
-const engine = EditorEngine.create({
-  name: 'Untitled Project',
-  settings: { fps: FPS, width: 1920, height: 1080 },
-});
-
-engine.addTrack({ id: VIDEO_OVERLAY_TRACK_ID, kind: 'video', name: 'V2' });
-engine.addTrack({ id: VIDEO_PRIMARY_TRACK_ID, kind: 'video', name: 'V1' });
-engine.addTrack({ id: AUDIO_PRIMARY_TRACK_ID, kind: 'audio', name: 'A1' });
+const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Project' }));
 
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
 const playheadTime = ref(snapshot.value.playheadTime);
@@ -1032,6 +1030,7 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
       ...loadedProject.project,
       mediaAssets,
     });
+    activeWorkspace.value = workspaceForProject(loadedProject.project);
     resetTranscriptEditPreview();
     clearAiEditProposal();
     clearActiveAiClipProposalState();
@@ -1047,6 +1046,28 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
 function routeProjectId(): ProjectId | undefined {
   const id = route.params.id;
   return typeof id === 'string' && id.trim() ? id : undefined;
+}
+
+function workspaceForProject(sourceProject: EditorProject): WorkspaceId {
+  const workspaceType = sourceProject.metadata?.workspaceType;
+  if (!isProjectWorkspaceType(workspaceType)) {
+    return 'editor';
+  }
+
+  switch (workspaceType) {
+    case 'ai editing':
+    case 'captions':
+      return 'transcription';
+    case 'clipping':
+      return 'clips';
+    case 'editing':
+    default:
+      return 'editor';
+  }
+}
+
+function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
+  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping';
 }
 
 async function refreshSavedProjects() {

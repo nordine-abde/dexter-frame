@@ -292,6 +292,92 @@ button:disabled {
   padding: 24px;
 }
 
+.projects-new-action,
+.workspace-type-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.new-project-panel {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 24px;
+  border: 1px solid #2e2e2e;
+  border-radius: 6px;
+  background: #201f1f;
+  padding: 18px;
+}
+
+.new-project-heading {
+  display: grid;
+  gap: 4px;
+}
+
+.new-project-heading span {
+  color: #c5c5d9;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.new-project-heading h2 {
+  margin: 0;
+  color: #e5e2e1;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.workspace-type-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.workspace-type-card {
+  min-width: 0;
+  min-height: 150px;
+  flex-direction: column;
+  align-items: flex-start;
+  border: 1px solid #444656;
+  border-radius: 6px;
+  background: #171717;
+  color: #e5e2e1;
+  padding: 14px;
+  text-align: left;
+}
+
+.workspace-type-card:hover {
+  border-color: #bdc2ff;
+  background: #242426;
+}
+
+.workspace-type-card svg {
+  color: #bdc2ff;
+}
+
+.workspace-type-card strong {
+  color: #f1eeee;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.workspace-type-card span {
+  color: #c5c5d9;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.workspace-type-card small {
+  margin-top: auto;
+  color: #bdc2ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 .projects-empty {
   min-height: min(360px, calc(100vh - 160px));
 }
@@ -2165,6 +2251,10 @@ button:disabled {
     display: none;
   }
 
+  .workspace-type-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .media-pool {
     width: 190px;
     flex-basis: 190px;
@@ -2201,6 +2291,24 @@ button:disabled {
 }
 
 @media (max-width: 820px) {
+  .projects-header {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 14px;
+  }
+
+  .projects-title {
+    flex-basis: calc(100% - 52px);
+  }
+
+  .projects-content {
+    padding: 14px;
+  }
+
+  .workspace-type-grid {
+    grid-template-columns: 1fr;
+  }
+
   .workspace-top {
     display: grid;
     grid-template-columns: 1fr;

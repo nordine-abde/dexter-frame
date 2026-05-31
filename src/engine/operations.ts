@@ -117,6 +117,7 @@ export function createProject(input: CreateProjectInput = {}): EditorProject {
   return {
     id: input.id ?? createEngineId("project"),
     name: normalizeName(input.name, "Untitled Project"),
+    ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
     mediaAssets: {},
     mediaAssetOrder: [],
     transcripts: {},

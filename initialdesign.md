@@ -17,6 +17,10 @@ integrations should not require an application backend.
   implementation target is the core editor workspace: media import, preview,
   timeline editing, clip transforms, and a responsive pro-tool UI.
 - Include AI-powered features as first-class workflows, not as unrelated add-ons.
+- New browser-saved projects start from a workspace type preset: editing, AI
+  editing, captions, or clipping. The selected type is stored in project
+  metadata and currently maps to the editor, transcription, or clips workspace
+  until richer layout presets are introduced.
 - Put transcription and transcript-driven tools in their own left-navigation
   workspace section instead of embedding them inside the default editor layout.
   The editor workspace should stay focused on manual video editing, while the

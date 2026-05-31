@@ -167,6 +167,7 @@ export interface CreateProjectInput {
   readonly id?: ProjectId;
   readonly name?: string;
   readonly settings?: Partial<TimelineSettings>;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface AddMediaAssetInput {

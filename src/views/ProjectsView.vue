@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { FolderOpen, RefreshCw, Trash2 } from '@lucide/vue';
+import { computed, onMounted, ref } from 'vue';
+import { Bot, Captions, Clapperboard, FolderOpen, Plus, RefreshCw, Scissors, Trash2 } from '@lucide/vue';
 import { useRouter } from 'vue-router';
 
-import type { ProjectId } from '../engine';
+import {
+  createDefaultEditorProject,
+  type ProjectId,
+  type ProjectWorkspaceType,
+} from '../engine';
 import {
   deleteProjectFromBrowser,
   listProjectsFromBrowser,
+  saveProjectToBrowser,
   type SavedProjectSummary,
 } from '../storage/project-store';
 import { formatDuration } from '../utils/timecode';
@@ -14,7 +19,44 @@ import { formatDuration } from '../utils/timecode';
 const router = useRouter();
 const projects = ref<SavedProjectSummary[]>([]);
 const loading = ref(false);
+const creatingType = ref<ProjectWorkspaceType | null>(null);
+const showNewProject = ref(false);
 const error = ref<string | null>(null);
+const busy = computed(() => loading.value || creatingType.value !== null);
+
+interface WorkspaceTypeOption {
+  readonly id: ProjectWorkspaceType;
+  readonly label: string;
+  readonly summary: string;
+  readonly icon: typeof Clapperboard;
+}
+
+const workspaceTypeOptions: readonly WorkspaceTypeOption[] = [
+  {
+    id: 'editing',
+    label: 'Editing',
+    summary: 'Manual cutting, timeline assembly, preview, and export.',
+    icon: Clapperboard,
+  },
+  {
+    id: 'ai editing',
+    label: 'AI Editing',
+    summary: 'Start in transcript tools for prompt-assisted rough cuts.',
+    icon: Bot,
+  },
+  {
+    id: 'captions',
+    label: 'Captions',
+    summary: 'Start in transcription for captions and subtitle export.',
+    icon: Captions,
+  },
+  {
+    id: 'clipping',
+    label: 'Clipping',
+    summary: 'Start in clips for short-form candidate generation.',
+    icon: Scissors,
+  },
+];
 
 onMounted(() => {
   void refreshProjects();
@@ -34,6 +76,25 @@ async function refreshProjects() {
 
 async function openProject(projectId: ProjectId) {
   await router.push({ name: 'project', params: { id: projectId } });
+}
+
+async function createProject(workspaceType: ProjectWorkspaceType) {
+  const option = workspaceTypeOptions.find((item) => item.id === workspaceType);
+  creatingType.value = workspaceType;
+  error.value = null;
+
+  try {
+    const project = createDefaultEditorProject({
+      name: option ? `${option.label} Project` : 'Untitled Project',
+      workspaceType,
+    });
+    await saveProjectToBrowser(project, new Map<string, File | Blob>());
+    await router.push({ name: 'project', params: { id: project.id } });
+  } catch (createError) {
+    error.value = errorMessage(createError);
+  } finally {
+    creatingType.value = null;
+  }
 }
 
 async function deleteProject(projectId: ProjectId) {
@@ -84,7 +145,11 @@ function errorMessage(value: unknown) {
         <span>Dexter Frame</span>
         <h1>Projects</h1>
       </div>
-      <button class="secondary-action compact" type="button" :disabled="loading" @click="refreshProjects()">
+      <button class="primary-action projects-new-action" type="button" :disabled="busy" @click="showNewProject = !showNewProject">
+        <Plus :size="15" />
+        <span>New Project</span>
+      </button>
+      <button class="secondary-action compact" type="button" :disabled="busy" @click="refreshProjects()">
         <RefreshCw :class="{ spin: loading }" :size="15" />
         <span>Refresh</span>
       </button>
@@ -94,6 +159,29 @@ function errorMessage(value: unknown) {
       <div v-if="error" class="project-library-error">
         {{ error }}
       </div>
+
+      <section v-if="showNewProject || projects.length === 0" class="new-project-panel" aria-label="New project workspace type">
+        <div class="new-project-heading">
+          <span>New Project</span>
+          <h2>Choose a workspace type</h2>
+        </div>
+
+        <div class="workspace-type-grid">
+          <button
+            v-for="option in workspaceTypeOptions"
+            :key="option.id"
+            class="workspace-type-card"
+            type="button"
+            :disabled="busy"
+            @click="createProject(option.id)"
+          >
+            <component :is="option.icon" :size="22" />
+            <strong>{{ option.label }}</strong>
+            <span>{{ option.summary }}</span>
+            <small v-if="creatingType === option.id">Creating...</small>
+          </button>
+        </div>
+      </section>
 
       <div v-if="projects.length === 0 && !loading" class="empty-state projects-empty">
         <p>No saved browser projects.</p>
@@ -118,11 +206,11 @@ function errorMessage(value: unknown) {
           </div>
 
           <div class="project-card-actions">
-            <button class="primary-action project-open-action" type="button" :disabled="loading" @click="openProject(savedProject.id)">
+            <button class="primary-action project-open-action" type="button" :disabled="busy" @click="openProject(savedProject.id)">
               <FolderOpen :size="15" />
               <span>Open</span>
             </button>
-            <button class="icon-button danger" type="button" :disabled="loading" title="Delete project" @click="deleteProject(savedProject.id)">
+            <button class="icon-button danger" type="button" :disabled="busy" title="Delete project" @click="deleteProject(savedProject.id)">
               <Trash2 :size="16" />
             </button>
           </div>
