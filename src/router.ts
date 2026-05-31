@@ -21,5 +21,11 @@ export const router = createRouter({
       component: EditorView,
       props: true,
     },
+    {
+      path: '/fast-ai-clip-maker/:id',
+      name: 'fast-ai-clip-maker',
+      component: EditorView,
+      props: true,
+    },
   ],
 });

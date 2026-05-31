@@ -80,8 +80,8 @@ async function refreshProjects() {
   }
 }
 
-async function openProject(projectId: ProjectId) {
-  await router.push({ name: 'project', params: { id: projectId } });
+async function openProject(savedProject: SavedProjectSummary) {
+  await router.push({ name: routeNameForWorkspaceType(savedProject.workspaceType), params: { id: savedProject.id } });
 }
 
 async function createProject(workspaceType: ProjectWorkspaceType) {
@@ -95,7 +95,7 @@ async function createProject(workspaceType: ProjectWorkspaceType) {
       workspaceType,
     });
     await saveProjectToBrowser(project, new Map<string, File | Blob>());
-    await router.push({ name: 'project', params: { id: project.id } });
+    await router.push({ name: routeNameForWorkspaceType(workspaceType), params: { id: project.id } });
   } catch (createError) {
     error.value = errorMessage(createError);
   } finally {
@@ -138,6 +138,10 @@ function formatProjectStats(project: SavedProjectSummary) {
   return `${project.assetCount} assets · ${project.clipCount} clips · ${project.transcriptCount} transcripts`;
 }
 
+function routeNameForWorkspaceType(workspaceType: ProjectWorkspaceType | undefined) {
+  return workspaceType === 'fast ai clip maker' ? 'fast-ai-clip-maker' : 'project';
+}
+
 function errorMessage(value: unknown) {
   return value instanceof Error ? value.message : 'Unable to load projects.';
 }
@@ -166,10 +170,10 @@ function errorMessage(value: unknown) {
         {{ error }}
       </div>
 
-      <section v-if="showNewProject || projects.length === 0" class="new-project-panel" aria-label="New project workspace type">
+      <section v-if="showNewProject || projects.length === 0" class="new-project-panel" aria-label="New project start mode">
         <div class="new-project-heading">
           <span>New Project</span>
-          <h2>Choose a workspace type</h2>
+          <h2>Choose a starting point</h2>
         </div>
 
         <div class="workspace-type-grid">
@@ -213,7 +217,7 @@ function errorMessage(value: unknown) {
           </div>
 
           <div class="project-card-actions">
-            <button class="primary-action project-open-action" type="button" :disabled="busy" @click="openProject(savedProject.id)">
+            <button class="primary-action project-open-action" type="button" :disabled="busy" @click="openProject(savedProject)">
               <FolderOpen :size="15" />
               <span>Open</span>
             </button>

@@ -17,8 +17,8 @@ integrations should not require an application backend.
   implementation target is the core editor workspace: media import, preview,
   timeline editing, clip transforms, and a responsive pro-tool UI.
 - Include AI-powered features as first-class workflows, not as unrelated add-ons.
-- New browser-saved projects start from a workspace type preset: editing, AI
-  editing, captions, or clipping. The selected type is stored in project
+- New browser-saved editor projects can start from a workspace preset: editing,
+  AI editing, captions, or clipping. The selected type is stored in project
   metadata and chooses the initial visible editor panels.
 - The editor uses customizable workspace sections instead of a fixed left
   workspace switcher. The top View menu controls visible sections and exposes
@@ -31,9 +31,9 @@ integrations should not require an application backend.
   timeline tools are configurable sections in one editor surface. Status remains
   fixed so project state stays visible while layouts change.
 - Fast modes provide guided, task-specific pipelines for users who want a
-  finished result without assembling a custom workspace manually. They should
-  reuse the same project model, transcript model, clip proposal model, captions,
-  transforms, and export pipeline as the full editor.
+  finished result without assembling or understanding the editor workspace.
+  They should reuse the same project model, transcript model, clip proposal
+  model, captions, transforms, and export pipeline as the full editor.
 - Transcription generation should be a shared workspace section, not repeated
   inside each AI feature. Feature panels consume existing transcripts and guide
   users to the shared transcription panel when a transcript is missing.
@@ -242,9 +242,11 @@ integrations should not require an application backend.
 
 ### Fast Modes
 
-- Fast modes are guided pipelines, not separate editors. They should compose
-  existing capabilities into a minimal interface that asks only for the inputs
-  needed to produce a specific result.
+- Fast modes are guided pipelines, not workspace sections and not separate
+  editing surfaces. They should compose existing capabilities into a minimal
+  full-screen procedure that asks only for the inputs needed to produce a
+  specific result. Users should be able to complete the flow without opening the
+  timeline editor or understanding workspace panels.
 - Each fast mode run should be saved as a project-scoped record with the selected
   source asset, transcript version, provider/model settings, user prompt or
   preset, generated proposals, processing status, review state, and timestamps.
@@ -267,11 +269,11 @@ integrations should not require an application backend.
   proposal generation, caption generation, and export should each expose progress
   and failure state so a failed later stage does not discard earlier paid or
   time-consuming results.
-- The first Fast AI Clip Maker interface can be intentionally narrow: choose
-  source video, choose transcription provider, choose clip-generation provider,
-  choose vertical format, generate, review candidates, delete or accept, export.
-  Advanced editing remains available by opening an accepted candidate as a normal
-  editor project.
+- The first Fast AI Clip Maker interface can be intentionally narrow and
+  wizard-like: choose or import a source video, choose transcription provider,
+  choose clip-generation provider, choose vertical format, generate, preview
+  candidates, delete or accept, export. Advanced editing remains available by
+  opening an accepted candidate as a normal editor project.
 
 ### Face Tracking and Auto Reframe
 

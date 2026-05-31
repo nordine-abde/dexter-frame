@@ -7,9 +7,8 @@ export type WorkspaceSectionId =
   | "transcription"
   | "transcript"
   | "clips"
-  | "fast-ai-clip-maker"
   | "timeline";
-export type WorkspacePresetId = "editing" | "ai-editing" | "captions" | "clipping" | "fast-ai-clip-maker";
+export type WorkspacePresetId = "editing" | "ai-editing" | "captions" | "clipping";
 
 export interface WorkspaceSectionDefinition {
   readonly id: WorkspaceSectionId;
@@ -34,7 +33,6 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSectionDefinition[] = [
   { id: "transcription", label: "Transcription" },
   { id: "transcript", label: "Edit from Transcription" },
   { id: "clips", label: "Clips" },
-  { id: "fast-ai-clip-maker", label: "Fast AI Clip Maker" },
   { id: "timeline", label: "Timeline" },
 ];
 
@@ -43,7 +41,6 @@ export const WORKSPACE_PRESETS: readonly WorkspacePresetDefinition[] = [
   { id: "ai-editing", label: "AI Editing" },
   { id: "captions", label: "Captions" },
   { id: "clipping", label: "Clipping" },
-  { id: "fast-ai-clip-maker", label: "Fast AI Clip Maker" },
 ];
 
 const DEFAULT_SECTION_SIZES: Record<WorkspaceSectionId, number> = {
@@ -53,7 +50,6 @@ const DEFAULT_SECTION_SIZES: Record<WorkspaceSectionId, number> = {
   transcription: 2,
   transcript: 2,
   clips: 2.2,
-  "fast-ai-clip-maker": 2.4,
   timeline: 1.15,
 };
 
@@ -62,7 +58,6 @@ const PRESET_VISIBLE_SECTIONS: Record<WorkspacePresetId, readonly WorkspaceSecti
   "ai-editing": ["media", "transcription", "transcript", "preview", "timeline"],
   captions: ["media", "transcription", "transcript", "preview", "timeline"],
   clipping: ["media", "transcription", "clips", "preview", "timeline"],
-  "fast-ai-clip-maker": ["media", "transcription", "fast-ai-clip-maker", "preview", "timeline"],
 };
 
 export function createWorkspaceLayoutForPreset(presetId: WorkspacePresetId): WorkspacePanelState[] {
@@ -89,7 +84,7 @@ export function workspacePresetForProjectType(workspaceType: ProjectWorkspaceTyp
     case "clipping":
       return "clipping";
     case "fast ai clip maker":
-      return "fast-ai-clip-maker";
+      return "editing";
     case "editing":
     default:
       return "editing";
@@ -110,7 +105,7 @@ export function workspacePresetFromMetadata(metadata: Readonly<Record<string, un
     case "clips":
       return "clipping";
     case "fast-ai-clip-maker":
-      return "fast-ai-clip-maker";
+      return "editing";
     case "editor":
     default:
       return "editing";

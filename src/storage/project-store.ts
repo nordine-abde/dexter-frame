@@ -1,4 +1,4 @@
-import type { CaptionTrack, EditorProject, MediaAsset, ProjectId } from '../engine';
+import type { CaptionTrack, EditorProject, MediaAsset, ProjectId, ProjectWorkspaceType } from '../engine';
 import { normalizeTranscriptDocument, type TranscriptDocument } from '../transcription';
 
 const DB_NAME = 'dexter-frame-projects';
@@ -43,6 +43,7 @@ export interface SavedProjectSummary {
   readonly clipCount: number;
   readonly transcriptCount: number;
   readonly duration: number;
+  readonly workspaceType?: ProjectWorkspaceType;
 }
 
 export interface SaveProjectToBrowserOptions {
@@ -378,7 +379,23 @@ function summarizeProjectRecord(record: PersistedProjectRecord): SavedProjectSum
     clipCount: countTimelineClips(project),
     transcriptCount: project.transcriptOrder.length,
     duration: computeStoredProjectDuration(project),
+    workspaceType: projectWorkspaceTypeFromMetadata(project.metadata),
   };
+}
+
+function projectWorkspaceTypeFromMetadata(
+  metadata: Readonly<Record<string, unknown>> | undefined,
+): ProjectWorkspaceType | undefined {
+  const workspaceType = metadata?.workspaceType;
+  if (isProjectWorkspaceType(workspaceType)) {
+    return workspaceType;
+  }
+
+  return metadata?.workspacePreset === 'fast-ai-clip-maker' ? 'fast ai clip maker' : undefined;
+}
+
+function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
+  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping' || value === 'fast ai clip maker';
 }
 
 function countTimelineClips(project: EditorProject) {
