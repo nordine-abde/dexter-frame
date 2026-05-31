@@ -122,7 +122,7 @@ button:disabled {
 
 .top-app-bar {
   position: fixed;
-  inset: 0 0 auto 56px;
+  inset: 0 0 auto 0;
   z-index: 40;
   display: flex;
   height: 56px;
@@ -174,8 +174,13 @@ button:disabled {
 
 .menu-strip {
   display: flex;
+  align-items: center;
   gap: 14px;
   margin-left: 24px;
+}
+
+.menu-item {
+  position: relative;
 }
 
 .menu-strip button {
@@ -192,6 +197,70 @@ button:disabled {
 .menu-strip button:hover {
   background: rgba(58, 57, 57, 0.65);
   color: #e5e2e1;
+}
+
+.menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 90;
+  display: none;
+  min-width: 250px;
+  gap: 2px;
+  border: 1px solid #444656;
+  border-radius: 6px;
+  background: #201f1f;
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.34);
+  padding: 8px;
+}
+
+.menu-item:hover .menu-popover,
+.menu-item:focus-within .menu-popover {
+  display: grid;
+}
+
+.menu-section-label {
+  color: #858599;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 6px 8px 4px;
+  text-transform: uppercase;
+}
+
+.menu-check-item,
+.menu-command {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 4px;
+  color: #e5e2e1;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 8px;
+}
+
+.menu-check-item:hover,
+.menu-command:hover {
+  background: #353534;
+}
+
+.menu-check-item input {
+  accent-color: #bdc2ff;
+}
+
+.menu-strip .menu-command {
+  justify-content: flex-start;
+  letter-spacing: 0;
+  text-align: left;
+  text-transform: none;
+}
+
+.menu-divider {
+  height: 1px;
+  background: #353534;
+  margin: 6px 0;
 }
 
 .icon-button {
@@ -453,7 +522,7 @@ button:disabled {
 
 .editor-workspace {
   position: absolute;
-  inset: 56px 0 0 56px;
+  inset: 56px 0 0 0;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -462,16 +531,93 @@ button:disabled {
   padding: 2px;
 }
 
-.workspace-top {
+.workspace-layout {
   display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
   gap: 2px;
   min-width: 0;
   min-height: 0;
 }
 
-.project-workspace-top {
+.workspace-row {
+  display: flex;
+  flex: 1 1 0;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workspace-row.is-timeline-row {
+  flex: 0 0 274px;
+}
+
+.workspace-panel {
+  display: flex;
+  min-width: 220px;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
+  border: 1px solid transparent;
+  background: #1c1b1b;
+  box-shadow: inset 0 0 0 1px #2e2e2e;
+}
+
+.workspace-panel-preview {
+  min-width: 320px;
+}
+
+.workspace-panel-transcription,
+.workspace-panel-clips {
+  min-width: 340px;
+}
+
+.workspace-panel-timeline {
+  min-width: 0;
+}
+
+.workspace-panel-header {
+  flex: 0 0 40px;
+}
+
+.panel-control-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.workspace-panel-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-panel-body > .panel {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  border: 0;
+  box-shadow: none;
+}
+
+.workspace-panel-body > .timeline-panel {
+  height: auto;
+  flex: 1 1 auto;
+}
+
+.workspace-panel-transcription .transcript-list {
+  max-height: none;
+}
+
+.workspace-empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: #c5c5d9;
+  font-size: 13px;
 }
 
 .project-library-panel {
@@ -2031,6 +2177,31 @@ button:disabled {
   pointer-events: none;
 }
 
+.workspace-panel-body > .media-pool,
+.workspace-panel-body > .preview-panel,
+.workspace-panel-body > .inspector-panel,
+.workspace-panel-body > .transcription-panel,
+.workspace-panel-body > .clips-panel,
+.workspace-panel-body > .timeline-panel {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-basis: auto;
+}
+
+.workspace-panel-body > .timeline-panel {
+  height: 100%;
+}
+
+.workspace-panel-media > .workspace-panel-body > .media-pool > .panel-header,
+.workspace-panel-inspector > .workspace-panel-body > .inspector-panel > .panel-header,
+.workspace-panel-clips > .workspace-panel-body > .clips-panel > .panel-header {
+  display: none;
+}
+
 .export-backdrop {
   position: fixed;
   inset: 0;
@@ -2277,7 +2448,8 @@ button:disabled {
 
 @media (max-width: 1060px) {
   .menu-strip {
-    display: none;
+    gap: 6px;
+    margin-left: 8px;
   }
 
   .workspace-type-grid {
@@ -2338,9 +2510,18 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .workspace-top {
-    display: grid;
-    grid-template-columns: 1fr;
+  .workspace-row {
+    flex-direction: column;
+  }
+
+  .workspace-panel {
+    flex: 1 1 auto !important;
+    min-width: 0;
+    min-height: 220px;
+  }
+
+  .workspace-row.is-timeline-row {
+    flex-basis: 260px !important;
   }
 
   .project-list-item {

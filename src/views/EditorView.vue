@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, shallowRef, ref, watch, type CSSProperties } from 'vue';
 import { useRoute } from 'vue-router';
 
 import ExportDialog from '../components/ExportDialog.vue';
@@ -7,12 +7,11 @@ import ClipsPanel from '../components/ClipsPanel.vue';
 import InspectorPanel from '../components/InspectorPanel.vue';
 import MediaPool from '../components/MediaPool.vue';
 import PreviewMonitor from '../components/PreviewMonitor.vue';
-import ProjectLibraryPanel from '../components/ProjectLibraryPanel.vue';
-import SideNav from '../components/SideNav.vue';
 import StatusBar from '../components/StatusBar.vue';
 import TimelinePanel from '../components/TimelinePanel.vue';
 import TopAppBar from '../components/TopAppBar.vue';
 import TranscriptionPanel from '../components/TranscriptionPanel.vue';
+import WorkspacePanel from '../components/WorkspacePanel.vue';
 import {
   AiEditingError,
   createChatCompletionsAiEditProposal,
@@ -46,7 +45,6 @@ import {
   findActiveClips,
   type MediaAsset,
   type ProjectId,
-  type ProjectWorkspaceType,
   type TimelineClip,
   type TimelineTrack,
   type TranscriptSelectionRange,
@@ -57,12 +55,8 @@ import { webCodecsMp4Exporter } from '../export/webcodecs-mp4-exporter';
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
-  deleteProjectFromBrowser,
-  duplicateProjectInBrowser,
-  listProjectsFromBrowser,
   loadProjectFromBrowser,
   saveProjectToBrowser,
-  type SavedProjectSummary,
 } from '../storage/project-store';
 import {
   TranscriptionError,
@@ -84,6 +78,15 @@ import type {
   TransformState,
 } from '../types/editor';
 import { formatTimecode, framesToSeconds, secondsToFrames } from '../utils/timecode';
+import {
+  createWorkspaceLayoutForPreset,
+  WORKSPACE_PRESETS,
+  WORKSPACE_SECTIONS,
+  workspacePresetFromMetadata,
+  type WorkspacePanelState,
+  type WorkspacePresetId,
+  type WorkspaceSectionId,
+} from '../workspace/layout';
 
 const FPS = 30;
 const MIN_INTERACTIVE_CLIP_SECONDS = 0.5;
@@ -104,8 +107,13 @@ const route = useRoute();
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
-type WorkspaceId = 'projects' | 'editor' | 'transcription' | 'clips';
 type CaptionDownloadFormat = 'vtt' | 'srt';
+
+interface WorkspaceLayoutRow {
+  readonly key: string;
+  readonly sections: readonly WorkspacePanelState[];
+  readonly timeline: boolean;
+}
 
 interface TranscriptSelectionDraft {
   readonly transcriptId: string;
@@ -256,7 +264,7 @@ const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Pro
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
 const playheadTime = ref(snapshot.value.playheadTime);
 const activeTool = ref<'select' | 'blade' | 'hand'>('select');
-const activeWorkspace = ref<WorkspaceId>('editor');
+const workspaceLayout = ref<WorkspacePanelState[]>(createWorkspaceLayoutForPreset('editing'));
 const selectedMediaAssetId = ref<string | null>(null);
 const timelineZoom = ref(1);
 const isPlaying = ref(false);
@@ -325,9 +333,6 @@ const exportSettings = ref<ExportSettings>({
 });
 const projectStatus = ref('Unsaved');
 const hasUnsavedChanges = ref(false);
-const savedProjects = ref<SavedProjectSummary[]>([]);
-const projectLibraryLoading = ref(false);
-const projectLibraryError = ref<string | null>(null);
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
@@ -354,6 +359,43 @@ timelineAudio.setProject(snapshot.value.project);
 const project = computed(() => snapshot.value.project);
 const timeline = computed(() => project.value.timeline);
 const fps = computed(() => timeline.value.settings.fps);
+const visibleWorkspacePanels = computed(() => workspaceLayout.value.filter((panel) => panel.visible));
+const visibleWorkspaceSectionIds = computed<WorkspaceSectionId[]>(() => visibleWorkspacePanels.value.map((panel) => panel.id));
+const clipsSectionVisible = computed(() => isWorkspaceSectionVisible('clips'));
+const workspaceLayoutRows = computed<WorkspaceLayoutRow[]>(() => {
+  const rows: WorkspaceLayoutRow[] = [];
+  let rowSections: WorkspacePanelState[] = [];
+
+  const flushRow = () => {
+    if (rowSections.length === 0) {
+      return;
+    }
+
+    rows.push({
+      key: rowSections.map((panel) => panel.id).join(':'),
+      sections: rowSections,
+      timeline: false,
+    });
+    rowSections = [];
+  };
+
+  for (const panel of visibleWorkspacePanels.value) {
+    if (panel.id === 'timeline') {
+      flushRow();
+      rows.push({
+        key: panel.id,
+        sections: [panel],
+        timeline: true,
+      });
+      continue;
+    }
+
+    rowSections.push(panel);
+  }
+
+  flushRow();
+  return rows;
+});
 
 const assets = computed<EditorAsset[]>(() =>
   project.value.mediaAssetOrder.map((assetId) => toViewAsset(project.value.mediaAssets[assetId])).filter((asset): asset is EditorAsset => Boolean(asset)),
@@ -523,9 +565,9 @@ const canPlayAiClipPreview = computed(() => aiClipPreviewDuration.value > 0 && a
 const clipsPreviewModeActive = computed(() => aiClipPreviewProject.value !== null);
 
 watch(
-  () => activeWorkspace.value,
-  (workspace) => {
-    if (workspace === 'clips') {
+  () => clipsSectionVisible.value,
+  (visible) => {
+    if (visible) {
       restoreSavedAiClipProposalForSelection();
     } else {
       clearAiClipPreview();
@@ -724,7 +766,7 @@ function selectMediaAsset(asset: EditorAsset) {
     clearAiEditProposal();
   }
   selectedMediaAssetId.value = asset.id;
-  restoreSavedAiClipProposalForSelection();
+  syncAiClipStateForPanelVisibility();
 }
 
 function selectClip(clipId: string) {
@@ -735,9 +777,9 @@ function selectClip(clipId: string) {
       clearAiEditProposal();
     }
     selectedMediaAssetId.value = clip.assetId;
-    restoreSavedAiClipProposalForSelection();
   }
   engine.selectClip(clipId);
+  syncAiClipStateForPanelVisibility();
 }
 
 function seek(frame: number) {
@@ -866,6 +908,15 @@ function clearAiClipPreview() {
   aiClipPreviewTime.value = 0;
 }
 
+function syncAiClipStateForPanelVisibility() {
+  if (clipsSectionVisible.value) {
+    restoreSavedAiClipProposalForSelection();
+    return;
+  }
+
+  clearAiClipPreview();
+}
+
 function moveClip(payload: { clipId: string; startFrame: number; trackId?: string }) {
   try {
     engine.moveClip(payload.clipId, {
@@ -979,7 +1030,6 @@ async function persistCurrentProjectToBrowser(status: string) {
     const coverImageDataUrl = await generateCoverForProjectSave(project.value);
     await saveProjectToBrowser(project.value, assetFiles, { coverImageDataUrl });
     markProjectClean(status);
-    await refreshSavedProjects();
   } catch (error) {
     projectStatus.value = errorMessage(error);
   }
@@ -1032,14 +1082,13 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
       ...loadedProject.project,
       mediaAssets,
     });
-    activeWorkspace.value = workspaceForProject(loadedProject.project);
+    applyWorkspacePreset(workspacePresetFromMetadata(loadedProject.project.metadata));
     resetTranscriptEditPreview();
     clearAiEditProposal();
     clearActiveAiClipProposalState();
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
-    restoreSavedAiClipProposalForSelection();
+    syncAiClipStateForPanelVisibility();
     markProjectClean('Loaded from browser');
-    await refreshSavedProjects();
   } catch (error) {
     projectStatus.value = errorMessage(error);
   }
@@ -1048,78 +1097,6 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
 function routeProjectId(): ProjectId | undefined {
   const id = route.params.id;
   return typeof id === 'string' && id.trim() ? id : undefined;
-}
-
-function workspaceForProject(sourceProject: EditorProject): WorkspaceId {
-  const workspaceType = sourceProject.metadata?.workspaceType;
-  if (!isProjectWorkspaceType(workspaceType)) {
-    return 'editor';
-  }
-
-  switch (workspaceType) {
-    case 'ai editing':
-    case 'captions':
-      return 'transcription';
-    case 'clipping':
-      return 'clips';
-    case 'editing':
-    default:
-      return 'editor';
-  }
-}
-
-function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping';
-}
-
-async function refreshSavedProjects() {
-  projectLibraryLoading.value = true;
-  projectLibraryError.value = null;
-  try {
-    savedProjects.value = await listProjectsFromBrowser();
-  } catch (error) {
-    projectLibraryError.value = errorMessage(error);
-  } finally {
-    projectLibraryLoading.value = false;
-  }
-}
-
-async function duplicateSavedProject(projectId: ProjectId) {
-  projectLibraryError.value = null;
-  projectLibraryLoading.value = true;
-  try {
-    await duplicateProjectInBrowser(projectId);
-    projectStatus.value = 'Project duplicated';
-    savedProjects.value = await listProjectsFromBrowser();
-  } catch (error) {
-    projectLibraryError.value = errorMessage(error);
-  } finally {
-    projectLibraryLoading.value = false;
-  }
-}
-
-async function deleteSavedProject(projectId: ProjectId) {
-  const savedProject = savedProjects.value.find((item) => item.id === projectId);
-  if (savedProject?.projectId === project.value.id || projectId === project.value.id) {
-    projectLibraryError.value = 'The open project cannot be deleted.';
-    return;
-  }
-
-  if (!window.confirm('Delete this saved project from this browser?')) {
-    return;
-  }
-
-  projectLibraryError.value = null;
-  projectLibraryLoading.value = true;
-  try {
-    await deleteProjectFromBrowser(projectId);
-    projectStatus.value = 'Project deleted';
-    savedProjects.value = await listProjectsFromBrowser();
-  } catch (error) {
-    projectLibraryError.value = errorMessage(error);
-  } finally {
-    projectLibraryLoading.value = false;
-  }
 }
 
 function openExportDialog() {
@@ -1649,7 +1626,6 @@ async function createAiClipProject(candidateId: string) {
     const coverImageDataUrl = await generateCoverForProjectSave(result.project);
     await saveProjectToBrowser(result.project, new Map([[result.sourceAsset.id, sourceBlob]]), { coverImageDataUrl });
     projectStatus.value = `Created project ${result.project.name}`;
-    await refreshSavedProjects();
   } catch (error) {
     aiClipError.value = errorMessage(error);
   } finally {
@@ -2597,6 +2573,72 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
 }
 
+function workspaceSectionLabel(sectionId: WorkspaceSectionId) {
+  return WORKSPACE_SECTIONS.find((section) => section.id === sectionId)?.label ?? sectionId;
+}
+
+function isWorkspaceSectionVisible(sectionId: WorkspaceSectionId) {
+  return workspaceLayout.value.some((panel) => panel.id === sectionId && panel.visible);
+}
+
+function toggleWorkspaceSection(sectionId: WorkspaceSectionId, visible: boolean) {
+  workspaceLayout.value = workspaceLayout.value.map((panel) => (panel.id === sectionId ? { ...panel, visible } : panel));
+}
+
+function applyWorkspacePreset(presetId: WorkspacePresetId) {
+  workspaceLayout.value = createWorkspaceLayoutForPreset(presetId);
+}
+
+function moveWorkspacePanel(sectionId: WorkspaceSectionId, direction: -1 | 1) {
+  const visiblePanels = workspaceLayout.value
+    .map((panel, index) => ({ panel, index }))
+    .filter(({ panel }) => panel.visible);
+  const visibleIndex = visiblePanels.findIndex(({ panel }) => panel.id === sectionId);
+  const target = visiblePanels[visibleIndex + direction];
+  if (visibleIndex === -1 || !target) {
+    return;
+  }
+
+  const sourceIndex = visiblePanels[visibleIndex].index;
+  const targetIndex = target.index;
+  const nextLayout = [...workspaceLayout.value];
+  nextLayout[sourceIndex] = workspaceLayout.value[targetIndex];
+  nextLayout[targetIndex] = workspaceLayout.value[sourceIndex];
+  workspaceLayout.value = nextLayout;
+}
+
+function resizeWorkspacePanel(sectionId: WorkspaceSectionId, delta: number) {
+  workspaceLayout.value = workspaceLayout.value.map((panel) =>
+    panel.id === sectionId ? { ...panel, size: clamp(panel.size + delta, 0.6, 3.2) } : panel,
+  );
+}
+
+function canMoveWorkspacePanel(sectionId: WorkspaceSectionId, direction: -1 | 1) {
+  const visibleIndex = visibleWorkspacePanels.value.findIndex((panel) => panel.id === sectionId);
+  return visibleIndex >= 0 && visibleIndex + direction >= 0 && visibleIndex + direction < visibleWorkspacePanels.value.length;
+}
+
+function workspaceRowStyle(row: WorkspaceLayoutRow): CSSProperties {
+  if (!row.timeline) {
+    return {};
+  }
+
+  const panel = row.sections[0];
+  return {
+    flexBasis: `${Math.round(170 + (panel?.size ?? 1) * 90)}px`,
+  };
+}
+
+function workspacePanelStyle(panel: WorkspacePanelState): CSSProperties {
+  if (panel.id === 'timeline') {
+    return {};
+  }
+
+  return {
+    flex: `${panel.size} ${panel.size} 0`,
+  };
+}
+
 watch(
   () => route.params.id,
   (nextProjectId, previousProjectId) => {
@@ -2613,7 +2655,6 @@ watch(
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload);
-  void refreshSavedProjects();
   const projectId = routeProjectId();
   if (projectId) {
     void loadSavedProject(projectId, { confirmDiscard: false });
@@ -2639,15 +2680,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-frame">
-    <SideNav :active-workspace="activeWorkspace" @workspace-change="activeWorkspace = $event" />
     <TopAppBar
       :project-name="project.name"
       :can-export="tracks.some((track) => track.clips.length > 0)"
+      :workspace-sections="WORKSPACE_SECTIONS"
+      :visible-sections="visibleWorkspaceSectionIds"
+      :workspace-presets="WORKSPACE_PRESETS"
       @split="splitSelectedClip"
       @delete="removeSelectedClip"
       @export="openExportDialog"
       @save="saveProject"
       @load="loadSavedProject"
+      @toggle-section="toggleWorkspaceSection"
+      @apply-preset="applyWorkspacePreset"
     />
 
     <main
@@ -2664,220 +2709,197 @@ onBeforeUnmount(() => {
         <span>Drop media to import</span>
       </div>
 
-      <div v-if="activeWorkspace === 'projects'" class="workspace-top project-workspace-top">
-        <ProjectLibraryPanel
-          :projects="savedProjects"
-          :active-project-id="project.id"
-          :loading="projectLibraryLoading"
-          :error="projectLibraryError"
-          @refresh="refreshSavedProjects"
-          @open="loadSavedProject"
-          @duplicate="duplicateSavedProject"
-          @delete="deleteSavedProject"
-        />
+      <div class="workspace-layout">
+        <div
+          v-for="row in workspaceLayoutRows"
+          :key="row.key"
+          class="workspace-row"
+          :class="{ 'is-timeline-row': row.timeline }"
+          :style="workspaceRowStyle(row)"
+        >
+          <WorkspacePanel
+            v-for="panel in row.sections"
+            :id="panel.id"
+            :key="panel.id"
+            :title="workspaceSectionLabel(panel.id)"
+            :can-move-earlier="canMoveWorkspacePanel(panel.id, -1)"
+            :can-move-later="canMoveWorkspacePanel(panel.id, 1)"
+            :style="workspacePanelStyle(panel)"
+            @move-earlier="moveWorkspacePanel($event, -1)"
+            @move-later="moveWorkspacePanel($event, 1)"
+            @resize-smaller="resizeWorkspacePanel($event, -0.2)"
+            @resize-larger="resizeWorkspacePanel($event, 0.2)"
+          >
+            <MediaPool
+              v-if="panel.id === 'media'"
+              :assets="assets"
+              :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
+              @select-asset="selectMediaAsset"
+              @import="importFiles"
+              @add-to-timeline="addClipForAsset"
+            />
+
+            <PreviewMonitor
+              v-else-if="panel.id === 'preview'"
+              :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
+              :active-captions="clipsPreviewModeActive ? [] : activeCaptionCues"
+              :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
+              :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
+              :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
+              :can-play="clipsPreviewModeActive ? canPlayAiClipPreview : canPlayTimeline"
+              @seek-source="clipsPreviewModeActive ? updateAiClipPreviewFromSource($event) : updateFromPreview($event)"
+              @playback-change="clipsPreviewModeActive ? updateAiClipPreviewPlaybackState($event) : updatePlaybackState($event)"
+            />
+
+            <InspectorPanel
+              v-else-if="panel.id === 'inspector'"
+              :clip="selectedClip"
+              :asset="selectedAsset"
+              @update-transform="updateSelectedTransform"
+              @update-audio="updateSelectedAudio"
+              @delete-clip="removeSelectedClip"
+            />
+
+            <TranscriptionPanel
+              v-else-if="panel.id === 'transcription'"
+              :asset="selectedTranscriptionAsset"
+              :transcript="selectedTranscript"
+              :caption-track="selectedCaptionTrack"
+              :providers="transcriptionProviderOptions"
+              :provider-id="transcriptionProviderId"
+              :api-key="transcriptionApiKey"
+              :language="transcriptionLanguage"
+              :prompt="transcriptionPrompt"
+              :speaker-diarization="transcriptionSpeakerDiarization"
+              :expected-speakers="transcriptionExpectedSpeakers"
+              :progress="transcriptionProgress"
+              :is-transcribing="isTranscribing"
+              :error="transcriptionError"
+              :search-query="transcriptSearchQuery"
+              :selection-ranges="selectedTranscriptSelections"
+              :draft-selection="transcriptDraftSelection"
+              :pre-edit-preview-active="transcriptPreEditPreviewActive"
+              :ai-edit-base-url="aiEditBaseUrl"
+              :ai-edit-model="aiEditModel"
+              :ai-edit-api-key="aiEditApiKey"
+              :ai-edit-prompt="aiEditPrompt"
+              :ai-edit-temperature="normalizedAiEditTemperature"
+              :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+              :ai-edit-json-mode="aiEditJsonMode"
+              :ai-edit-proposal="aiEditProposal"
+              :is-ai-editing="isAiEditing"
+              :ai-edit-error="aiEditError"
+              @update:provider-id="updateTranscriptionProvider"
+              @update:api-key="updateTranscriptionApiKey"
+              @update:language="transcriptionLanguage = $event"
+              @update:prompt="transcriptionPrompt = $event"
+              @update:speaker-diarization="transcriptionSpeakerDiarization = $event"
+              @update:expected-speakers="transcriptionExpectedSpeakers = $event"
+              @update:search-query="transcriptSearchQuery = $event"
+              @start="startTranscription"
+              @cancel="cancelTranscription"
+              @delete="deleteSelectedTranscript"
+              @seek="seekTranscriptSource"
+              @add-range="addTranscriptRangeToTimeline"
+              @preview-selection="previewTranscriptSelection"
+              @commit-selection="commitTranscriptSelection"
+              @remove-selection="removeTranscriptSelection"
+              @clear-selections="clearSelectedTranscriptSelections"
+              @preview-edit="toggleTranscriptPreEditPreview"
+              @apply-edit="applyTranscriptPreEdit"
+              @update:ai-edit-base-url="aiEditBaseUrl = $event"
+              @update:ai-edit-model="aiEditModel = $event"
+              @update:ai-edit-api-key="aiEditApiKey = $event"
+              @update:ai-edit-prompt="aiEditPrompt = $event"
+              @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+              @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+              @update:ai-edit-json-mode="aiEditJsonMode = $event"
+              @start-ai-edit="startAiEditProposal"
+              @cancel-ai-edit="cancelAiEditProposal"
+              @use-ai-edit-proposal="useAiEditProposal"
+              @clear-ai-edit-proposal="clearAiEditProposal"
+              @generate-captions="generateSelectedCaptionTrack"
+              @remove-captions="removeSelectedCaptionTrack"
+              @download-captions="downloadTranscriptCaptions"
+            />
+
+            <ClipsPanel
+              v-else-if="panel.id === 'clips'"
+              :asset="selectedTranscriptionAsset"
+              :transcript="selectedTranscript"
+              :ai-edit-base-url="aiEditBaseUrl"
+              :ai-edit-model="aiEditModel"
+              :ai-edit-api-key="aiEditApiKey"
+              :ai-clip-prompt="aiClipPrompt"
+              :ai-edit-temperature="normalizedAiEditTemperature"
+              :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+              :ai-edit-json-mode="aiEditJsonMode"
+              :ai-clip-proposal="aiClipProposal"
+              :is-ai-clipping="isAiClipping"
+              :ai-clip-error="aiClipError"
+              :export-settings="aiClipExportSettings"
+              :export-format-options="EXPORT_FORMAT_OPTIONS"
+              :export-size-options="EXPORT_SIZE_OPTIONS"
+              :export-quality-options="EXPORT_QUALITY_OPTIONS"
+              :export-fps-options="EXPORT_FPS_OPTIONS"
+              :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
+              :export-resolved-width="selectedAiClipExportSize.width"
+              :export-resolved-height="selectedAiClipExportSize.height"
+              :is-exporting="isAiClipExporting"
+              :export-progress="aiClipExportProgress"
+              :export-phase="aiClipExportPhase"
+              :export-error="aiClipExportError"
+              :export-results="aiClipExportResults"
+              :export-candidate-id="aiClipExportCandidateId"
+              :preview-candidate-id="aiClipPreviewCandidateId"
+              :saved-proposal-count="savedAiClipProposalCount"
+              @update:ai-edit-base-url="aiEditBaseUrl = $event"
+              @update:ai-edit-model="aiEditModel = $event"
+              @update:ai-edit-api-key="aiEditApiKey = $event"
+              @update:ai-clip-prompt="aiClipPrompt = $event"
+              @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+              @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+              @update:ai-edit-json-mode="aiEditJsonMode = $event"
+              @update:export-settings="updateAiClipExportSettings"
+              @start-ai-clip="startAiClipProposal"
+              @cancel-ai-clip="cancelAiClipProposal"
+              @clear-ai-clip-proposal="clearAiClipProposal"
+              @preview-ai-clip-candidate="previewAiClipCandidateRange"
+              @create-ai-clip-project="createAiClipProject"
+              @export-ai-clip-candidate="startAiClipCandidateExport"
+              @export-all-ai-clip-candidates="startAllAiClipCandidateExports"
+              @cancel-ai-clip-export="cancelAiClipExport"
+              @clear-ai-clip-export-results="clearAiClipExportResults"
+              @seek="seekTranscriptSource"
+            />
+
+            <TimelinePanel
+              v-else-if="panel.id === 'timeline'"
+              :tracks="tracks"
+              :caption-tracks="captionTracks"
+              :assets="assets"
+              :fps="fps"
+              :current-frame="currentFrame"
+              :total-frames="totalFrames"
+              :selected-clip-id="selectedClipId"
+              :active-tool="activeTool"
+              :zoom="timelineZoom"
+              :source-highlights="transcriptTimelineHighlights"
+              @select-clip="selectClip"
+              @seek="seek"
+              @move-clip="moveClip"
+              @trim-clip="trimClip"
+              @split="splitSelectedClip"
+              @tool-change="activeTool = $event"
+              @zoom-change="timelineZoom = $event"
+            />
+          </WorkspacePanel>
+        </div>
+
+        <div v-if="workspaceLayoutRows.length === 0" class="workspace-empty panel">
+          <span>No workspace sections visible</span>
+        </div>
       </div>
-
-      <div v-else-if="activeWorkspace === 'editor'" class="workspace-top editor-workspace-top">
-        <MediaPool
-          :assets="assets"
-          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
-          @select-asset="selectMediaAsset"
-          @import="importFiles"
-          @add-to-timeline="addClipForAsset"
-        />
-
-        <PreviewMonitor
-          :layers="activeVisualLayers"
-          :active-captions="activeCaptionCues"
-          :current-timecode="currentTimecode"
-          :total-timecode="totalTimecode"
-          :is-playing="isPlaying"
-          :can-play="canPlayTimeline"
-          @seek-source="updateFromPreview"
-          @playback-change="updatePlaybackState"
-        />
-
-        <InspectorPanel
-          :clip="selectedClip"
-          :asset="selectedAsset"
-          @update-transform="updateSelectedTransform"
-          @update-audio="updateSelectedAudio"
-          @delete-clip="removeSelectedClip"
-        />
-      </div>
-
-      <div v-else-if="activeWorkspace === 'transcription'" class="workspace-top transcription-workspace-top">
-        <MediaPool
-          :assets="assets"
-          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
-          @select-asset="selectMediaAsset"
-          @import="importFiles"
-          @add-to-timeline="addClipForAsset"
-        />
-
-        <TranscriptionPanel
-          :asset="selectedTranscriptionAsset"
-          :transcript="selectedTranscript"
-          :caption-track="selectedCaptionTrack"
-          :providers="transcriptionProviderOptions"
-          :provider-id="transcriptionProviderId"
-          :api-key="transcriptionApiKey"
-          :language="transcriptionLanguage"
-          :prompt="transcriptionPrompt"
-          :speaker-diarization="transcriptionSpeakerDiarization"
-          :expected-speakers="transcriptionExpectedSpeakers"
-          :progress="transcriptionProgress"
-          :is-transcribing="isTranscribing"
-          :error="transcriptionError"
-          :search-query="transcriptSearchQuery"
-          :selection-ranges="selectedTranscriptSelections"
-          :draft-selection="transcriptDraftSelection"
-          :pre-edit-preview-active="transcriptPreEditPreviewActive"
-          :ai-edit-base-url="aiEditBaseUrl"
-          :ai-edit-model="aiEditModel"
-          :ai-edit-api-key="aiEditApiKey"
-          :ai-edit-prompt="aiEditPrompt"
-          :ai-edit-temperature="normalizedAiEditTemperature"
-          :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
-          :ai-edit-json-mode="aiEditJsonMode"
-          :ai-edit-proposal="aiEditProposal"
-          :is-ai-editing="isAiEditing"
-          :ai-edit-error="aiEditError"
-          @update:provider-id="updateTranscriptionProvider"
-          @update:api-key="updateTranscriptionApiKey"
-          @update:language="transcriptionLanguage = $event"
-          @update:prompt="transcriptionPrompt = $event"
-          @update:speaker-diarization="transcriptionSpeakerDiarization = $event"
-          @update:expected-speakers="transcriptionExpectedSpeakers = $event"
-          @update:search-query="transcriptSearchQuery = $event"
-          @start="startTranscription"
-          @cancel="cancelTranscription"
-          @delete="deleteSelectedTranscript"
-          @seek="seekTranscriptSource"
-          @add-range="addTranscriptRangeToTimeline"
-          @preview-selection="previewTranscriptSelection"
-          @commit-selection="commitTranscriptSelection"
-          @remove-selection="removeTranscriptSelection"
-          @clear-selections="clearSelectedTranscriptSelections"
-          @preview-edit="toggleTranscriptPreEditPreview"
-          @apply-edit="applyTranscriptPreEdit"
-          @update:ai-edit-base-url="aiEditBaseUrl = $event"
-          @update:ai-edit-model="aiEditModel = $event"
-          @update:ai-edit-api-key="aiEditApiKey = $event"
-          @update:ai-edit-prompt="aiEditPrompt = $event"
-          @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
-          @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
-          @update:ai-edit-json-mode="aiEditJsonMode = $event"
-          @start-ai-edit="startAiEditProposal"
-          @cancel-ai-edit="cancelAiEditProposal"
-          @use-ai-edit-proposal="useAiEditProposal"
-          @clear-ai-edit-proposal="clearAiEditProposal"
-          @generate-captions="generateSelectedCaptionTrack"
-          @remove-captions="removeSelectedCaptionTrack"
-          @download-captions="downloadTranscriptCaptions"
-        />
-
-        <PreviewMonitor
-          :layers="activeVisualLayers"
-          :active-captions="activeCaptionCues"
-          :current-timecode="currentTimecode"
-          :total-timecode="totalTimecode"
-          :is-playing="isPlaying"
-          :can-play="canPlayTimeline"
-          @seek-source="updateFromPreview"
-          @playback-change="updatePlaybackState"
-        />
-      </div>
-
-      <div v-else class="workspace-top clips-workspace-top">
-        <MediaPool
-          :assets="assets"
-          :selected-asset-id="selectedTranscriptionAsset?.id ?? null"
-          @select-asset="selectMediaAsset"
-          @import="importFiles"
-          @add-to-timeline="addClipForAsset"
-        />
-
-        <ClipsPanel
-          :asset="selectedTranscriptionAsset"
-          :transcript="selectedTranscript"
-          :ai-edit-base-url="aiEditBaseUrl"
-          :ai-edit-model="aiEditModel"
-          :ai-edit-api-key="aiEditApiKey"
-          :ai-clip-prompt="aiClipPrompt"
-          :ai-edit-temperature="normalizedAiEditTemperature"
-          :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
-          :ai-edit-json-mode="aiEditJsonMode"
-          :ai-clip-proposal="aiClipProposal"
-          :is-ai-clipping="isAiClipping"
-          :ai-clip-error="aiClipError"
-          :export-settings="aiClipExportSettings"
-          :export-format-options="EXPORT_FORMAT_OPTIONS"
-          :export-size-options="EXPORT_SIZE_OPTIONS"
-          :export-quality-options="EXPORT_QUALITY_OPTIONS"
-          :export-fps-options="EXPORT_FPS_OPTIONS"
-          :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
-          :export-resolved-width="selectedAiClipExportSize.width"
-          :export-resolved-height="selectedAiClipExportSize.height"
-          :is-exporting="isAiClipExporting"
-          :export-progress="aiClipExportProgress"
-          :export-phase="aiClipExportPhase"
-          :export-error="aiClipExportError"
-          :export-results="aiClipExportResults"
-          :export-candidate-id="aiClipExportCandidateId"
-          :preview-candidate-id="aiClipPreviewCandidateId"
-          :saved-proposal-count="savedAiClipProposalCount"
-          @update:ai-edit-base-url="aiEditBaseUrl = $event"
-          @update:ai-edit-model="aiEditModel = $event"
-          @update:ai-edit-api-key="aiEditApiKey = $event"
-          @update:ai-clip-prompt="aiClipPrompt = $event"
-          @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
-          @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
-          @update:ai-edit-json-mode="aiEditJsonMode = $event"
-          @update:export-settings="updateAiClipExportSettings"
-          @start-ai-clip="startAiClipProposal"
-          @cancel-ai-clip="cancelAiClipProposal"
-          @clear-ai-clip-proposal="clearAiClipProposal"
-          @preview-ai-clip-candidate="previewAiClipCandidateRange"
-          @create-ai-clip-project="createAiClipProject"
-          @export-ai-clip-candidate="startAiClipCandidateExport"
-          @export-all-ai-clip-candidates="startAllAiClipCandidateExports"
-          @cancel-ai-clip-export="cancelAiClipExport"
-          @clear-ai-clip-export-results="clearAiClipExportResults"
-          @seek="seekTranscriptSource"
-        />
-
-        <PreviewMonitor
-          :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
-          :active-captions="clipsPreviewModeActive ? [] : activeCaptionCues"
-          :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
-          :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
-          :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
-          :can-play="clipsPreviewModeActive ? canPlayAiClipPreview : canPlayTimeline"
-          @seek-source="clipsPreviewModeActive ? updateAiClipPreviewFromSource($event) : updateFromPreview($event)"
-          @playback-change="clipsPreviewModeActive ? updateAiClipPreviewPlaybackState($event) : updatePlaybackState($event)"
-        />
-      </div>
-
-      <TimelinePanel
-        :tracks="tracks"
-        :caption-tracks="captionTracks"
-        :assets="assets"
-        :fps="fps"
-        :current-frame="currentFrame"
-        :total-frames="totalFrames"
-        :selected-clip-id="selectedClipId"
-        :active-tool="activeTool"
-        :zoom="timelineZoom"
-        :source-highlights="transcriptTimelineHighlights"
-        @select-clip="selectClip"
-        @seek="seek"
-        @move-clip="moveClip"
-        @trim-clip="trimClip"
-        @split="splitSelectedClip"
-        @tool-change="activeTool = $event"
-        @zoom-change="timelineZoom = $event"
-      />
 
       <StatusBar
         :asset-count="assets.length"

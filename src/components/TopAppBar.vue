@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { FolderOpen, GitBranch, Save, Scissors, Trash2 } from '@lucide/vue';
 
+import type { WorkspacePresetDefinition, WorkspacePresetId, WorkspaceSectionDefinition, WorkspaceSectionId } from '../workspace/layout';
+
 defineProps<{
   projectName: string;
   canExport: boolean;
+  workspaceSections: readonly WorkspaceSectionDefinition[];
+  visibleSections: readonly WorkspaceSectionId[];
+  workspacePresets: readonly WorkspacePresetDefinition[];
 }>();
 
 defineEmits<{
@@ -12,6 +17,8 @@ defineEmits<{
   export: [];
   save: [];
   load: [];
+  toggleSection: [id: WorkspaceSectionId, visible: boolean];
+  applyPreset: [id: WorkspacePresetId];
 }>();
 </script>
 
@@ -25,7 +32,33 @@ defineEmits<{
       <nav class="menu-strip" aria-label="Project menus">
         <button type="button">File</button>
         <button type="button">Edit</button>
-        <button type="button">View</button>
+        <div class="menu-item">
+          <button type="button" aria-haspopup="menu">View</button>
+          <div class="menu-popover" role="menu">
+            <div class="menu-section-label">Sections</div>
+            <label v-for="section in workspaceSections" :key="section.id" class="menu-check-item" role="menuitemcheckbox">
+              <input
+                type="checkbox"
+                :checked="visibleSections.includes(section.id)"
+                @change="$emit('toggleSection', section.id, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ section.label }}</span>
+            </label>
+
+            <div class="menu-divider" />
+            <div class="menu-section-label">Presets</div>
+            <button
+              v-for="preset in workspacePresets"
+              :key="preset.id"
+              class="menu-command"
+              type="button"
+              role="menuitem"
+              @click="$emit('applyPreset', preset.id)"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
         <button type="button">Timeline</button>
         <button type="button">Clip</button>
       </nav>

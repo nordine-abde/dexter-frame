@@ -19,13 +19,14 @@ integrations should not require an application backend.
 - Include AI-powered features as first-class workflows, not as unrelated add-ons.
 - New browser-saved projects start from a workspace type preset: editing, AI
   editing, captions, or clipping. The selected type is stored in project
-  metadata and currently maps to the editor, transcription, or clips workspace
-  until richer layout presets are introduced.
-- Put transcription and transcript-driven tools in their own left-navigation
-  workspace section instead of embedding them inside the default editor layout.
-  The editor workspace should stay focused on manual video editing, while the
-  transcription workspace can grow into captions, transcript search, clipping,
-  silence removal, and prompt-based transcript edits.
+  metadata and chooses the initial visible editor panels.
+- The editor uses customizable workspace sections instead of a fixed left
+  workspace switcher. The top View menu controls visible sections and exposes
+  presets for editing, AI editing, captions, and clipping. Panels can be moved
+  earlier or later and resized from their section headers.
+- Transcription, captions, AI editing, clipping, media, preview, inspector, and
+  timeline tools are configurable sections in one editor surface. Status remains
+  fixed so project state stays visible while layouts change.
 - Keep the project friendly to open source users, contributors, and reviewers.
 - Avoid an application-owned backend in the initial architecture.
 - Allow optional user-provided API keys for AI providers, while keeping key
@@ -62,8 +63,9 @@ integrations should not require an application backend.
 ### First Editor MVP
 
 - Use the UX direction in `ux-ui` as the visual baseline for the editor
-  workspace: dark workstation layout, fixed left navigation, top app bar, media
-  pool, central preview monitor, inspector, timeline, and status bar.
+  workspace: dark workstation layout, top app bar, configurable media,
+  preview, inspector, transcription, clips, and timeline sections, and a fixed
+  status bar.
 - Focus the first build on editor-only functionality. AI controls can appear as
   reserved surfaces only when they do not distract from the core editor.
 - Keep timeline operations immediate and predictable: import media, add clips to
