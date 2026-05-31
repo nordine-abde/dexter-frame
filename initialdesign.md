@@ -337,6 +337,22 @@ integrations should not require an application backend.
 - User-provided API keys should be handled as browser-side configuration. The
   app should avoid sending keys to any Dexter Frame server, since no app-owned
   backend is planned for the initial phase.
+- API keys should not be persisted by default. The safer first implementation
+  keeps provider credentials in memory for the active browser session only and
+  requires re-entry after reloads. A future "remember on this device" option can
+  be considered, but it must be explicit, disabled by default, scoped per
+  provider, easy to clear, excluded from exported project files, and documented
+  as local-device storage rather than secure secret management.
+- If persistent API keys become important, implement them as an optional local
+  encrypted vault. The user chooses a master password, the browser derives an
+  encryption key from it with a slow KDF, and provider keys are stored only as
+  encrypted records in local browser storage. The password and derived key must
+  never be persisted; unlocking the vault keeps the derived key in memory only
+  for the active session. Each stored credential should use a random salt,
+  random nonce, authenticated encryption, explicit provider scoping, clear
+  KDF/version metadata, and a destructive "clear saved keys" action. The UI must
+  explain that forgotten passwords cannot be recovered and that this protects
+  local stored data, not keys after they are unlocked in JavaScript memory.
 - The app should be designed around browser-native capabilities:
   - WebCodecs for decoding and encoding when available.
   - WebAssembly for performance-critical media processing.
