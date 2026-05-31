@@ -168,6 +168,8 @@ integrations should not require an application backend.
   - Smart clip suggestions from long source footage.
   - Text-to-video or text-to-asset generation where it fits the editor.
   - Background removal, object masking, and subject tracking.
+  - Face tracking and auto reframe for turning horizontal footage into vertical
+    video while keeping the speaker or main subject inside the crop.
   - Voice cleanup, noise reduction, and audio leveling.
   - Prompt-based edit commands that modify the timeline with user approval.
 
@@ -226,6 +228,26 @@ integrations should not require an application backend.
   VTT/SRT, preview overlays, timeline cue visualization, and burn-in export
   through the shared canvas renderer. Manual caption editing can follow once
   the generated caption track model is stable.
+
+### Face Tracking and Auto Reframe
+
+- Face tracking is a later visual-AI workflow, not a requirement for the first
+  editor MVP. The target use case is horizontal-to-vertical conversion for
+  talking-head footage, interviews, podcasts, lessons, and similar formats.
+- The feature should analyze the source video locally in the browser when
+  possible, generate time-based subject position data, and convert that data
+  into editable crop or transform keyframes on the timeline.
+- The editor should avoid storing tracking results as an opaque final render.
+  Users should be able to preview the auto reframe, adjust the selected subject,
+  smooth the camera motion, override bad sections, and export through the same
+  preview/export renderer used by manual crop transforms.
+- The initial implementation can prioritize single-speaker and one-face-at-a-time
+  footage. Multi-face selection, scene-aware subject switching, and visual
+  fallback when no face is detected can follow once the keyframe model is stable.
+- Native browser face detection APIs should not be the primary dependency until
+  cross-browser support is strong enough. A WebAssembly/WebGPU-capable library
+  such as MediaPipe Tasks Vision is a better candidate for the first browser-only
+  implementation, provided detection work is scheduled off the main editor loop.
 
 ### Transcription Architecture
 
