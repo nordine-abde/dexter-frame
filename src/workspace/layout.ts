@@ -24,7 +24,7 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSectionDefinition[] = [
   { id: "preview", label: "Preview" },
   { id: "inspector", label: "Inspector" },
   { id: "transcription", label: "Transcription" },
-  { id: "transcript", label: "Transcript" },
+  { id: "transcript", label: "Edit from Transcription" },
   { id: "clips", label: "Clips" },
   { id: "timeline", label: "Timeline" },
 ];

@@ -60,22 +60,6 @@ function updateExpectedSpeakers(value: string) {
 
 <template>
   <aside class="panel transcription-panel">
-    <header class="panel-header">
-      <h2>Transcription</h2>
-      <button
-        v-if="isTranscribing"
-        class="icon-button small"
-        type="button"
-        title="Cancel transcription"
-        @click="emit('cancel')"
-      >
-        <Square :size="14" />
-      </button>
-      <button v-else class="icon-button small" type="button" title="Start transcription" :disabled="!canTranscribe" @click="emit('start')">
-        <FileText :size="15" />
-      </button>
-    </header>
-
     <div v-if="asset" class="transcription-content">
       <section class="property-section">
         <div class="section-title">
@@ -176,6 +160,9 @@ function updateExpectedSpeakers(value: string) {
             <Loader2 v-if="isTranscribing" class="spin" :size="15" />
             <FileText v-else :size="15" />
             <span>{{ transcript ? 'Retranscribe' : 'Transcribe' }}</span>
+          </button>
+          <button v-if="isTranscribing" class="icon-button danger" type="button" title="Cancel transcription" @click="emit('cancel')">
+            <Square :size="16" />
           </button>
           <button v-if="transcript && !isTranscribing" class="icon-button danger" type="button" title="Delete transcript" @click="emit('delete')">
             <Trash2 :size="16" />

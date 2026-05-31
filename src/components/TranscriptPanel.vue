@@ -71,6 +71,7 @@ const emit = defineEmits<{
 
 const highlightAnchorWord = ref<TranscriptWord | null>(null);
 const highlightLatestWord = ref<TranscriptWord | null>(null);
+const aiEditExpanded = ref(false);
 
 const completedTranscript = computed(() => (props.transcript?.status === 'completed' ? props.transcript : null));
 const visibleSegments = computed(() => {
@@ -101,6 +102,7 @@ const aiEditProposalDuration = computed(() => props.aiEditProposal?.ranges.reduc
 const canStartAiEdit = computed(() =>
   Boolean(completedTranscript.value && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
 );
+const showAiEditBody = computed(() => aiEditExpanded.value || props.isAiEditing);
 const silenceGaps = computed(() => {
   const words = completedTranscript.value?.words ?? [];
   let count = 0;
@@ -128,6 +130,10 @@ function updateAiEditMaxCompletionTokens(value: string) {
   }
 
   emit('update:aiEditMaxCompletionTokens', Math.round(parsed));
+}
+
+function toggleAiEditControls() {
+  aiEditExpanded.value = !aiEditExpanded.value;
 }
 
 function segmentWords(segment: TranscriptSegment) {
@@ -261,11 +267,6 @@ onBeforeUnmount(() => {
 
 <template>
   <aside class="panel transcript-panel">
-    <header class="panel-header">
-      <h2>Transcript</h2>
-      <span v-if="completedTranscript" class="selection-count">{{ completedTranscript.words.length }} words</span>
-    </header>
-
     <div v-if="asset" class="transcription-content">
       <div v-if="asset.kind === 'image'" class="inspector-empty">
         <p>Transcript workflows support video and audio assets.</p>
@@ -288,49 +289,63 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
-        <section class="property-section caption-controls">
+        <section class="property-section transcript-edit transcript-edit-primary">
           <div class="section-title">
-            <h3>Captions</h3>
-            <span class="selection-count">{{ captionTrack ? 'Generated' : 'Transcript fallback' }}</span>
+            <h3>Manual edit</h3>
+            <span class="selection-count">{{ selectionRanges.length }} ranges · {{ formatDuration(selectedDuration) }}</span>
           </div>
 
-          <dl class="meta-list caption-meta">
-            <div>
-              <dt>Track</dt>
-              <dd>{{ captionTrack?.name ?? 'No generated sidecar' }}</dd>
-            </div>
-            <div>
-              <dt>Status</dt>
-              <dd>
-                {{
-                  captionTrack
-                    ? `${captionTrack.cues.length} cues · ${captionTrack.editable ? 'Editable' : 'Non-editable'}`
-                    : 'Use transcript timings for download'
-                }}
-              </dd>
-            </div>
-          </dl>
-
-          <div class="caption-actions">
-            <button class="primary-action export-start" type="button" @click="emit('generateCaptions')">
-              <Captions :size="15" />
-              <span>{{ captionTrack ? 'Replace captions' : 'Generate captions' }}</span>
+          <div class="transcript-edit-actions">
+            <button
+              class="secondary-action compact"
+              type="button"
+              :class="{ active: preEditPreviewActive }"
+              :disabled="selectionRanges.length === 0"
+              @click="emit('previewEdit', !preEditPreviewActive)"
+            >
+              <EyeOff v-if="preEditPreviewActive" :size="14" />
+              <Eye v-else :size="14" />
+              <span>{{ preEditPreviewActive ? 'Stop preview' : 'Preview' }}</span>
             </button>
             <button
-              v-if="captionTrack"
-              class="icon-button danger"
+              class="primary-action export-start"
               type="button"
-              title="Remove caption track"
-              @click="emit('removeCaptions', captionTrack.id)"
+              :disabled="selectionRanges.length === 0"
+              @click="emit('applyEdit')"
             >
-              <Trash2 :size="16" />
+              <Check :size="14" />
+              <span>Apply</span>
             </button>
+            <button
+              class="secondary-action compact"
+              type="button"
+              :class="{ active: showAiEditBody }"
+              @click="toggleAiEditControls"
+            >
+              <Sparkles :size="14" />
+              <span>{{ showAiEditBody ? 'Hide AI' : 'Use AI' }}</span>
+            </button>
+            <button class="icon-button danger" type="button" title="Clear highlights" :disabled="selectionRanges.length === 0" @click="emit('clearSelections')">
+              <Trash2 :size="15" />
+            </button>
+          </div>
+
+          <div v-if="sortedSelectionRanges.length > 0" class="transcript-selection-list">
+            <div v-for="range in sortedSelectionRanges" :key="range.id" class="transcript-selection-item">
+              <button class="selection-jump" type="button" @click="emit('seek', { assetId: range.sourceAssetId, sourceTime: range.start })">
+                <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
+                <strong>{{ selectionLabel(range) }}</strong>
+              </button>
+              <button class="icon-button small danger" type="button" title="Remove highlight" @click="emit('removeSelection', range.id)">
+                <X :size="13" />
+              </button>
+            </div>
           </div>
         </section>
 
-        <section class="property-section ai-edit-controls">
+        <section v-if="showAiEditBody" class="property-section ai-edit-controls">
           <div class="section-title">
-            <h3>AI edit</h3>
+            <h3>AI assist</h3>
             <span class="selection-count">{{ aiEditProposal ? `${aiEditProposal.ranges.length} ranges` : 'Chat Completions' }}</span>
           </div>
 
@@ -485,49 +500,9 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="property-section transcript-edit">
-          <div class="section-title">
-            <h3>Pre-edit</h3>
-            <span class="selection-count">{{ selectionRanges.length }} ranges · {{ formatDuration(selectedDuration) }}</span>
-          </div>
-
-          <div class="transcript-edit-actions">
-            <button
-              class="secondary-action compact"
-              type="button"
-              :class="{ active: preEditPreviewActive }"
-              :disabled="selectionRanges.length === 0"
-              @click="emit('previewEdit', !preEditPreviewActive)"
-            >
-              <EyeOff v-if="preEditPreviewActive" :size="14" />
-              <Eye v-else :size="14" />
-              <span>{{ preEditPreviewActive ? 'Stop preview' : 'Preview' }}</span>
-            </button>
-            <button class="primary-action export-start" type="button" :disabled="selectionRanges.length === 0" @click="emit('applyEdit')">
-              <Check :size="14" />
-              <span>Apply</span>
-            </button>
-            <button class="icon-button danger" type="button" title="Clear highlights" :disabled="selectionRanges.length === 0" @click="emit('clearSelections')">
-              <Trash2 :size="15" />
-            </button>
-          </div>
-
-          <div v-if="sortedSelectionRanges.length > 0" class="transcript-selection-list">
-            <div v-for="range in sortedSelectionRanges" :key="range.id" class="transcript-selection-item">
-              <button class="selection-jump" type="button" @click="emit('seek', { assetId: range.sourceAssetId, sourceTime: range.start })">
-                <span>{{ formatDuration(range.start) }} - {{ formatDuration(range.end) }}</span>
-                <strong>{{ selectionLabel(range) }}</strong>
-              </button>
-              <button class="icon-button small danger" type="button" title="Remove highlight" @click="emit('removeSelection', range.id)">
-                <X :size="13" />
-              </button>
-            </div>
-          </div>
-        </section>
-
         <section class="property-section transcript-results">
           <div class="section-title">
-            <h3>Result</h3>
+            <h3>Transcript</h3>
             <div class="caption-download-actions">
               <button class="secondary-action compact" type="button" title="Download VTT captions" @click="emit('downloadCaptions', 'vtt')">
                 <Download :size="13" />
@@ -607,6 +582,46 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </article>
+          </div>
+        </section>
+
+        <section class="property-section caption-controls">
+          <div class="section-title">
+            <h3>Captions</h3>
+            <span class="selection-count">{{ captionTrack ? 'Generated' : 'Transcript fallback' }}</span>
+          </div>
+
+          <dl class="meta-list caption-meta">
+            <div>
+              <dt>Track</dt>
+              <dd>{{ captionTrack?.name ?? 'No generated sidecar' }}</dd>
+            </div>
+            <div>
+              <dt>Status</dt>
+              <dd>
+                {{
+                  captionTrack
+                    ? `${captionTrack.cues.length} cues · ${captionTrack.editable ? 'Editable' : 'Non-editable'}`
+                    : 'Use transcript timings for download'
+                }}
+              </dd>
+            </div>
+          </dl>
+
+          <div class="caption-actions">
+            <button class="primary-action export-start" type="button" @click="emit('generateCaptions')">
+              <Captions :size="15" />
+              <span>{{ captionTrack ? 'Replace captions' : 'Generate captions' }}</span>
+            </button>
+            <button
+              v-if="captionTrack"
+              class="icon-button danger"
+              type="button"
+              title="Remove caption track"
+              @click="emit('removeCaptions', captionTrack.id)"
+            >
+              <Trash2 :size="16" />
+            </button>
           </div>
         </section>
       </template>

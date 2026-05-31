@@ -254,6 +254,11 @@ integrations should not require an application backend.
   editing/highlighting, AI editing, captions, and clipping can display transcript
   text and ranges, but they should not duplicate provider settings or job
   controls.
+- The primary transcript editing workspace section should be named "Edit from
+  Transcription". Its default surface should focus on manual transcript
+  highlighting, pre-edit preview, and applying selected ranges. AI-assisted
+  editing should be an explicit expandable "Use AI" flow so provider settings,
+  API keys, prompts, and advanced parameters stay out of the way until needed.
 - AI Editing, Captions, and Clipping workspace presets should include the shared
   Transcription panel by default so users can discover the required setup without
   leaving the workflow.
