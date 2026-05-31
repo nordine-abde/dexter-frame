@@ -10,6 +10,7 @@ import PreviewMonitor from '../components/PreviewMonitor.vue';
 import StatusBar from '../components/StatusBar.vue';
 import TimelinePanel from '../components/TimelinePanel.vue';
 import TopAppBar from '../components/TopAppBar.vue';
+import TranscriptPanel from '../components/TranscriptPanel.vue';
 import TranscriptionPanel from '../components/TranscriptionPanel.vue';
 import WorkspacePanel from '../components/WorkspacePanel.vue';
 import {
@@ -2649,6 +2650,11 @@ function toggleWorkspaceSection(sectionId: WorkspaceSectionId, visible: boolean)
   workspaceLayout.value = workspaceLayout.value.map((panel) => (panel.id === sectionId ? { ...panel, visible } : panel));
 }
 
+function revealWorkspaceSection(sectionId: WorkspaceSectionId) {
+  workspaceLayout.value = workspaceLayout.value.map((panel) => (panel.id === sectionId ? { ...panel, visible: true } : panel));
+  projectStatus.value = `${workspaceSectionLabel(sectionId)} panel opened`;
+}
+
 function applyWorkspacePreset(presetId: WorkspacePresetId) {
   workspaceLayout.value = createWorkspaceLayoutForPreset(presetId);
 }
@@ -2832,7 +2838,6 @@ onBeforeUnmount(() => {
               v-else-if="panel.id === 'transcription'"
               :asset="selectedTranscriptionAsset"
               :transcript="selectedTranscript"
-              :caption-track="selectedCaptionTrack"
               :providers="transcriptionProviderOptions"
               :provider-id="transcriptionProviderId"
               :api-key="transcriptionApiKey"
@@ -2843,6 +2848,22 @@ onBeforeUnmount(() => {
               :progress="transcriptionProgress"
               :is-transcribing="isTranscribing"
               :error="transcriptionError"
+              @update:provider-id="updateTranscriptionProvider"
+              @update:api-key="updateTranscriptionApiKey"
+              @update:language="transcriptionLanguage = $event"
+              @update:prompt="transcriptionPrompt = $event"
+              @update:speaker-diarization="transcriptionSpeakerDiarization = $event"
+              @update:expected-speakers="transcriptionExpectedSpeakers = $event"
+              @start="startTranscription"
+              @cancel="cancelTranscription"
+              @delete="deleteSelectedTranscript"
+            />
+
+            <TranscriptPanel
+              v-else-if="panel.id === 'transcript'"
+              :asset="selectedTranscriptionAsset"
+              :transcript="selectedTranscript"
+              :caption-track="selectedCaptionTrack"
               :search-query="transcriptSearchQuery"
               :selection-ranges="selectedTranscriptSelections"
               :draft-selection="transcriptDraftSelection"
@@ -2857,16 +2878,8 @@ onBeforeUnmount(() => {
               :ai-edit-proposal="aiEditProposal"
               :is-ai-editing="isAiEditing"
               :ai-edit-error="aiEditError"
-              @update:provider-id="updateTranscriptionProvider"
-              @update:api-key="updateTranscriptionApiKey"
-              @update:language="transcriptionLanguage = $event"
-              @update:prompt="transcriptionPrompt = $event"
-              @update:speaker-diarization="transcriptionSpeakerDiarization = $event"
-              @update:expected-speakers="transcriptionExpectedSpeakers = $event"
+              @request-transcription="revealWorkspaceSection('transcription')"
               @update:search-query="transcriptSearchQuery = $event"
-              @start="startTranscription"
-              @cancel="cancelTranscription"
-              @delete="deleteSelectedTranscript"
               @seek="seekTranscriptSource"
               @add-range="addTranscriptRangeToTimeline"
               @preview-selection="previewTranscriptSelection"
@@ -2938,6 +2951,7 @@ onBeforeUnmount(() => {
               @export-all-ai-clip-candidates="startAllAiClipCandidateExports"
               @cancel-ai-clip-export="cancelAiClipExport"
               @clear-ai-clip-export-results="clearAiClipExportResults"
+              @request-transcription="revealWorkspaceSection('transcription')"
               @seek="seekTranscriptSource"
             />
 

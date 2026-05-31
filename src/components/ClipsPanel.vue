@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Download, Eye, FolderPlus, Loader2, Scissors, Square, Trash2, X } from '@lucide/vue';
+import { Download, Eye, FileText, FolderPlus, Loader2, Scissors, Square, Trash2, X } from '@lucide/vue';
 
 import type { TranscriptDocument } from '../engine';
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
@@ -139,6 +139,7 @@ const emit = defineEmits<{
   exportAllAiClipCandidates: [];
   cancelAiClipExport: [];
   clearAiClipExportResults: [];
+  requestTranscription: [];
   seek: [payload: { assetId: string; sourceTime: number }];
 }>();
 
@@ -323,8 +324,20 @@ function formatSize(value: number) {
 
     <div v-if="!asset" class="empty-state">Select a video or audio asset to generate clip candidates.</div>
     <div v-else-if="asset.kind === 'image'" class="empty-state">AI clipping requires a video or audio asset.</div>
-    <div v-else-if="!transcript" class="empty-state">Transcribe the selected asset before generating clips.</div>
-    <div v-else-if="transcript.status !== 'completed'" class="empty-state">Wait for the selected transcript to complete before generating clips.</div>
+    <div v-else-if="!transcript" class="empty-state">
+      <p>No transcript exists for the selected asset.</p>
+      <button class="secondary-action compact" type="button" @click="emit('requestTranscription')">
+        <FileText :size="14" />
+        <span>Open Transcription</span>
+      </button>
+    </div>
+    <div v-else-if="transcript.status !== 'completed'" class="empty-state">
+      <p>Wait for the selected transcript to complete before generating clips.</p>
+      <button class="secondary-action compact" type="button" @click="emit('requestTranscription')">
+        <FileText :size="14" />
+        <span>Open Transcription</span>
+      </button>
+    </div>
 
     <template v-else>
       <section class="property-section ai-clip-controls">

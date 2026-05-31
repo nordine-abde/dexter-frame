@@ -1,6 +1,6 @@
 import type { ProjectWorkspaceType } from "../engine";
 
-export type WorkspaceSectionId = "media" | "preview" | "inspector" | "transcription" | "clips" | "timeline";
+export type WorkspaceSectionId = "media" | "preview" | "inspector" | "transcription" | "transcript" | "clips" | "timeline";
 export type WorkspacePresetId = "editing" | "ai-editing" | "captions" | "clipping";
 
 export interface WorkspaceSectionDefinition {
@@ -23,7 +23,8 @@ export const WORKSPACE_SECTIONS: readonly WorkspaceSectionDefinition[] = [
   { id: "media", label: "Media" },
   { id: "preview", label: "Preview" },
   { id: "inspector", label: "Inspector" },
-  { id: "transcription", label: "Transcription / AI Editing" },
+  { id: "transcription", label: "Transcription" },
+  { id: "transcript", label: "Transcript" },
   { id: "clips", label: "Clips" },
   { id: "timeline", label: "Timeline" },
 ];
@@ -40,15 +41,16 @@ const DEFAULT_SECTION_SIZES: Record<WorkspaceSectionId, number> = {
   preview: 2,
   inspector: 1,
   transcription: 2,
+  transcript: 2,
   clips: 2.2,
   timeline: 1.15,
 };
 
 const PRESET_VISIBLE_SECTIONS: Record<WorkspacePresetId, readonly WorkspaceSectionId[]> = {
   editing: ["media", "preview", "inspector", "timeline"],
-  "ai-editing": ["media", "transcription", "preview", "timeline"],
-  captions: ["media", "transcription", "preview", "timeline"],
-  clipping: ["media", "clips", "preview", "timeline"],
+  "ai-editing": ["media", "transcription", "transcript", "preview", "timeline"],
+  captions: ["media", "transcription", "transcript", "preview", "timeline"],
+  clipping: ["media", "transcription", "clips", "preview", "timeline"],
 };
 
 export function createWorkspaceLayoutForPreset(presetId: WorkspacePresetId): WorkspacePanelState[] {

@@ -515,6 +515,7 @@ button:disabled {
 }
 
 .workspace-panel-transcription,
+.workspace-panel-transcript,
 .workspace-panel-clips {
   min-width: 340px;
 }
@@ -555,7 +556,7 @@ button:disabled {
   flex: 1 1 auto;
 }
 
-.workspace-panel-transcription .transcript-list {
+.workspace-panel-transcript .transcript-list {
   max-height: none;
 }
 
@@ -1002,7 +1003,8 @@ button:disabled {
   flex-direction: column;
 }
 
-.transcription-panel {
+.transcription-panel,
+.transcript-panel {
   display: flex;
   width: 320px;
   flex: 0 0 320px;
@@ -2092,6 +2094,7 @@ button:disabled {
 .workspace-panel-body > .preview-panel,
 .workspace-panel-body > .inspector-panel,
 .workspace-panel-body > .transcription-panel,
+.workspace-panel-body > .transcript-panel,
 .workspace-panel-body > .clips-panel,
 .workspace-panel-body > .timeline-panel {
   width: 100%;

@@ -30,6 +30,9 @@ integrations should not require an application backend.
 - Transcription, captions, AI editing, clipping, media, preview, inspector, and
   timeline tools are configurable sections in one editor surface. Status remains
   fixed so project state stays visible while layouts change.
+- Transcription generation should be a shared workspace section, not repeated
+  inside each AI feature. Feature panels consume existing transcripts and guide
+  users to the shared transcription panel when a transcript is missing.
 - Keep the project friendly to open source users, contributors, and reviewers.
 - Avoid an application-owned backend in the initial architecture.
 - Allow optional user-provided API keys for AI providers, while keeping key
@@ -240,6 +243,28 @@ integrations should not require an application backend.
 - Provider adapters should expose capability metadata before a job starts:
   word timestamps, speaker diarization, streaming support, supported languages,
   provider limits, async job behavior, and whether audio leaves the browser.
+
+### Transcription UX Model
+
+- Treat transcription as a central project capability. The workspace should have
+  a generic Transcription panel whose job is to select a source asset, extract
+  audio when needed, choose the provider, start or retry generation, show
+  progress, and expose transcript status.
+- Keep transcript consumption separate from transcript generation. Transcript
+  editing/highlighting, AI editing, captions, and clipping can display transcript
+  text and ranges, but they should not duplicate provider settings or job
+  controls.
+- AI Editing, Captions, and Clipping workspace presets should include the shared
+  Transcription panel by default so users can discover the required setup without
+  leaving the workflow.
+- When a workflow needs a transcript and none exists, show a clear empty state
+  with a direct action to reveal or focus the Transcription panel. Avoid dead-end
+  messages such as asking the user to transcribe without showing where that
+  action lives.
+- Persist transcripts at project/source-asset level, not at feature level. All
+  transcript-driven workflows should read the same canonical transcript and
+  write their own derived artifacts separately, such as highlight ranges,
+  caption tracks, AI edit proposals, or clip proposals.
 
 ### Project Files and Sharing
 
