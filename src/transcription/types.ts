@@ -108,7 +108,9 @@ export interface TranscriptionProviderCapabilities {
   readonly supportsAsyncJobs: boolean;
   readonly supportsCancellation: boolean;
   readonly maxUploadBytes?: number;
+  readonly maxDurationSeconds?: number;
   readonly supportedInputMimeTypes?: readonly string[];
+  readonly supportedInputExtensions?: readonly string[];
 }
 
 export type TranscriptionJobPhase =
@@ -139,11 +141,20 @@ export interface TranscriptionRequest {
   readonly sourceAssetName: string;
   readonly sourceDuration: number;
   readonly file: File | Blob;
+  readonly chunks?: readonly TranscriptionUploadChunk[];
   readonly apiKey: string;
   readonly language?: string;
   readonly prompt?: string;
   readonly speakerDiarization?: boolean;
   readonly expectedSpeakers?: number;
+}
+
+export interface TranscriptionUploadChunk {
+  readonly file: File | Blob;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly transcriptStart: number;
+  readonly transcriptEnd: number;
 }
 
 export interface TranscriptionProviderOptions {
@@ -162,8 +173,10 @@ export interface TranscriptionProvider {
 
 export type TranscriptionErrorCode =
   | "missing-api-key"
+  | "invalid-request"
   | "unsupported-file-type"
   | "file-too-large"
+  | "duration-too-long"
   | "audio-extraction-failed"
   | "browser-upload-blocked"
   | "provider-auth-failed"

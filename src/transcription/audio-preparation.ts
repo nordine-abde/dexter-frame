@@ -14,6 +14,12 @@ export interface PrepareTranscriptionAudioUploadInput {
   readonly sourceAssetName: string;
   readonly sourceKind: TranscriptionAudioSourceKind;
   readonly source: File | Blob;
+  readonly sourceDuration?: number;
+}
+
+export interface PrepareTranscriptionAudioUploadChunkingOptions {
+  readonly maxChunkBytes: number;
+  readonly overlapSeconds?: number;
 }
 
 export interface PrepareTranscriptionAudioUploadOptions {
@@ -21,15 +27,39 @@ export interface PrepareTranscriptionAudioUploadOptions {
   readonly onProgress?: (progress: TranscriptionProgress) => void;
   readonly progressStart?: number;
   readonly progressEnd?: number;
+  readonly wavChunking?: PrepareTranscriptionAudioUploadChunkingOptions;
+}
+
+export interface PreparedTranscriptionAudioUploadChunk {
+  readonly file: File | Blob;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly transcriptStart: number;
+  readonly transcriptEnd: number;
 }
 
 export interface PreparedTranscriptionAudioUpload {
   readonly file: File | Blob;
+  readonly chunks: readonly PreparedTranscriptionAudioUploadChunk[];
   readonly derived: boolean;
   readonly mimeType: string;
   readonly sampleRate?: number;
   readonly channels?: number;
 }
+
+interface NormalizedWavChunkingOptions {
+  readonly maxChunkBytes: number;
+  readonly overlapSeconds: number;
+}
+
+interface WavChunkSampleRange {
+  readonly sourceStartSample: number;
+  readonly sourceEndSample: number;
+  readonly transcriptStartSample: number;
+  readonly transcriptEndSample: number;
+}
+
+type AudioPreparationProgressEmitter = ReturnType<typeof createAudioPreparationProgressEmitter>;
 
 export async function prepareTranscriptionAudioUpload(
   input: PrepareTranscriptionAudioUploadInput,
@@ -37,8 +67,13 @@ export async function prepareTranscriptionAudioUpload(
 ): Promise<PreparedTranscriptionAudioUpload> {
   const emit = createAudioPreparationProgressEmitter(input, options);
   throwIfAudioPreparationCancelled(options.signal);
+  const wavChunking = normalizeWavChunkingOptions(options.wavChunking);
 
-  if (input.sourceKind === "audio") {
+  if (input.sourceKind === "audio" && (!wavChunking || input.source.size <= wavChunking.maxChunkBytes)) {
+    const sourceDuration = wavChunking
+      ? requireKnownSourceDuration(input)
+      : normalizeSourceDuration(input.sourceDuration) ?? 0;
+
     emit(1, "Using original audio file for transcription.", {
       uploadedBytes: input.source.size,
       totalBytes: input.source.size,
@@ -46,12 +81,36 @@ export async function prepareTranscriptionAudioUpload(
 
     return {
       file: input.source,
+      chunks: [
+        createPreparedUploadChunk({
+          file: input.source,
+          sourceStart: 0,
+          sourceEnd: sourceDuration,
+          transcriptStart: 0,
+          transcriptEnd: sourceDuration,
+        }),
+      ],
       derived: false,
       mimeType: input.source.type || "application/octet-stream",
     };
   }
 
-  emit(0, "Reading source video for audio extraction.", {
+  return await prepareDerivedTranscriptionAudioUpload(input, options, emit, wavChunking);
+}
+
+async function prepareDerivedTranscriptionAudioUpload(
+  input: PrepareTranscriptionAudioUploadInput,
+  options: PrepareTranscriptionAudioUploadOptions,
+  emit: AudioPreparationProgressEmitter,
+  wavChunking: NormalizedWavChunkingOptions | null,
+): Promise<PreparedTranscriptionAudioUpload> {
+  const sourceLabel = input.sourceKind === "video" ? "video" : "audio";
+  const readMessage =
+    input.sourceKind === "video"
+      ? "Reading source video for audio extraction."
+      : "Reading source audio for chunked transcription.";
+
+  emit(0, readMessage, {
     uploadedBytes: 0,
     totalBytes: input.source.size,
   });
@@ -59,7 +118,7 @@ export async function prepareTranscriptionAudioUpload(
   try {
     const sourceBuffer = await withAudioPreparationAbort(input.source.arrayBuffer(), options.signal);
     throwIfAudioPreparationCancelled(options.signal);
-    emit(0.2, "Decoding source video audio.", {
+    emit(0.2, `Decoding source ${sourceLabel} audio.`, {
       uploadedBytes: input.source.size,
       totalBytes: input.source.size,
     });
@@ -70,11 +129,46 @@ export async function prepareTranscriptionAudioUpload(
 
     const speechAudio = await resampleToSpeechAudio(decodedAudio, options.signal);
     assertDecodedAudioBuffer(speechAudio);
+
+    if (wavChunking) {
+      emit(0.72, "Encoding temporary transcription WAV chunks.");
+
+      const chunks = await encodePcm16WavChunks(
+        speechAudio,
+        input.sourceAssetName,
+        wavChunking,
+        options.signal,
+        (fraction) => {
+          emit(0.72 + fraction * 0.26, "Encoding temporary transcription WAV chunks.");
+        },
+      );
+      const firstChunk = chunks[0];
+      if (!firstChunk) {
+        throw new TranscriptionError("audio-extraction-failed", "No transcription audio chunks were created.");
+      }
+      const totalBytes = chunks.reduce((sum, chunk) => sum + chunk.file.size, 0);
+
+      emit(1, "Audio chunks are ready for transcription.", {
+        uploadedBytes: totalBytes,
+        totalBytes,
+      });
+
+      return {
+        file: firstChunk.file,
+        chunks,
+        derived: true,
+        mimeType: WAV_MIME_TYPE,
+        sampleRate: TRANSCRIPTION_WAV_SAMPLE_RATE,
+        channels: TRANSCRIPTION_WAV_CHANNELS,
+      };
+    }
+
     emit(0.72, "Encoding temporary transcription WAV.");
 
     const wavFile = await encodePcm16WavFile(speechAudio, input.sourceAssetName, options.signal, (fraction) => {
       emit(0.72 + fraction * 0.26, "Encoding temporary transcription WAV.");
     });
+    const sourceDuration = sampleCountToSeconds(speechAudio.length, speechAudio.sampleRate);
 
     emit(1, "Audio is ready for transcription.", {
       uploadedBytes: wavFile.size,
@@ -83,6 +177,15 @@ export async function prepareTranscriptionAudioUpload(
 
     return {
       file: wavFile,
+      chunks: [
+        createPreparedUploadChunk({
+          file: wavFile,
+          sourceStart: 0,
+          sourceEnd: sourceDuration,
+          transcriptStart: 0,
+          transcriptEnd: sourceDuration,
+        }),
+      ],
       derived: true,
       mimeType: WAV_MIME_TYPE,
       sampleRate: TRANSCRIPTION_WAV_SAMPLE_RATE,
@@ -95,7 +198,9 @@ export async function prepareTranscriptionAudioUpload(
 
     throw new TranscriptionError(
       "audio-extraction-failed",
-      "Could not extract audio from this video in the browser. The browser may not support its container or audio codec.",
+      input.sourceKind === "video"
+        ? "Could not extract audio from this video in the browser. The browser may not support its container or audio codec."
+        : "Could not prepare this audio file for chunked transcription in the browser. The browser may not support its container or audio codec.",
       {
         originalError: error,
       },
@@ -164,6 +269,133 @@ async function encodePcm16WavFile(
   }
 
   const fileName = createDerivedWavFileName(sourceAssetName);
+  return createWavFile(wavBuffer, fileName);
+}
+
+async function encodePcm16WavChunks(
+  audioBuffer: AudioBuffer,
+  sourceAssetName: string,
+  chunking: NormalizedWavChunkingOptions,
+  signal: AbortSignal | undefined,
+  onProgress: (fraction: number) => void,
+): Promise<PreparedTranscriptionAudioUploadChunk[]> {
+  const channelData = audioBuffer.getChannelData(0);
+  const ranges = createWavChunkSampleRanges(audioBuffer.length, audioBuffer.sampleRate, chunking);
+  const totalEncodeSamples = ranges.reduce(
+    (sum, range) => sum + range.sourceEndSample - range.sourceStartSample,
+    0,
+  );
+  let encodedSamples = 0;
+  const chunks: PreparedTranscriptionAudioUploadChunk[] = [];
+
+  for (let chunkIndex = 0; chunkIndex < ranges.length; chunkIndex += 1) {
+    const range = ranges[chunkIndex];
+    if (!range) {
+      continue;
+    }
+
+    const sampleCount = range.sourceEndSample - range.sourceStartSample;
+    const wavBuffer = new ArrayBuffer(WAV_HEADER_BYTES + sampleCount * PCM_BYTES_PER_SAMPLE);
+    const view = new DataView(wavBuffer);
+
+    writeWavHeader(view, {
+      sampleRate: audioBuffer.sampleRate,
+      sampleCount,
+      channels: TRANSCRIPTION_WAV_CHANNELS,
+    });
+
+    for (let offset = 0; offset < sampleCount; offset += ENCODE_CHUNK_SIZE) {
+      throwIfAudioPreparationCancelled(signal);
+      const end = Math.min(sampleCount, offset + ENCODE_CHUNK_SIZE);
+
+      for (let index = offset; index < end; index += 1) {
+        const sourceIndex = range.sourceStartSample + index;
+        const sample = Math.max(-1, Math.min(1, channelData[sourceIndex] ?? 0));
+        const pcm = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+        view.setInt16(WAV_HEADER_BYTES + index * PCM_BYTES_PER_SAMPLE, pcm, true);
+      }
+
+      encodedSamples += end - offset;
+      onProgress(totalEncodeSamples === 0 ? 1 : encodedSamples / totalEncodeSamples);
+      await yieldToBrowser(signal);
+    }
+
+    if (wavBuffer.byteLength > chunking.maxChunkBytes) {
+      throw new TranscriptionError(
+        "file-too-large",
+        "A prepared transcription WAV chunk exceeds the configured upload byte limit.",
+      );
+    }
+
+    chunks.push(
+      createPreparedUploadChunk({
+        file: createWavFile(
+          wavBuffer,
+          createDerivedChunkWavFileName(sourceAssetName, chunkIndex, ranges.length),
+        ),
+        sourceStart: sampleCountToSeconds(range.sourceStartSample, audioBuffer.sampleRate),
+        sourceEnd: sampleCountToSeconds(range.sourceEndSample, audioBuffer.sampleRate),
+        transcriptStart: sampleCountToSeconds(range.transcriptStartSample, audioBuffer.sampleRate),
+        transcriptEnd: sampleCountToSeconds(range.transcriptEndSample, audioBuffer.sampleRate),
+      }),
+    );
+  }
+
+  return chunks;
+}
+
+function createWavChunkSampleRanges(
+  sampleCount: number,
+  sampleRate: number,
+  chunking: NormalizedWavChunkingOptions,
+): readonly WavChunkSampleRange[] {
+  const maxSamplesPerChunk = getMaxPcmSamplesForWavBytes(chunking.maxChunkBytes);
+  const overlapSamples = Math.floor(chunking.overlapSeconds * sampleRate);
+
+  if (sampleCount <= maxSamplesPerChunk) {
+    return [
+      {
+        sourceStartSample: 0,
+        sourceEndSample: sampleCount,
+        transcriptStartSample: 0,
+        transcriptEndSample: sampleCount,
+      },
+    ];
+  }
+
+  if (overlapSamples * 2 >= maxSamplesPerChunk) {
+    throw new TranscriptionError(
+      "file-too-large",
+      "The transcription WAV chunk overlap is too large for the configured upload byte limit.",
+    );
+  }
+
+  const transcriptSamplesPerChunk = maxSamplesPerChunk - overlapSamples * 2;
+  const ranges: WavChunkSampleRange[] = [];
+
+  for (let transcriptStartSample = 0; transcriptStartSample < sampleCount; ) {
+    const transcriptEndSample = Math.min(sampleCount, transcriptStartSample + transcriptSamplesPerChunk);
+    const sourceStartSample = Math.max(0, transcriptStartSample - overlapSamples);
+    const sourceEndSample = Math.min(sampleCount, transcriptEndSample + overlapSamples);
+
+    ranges.push({
+      sourceStartSample,
+      sourceEndSample,
+      transcriptStartSample,
+      transcriptEndSample,
+    });
+
+    transcriptStartSample = transcriptEndSample;
+  }
+
+  return ranges;
+}
+
+function getMaxPcmSamplesForWavBytes(maxChunkBytes: number): number {
+  return Math.floor((maxChunkBytes - WAV_HEADER_BYTES) / PCM_BYTES_PER_SAMPLE);
+}
+
+function createWavFile(wavBuffer: ArrayBuffer, fileName: string): File | Blob {
   return typeof File === "function"
     ? new File([wavBuffer], fileName, { type: WAV_MIME_TYPE, lastModified: Date.now() })
     : new Blob([wavBuffer], { type: WAV_MIME_TYPE });
@@ -200,6 +432,82 @@ function writeAscii(view: DataView, offset: number, value: string): void {
   for (let index = 0; index < value.length; index += 1) {
     view.setUint8(offset + index, value.charCodeAt(index));
   }
+}
+
+function normalizeWavChunkingOptions(
+  options: PrepareTranscriptionAudioUploadChunkingOptions | undefined,
+): NormalizedWavChunkingOptions | null {
+  if (!options) {
+    return null;
+  }
+
+  if (!Number.isFinite(options.maxChunkBytes)) {
+    throw new TranscriptionError("file-too-large", "The transcription WAV chunk byte limit must be a finite number.");
+  }
+
+  const maxChunkBytes = Math.floor(options.maxChunkBytes);
+  if (maxChunkBytes < WAV_HEADER_BYTES + PCM_BYTES_PER_SAMPLE) {
+    throw new TranscriptionError(
+      "file-too-large",
+      "The transcription WAV chunk byte limit is too small to hold WAV audio.",
+    );
+  }
+
+  const overlapSeconds = options.overlapSeconds ?? 0;
+  if (!Number.isFinite(overlapSeconds) || overlapSeconds < 0) {
+    throw new TranscriptionError(
+      "audio-extraction-failed",
+      "The transcription WAV chunk overlap must be a non-negative finite number of seconds.",
+    );
+  }
+
+  return {
+    maxChunkBytes,
+    overlapSeconds,
+  };
+}
+
+function requireKnownSourceDuration(input: PrepareTranscriptionAudioUploadInput): number {
+  const sourceDuration = normalizeSourceDuration(input.sourceDuration);
+  if (sourceDuration === null) {
+    throw new TranscriptionError(
+      "audio-extraction-failed",
+      "Audio source duration is required to describe an unmodified audio upload chunk.",
+    );
+  }
+
+  return sourceDuration;
+}
+
+function normalizeSourceDuration(sourceDuration: number | undefined): number | null {
+  if (sourceDuration === undefined || !Number.isFinite(sourceDuration) || sourceDuration < 0) {
+    return null;
+  }
+
+  return sourceDuration;
+}
+
+function createPreparedUploadChunk(
+  chunk: PreparedTranscriptionAudioUploadChunk,
+): PreparedTranscriptionAudioUploadChunk {
+  const sourceStart = normalizeTimelineSecond(chunk.sourceStart);
+  const transcriptStart = normalizeTimelineSecond(chunk.transcriptStart);
+
+  return {
+    file: chunk.file,
+    sourceStart,
+    sourceEnd: Math.max(sourceStart, normalizeTimelineSecond(chunk.sourceEnd)),
+    transcriptStart,
+    transcriptEnd: Math.max(transcriptStart, normalizeTimelineSecond(chunk.transcriptEnd)),
+  };
+}
+
+function sampleCountToSeconds(sampleCount: number, sampleRate: number): number {
+  return sampleCount / sampleRate;
+}
+
+function normalizeTimelineSecond(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
 function assertDecodedAudioBuffer(audioBuffer: AudioBuffer): void {
@@ -273,6 +581,16 @@ function createDerivedWavFileName(sourceAssetName: string): string {
   const trimmedName = sourceAssetName.trim() || "source-media";
   const baseName = trimmedName.replace(/\.[^./\\]+$/, "") || "source-media";
   return `${baseName}.transcription.wav`;
+}
+
+function createDerivedChunkWavFileName(sourceAssetName: string, chunkIndex: number, chunkCount: number): string {
+  if (chunkCount <= 1) {
+    return createDerivedWavFileName(sourceAssetName);
+  }
+
+  const fileName = createDerivedWavFileName(sourceAssetName);
+  const chunkNumber = String(chunkIndex + 1).padStart(String(chunkCount).length, "0");
+  return fileName.replace(/\.wav$/, `.chunk-${chunkNumber}-of-${chunkCount}.wav`);
 }
 
 function withAudioPreparationAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {

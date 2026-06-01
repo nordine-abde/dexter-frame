@@ -145,6 +145,8 @@ const VIDEO_OVERLAY_TRACK_ID = DEFAULT_VIDEO_OVERLAY_TRACK_ID;
 const VIDEO_PRIMARY_TRACK_ID = DEFAULT_VIDEO_PRIMARY_TRACK_ID;
 const AUDIO_PRIMARY_TRACK_ID = DEFAULT_AUDIO_PRIMARY_TRACK_ID;
 const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
+const OPENAI_WHISPER_WAV_CHUNK_TARGET_BYTES = 24_000_000;
+const OPENAI_WHISPER_WAV_CHUNK_OVERLAP_SECONDS = 1;
 const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
 const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 const AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
@@ -1973,17 +1975,30 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
   updatePlaybackState(false);
 
   try {
+    const transcriptionCapabilities = selectedTranscriptionProvider.value.capabilities;
+    const wavChunking =
+      transcriptionCapabilities.id === 'openai-whisper'
+        ? {
+            maxChunkBytes: Math.min(
+              transcriptionCapabilities.maxUploadBytes ?? OPENAI_WHISPER_WAV_CHUNK_TARGET_BYTES,
+              OPENAI_WHISPER_WAV_CHUNK_TARGET_BYTES,
+            ),
+            overlapSeconds: OPENAI_WHISPER_WAV_CHUNK_OVERLAP_SECONDS,
+          }
+        : undefined;
     const audioUpload = await prepareTranscriptionAudioUpload(
       {
         jobId,
         sourceAssetName: asset.name,
         sourceKind: asset.kind === 'audio' ? 'audio' : 'video',
         source: file,
+        sourceDuration: asset.duration,
       },
       {
         signal: controller.signal,
         progressStart: 0.02,
         progressEnd: TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END,
+        wavChunking,
         onProgress: updateTranscriptionProgress,
       },
     );
@@ -1994,6 +2009,7 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
         sourceAssetName: asset.name,
         sourceDuration: asset.duration,
         file: audioUpload.file,
+        chunks: audioUpload.chunks,
         apiKey: transcriptionApiKey.value,
         language: transcriptionLanguage.value.trim() || undefined,
         prompt: transcriptionPrompt.value.trim() || undefined,

@@ -24,10 +24,29 @@ import {
   type TranscriptionProviderId,
   type TranscriptionProviderOptions,
   type TranscriptionRequest,
+  type TranscriptionUploadChunk,
 } from "./types";
 
 const OPENAI_WHISPER_MODEL_ID = "whisper-1";
 const OPENAI_TRANSCRIPTIONS_ENDPOINT = "https://api.openai.com/v1/audio/transcriptions";
+const OPENAI_WHISPER_MAX_UPLOAD_BYTES = 25_000_000;
+const OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS = ["flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm"] as const;
+const OPENAI_WHISPER_SUPPORTED_INPUT_MIME_TYPES = [
+  "application/ogg",
+  "audio/flac",
+  "audio/mp3",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/mpga",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "audio/x-flac",
+  "audio/x-m4a",
+  "audio/x-wav",
+  "video/mp4",
+  "video/webm",
+] as const;
 
 const ASSEMBLYAI_BASE_URL = "https://api.assemblyai.com";
 const ASSEMBLYAI_UPLOAD_ENDPOINT = `${ASSEMBLYAI_BASE_URL}/v2/upload`;
@@ -35,6 +54,8 @@ const ASSEMBLYAI_TRANSCRIPT_ENDPOINT = `${ASSEMBLYAI_BASE_URL}/v2/transcript`;
 const ASSEMBLYAI_SPEECH_MODELS = ["universal-3-pro", "universal-2"] as const;
 const ASSEMBLYAI_MODEL_ID = ASSEMBLYAI_SPEECH_MODELS.join("+");
 const ASSEMBLYAI_POLL_INTERVAL_MS = 3_000;
+const ASSEMBLYAI_MAX_UPLOAD_BYTES = 2_200_000_000;
+const ASSEMBLYAI_MAX_DURATION_SECONDS = 10 * 60 * 60;
 
 export const openAIWhisperTranscriptionProvider: TranscriptionProvider = {
   capabilities: {
@@ -51,6 +72,9 @@ export const openAIWhisperTranscriptionProvider: TranscriptionProvider = {
     supportsPrompt: true,
     supportsAsyncJobs: false,
     supportsCancellation: true,
+    maxUploadBytes: OPENAI_WHISPER_MAX_UPLOAD_BYTES,
+    supportedInputMimeTypes: OPENAI_WHISPER_SUPPORTED_INPUT_MIME_TYPES,
+    supportedInputExtensions: OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS,
   },
   transcribe: transcribeWithOpenAIWhisper,
 };
@@ -70,6 +94,8 @@ export const assemblyAITranscriptionProvider: TranscriptionProvider = {
     supportsPrompt: false,
     supportsAsyncJobs: true,
     supportsCancellation: false,
+    maxUploadBytes: ASSEMBLYAI_MAX_UPLOAD_BYTES,
+    maxDurationSeconds: ASSEMBLYAI_MAX_DURATION_SECONDS,
   },
   transcribe: transcribeWithAssemblyAI,
 };
@@ -98,53 +124,73 @@ async function transcribeWithOpenAIWhisper(
     emit("validating", 0, "Validating OpenAI Whisper transcription request.");
     throwIfCancelled(options.signal, providerId);
     assertApiKey(request.apiKey, providerId, "OpenAI Whisper");
-
-    const formData = new FormData();
-    formData.append("file", request.file, getUploadFileName(request.file, request.sourceAssetName));
-    formData.append("model", OPENAI_WHISPER_MODEL_ID);
-    formData.append("response_format", "verbose_json");
-    formData.append("timestamp_granularities[]", "word");
-    formData.append("timestamp_granularities[]", "segment");
-
-    const language = optionalTrimmedText(request.language);
-    if (language) {
-      formData.append("language", language);
-    }
-
+    const language = normalizeOpenAILanguageHint(request.language);
     const prompt = optionalTrimmedText(request.prompt);
-    if (prompt) {
-      formData.append("prompt", prompt);
-    }
+    const chunks = resolveOpenAIUploadChunks(request);
+    const hasChunkMetadata = (request.chunks?.length ?? 0) > 0;
+    const totalBytes = sumUploadBytes(chunks);
 
-    emit("uploading", 0.15, "Uploading audio to OpenAI.", {
+    emit("uploading", 0.15, openAIUploadMessage(0, chunks.length), {
       uploadedBytes: 0,
-      totalBytes: request.file.size,
+      totalBytes,
     });
 
-    const response = await fetchJson(OPENAI_TRANSCRIPTIONS_ENDPOINT, {
-      providerId,
-      providerLabel: "OpenAI Whisper",
-      endpointLabel: "OpenAI transcription",
-      init: {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${request.apiKey}`,
+    const chunkResults: OpenAIWhisperChunkResult[] = [];
+    let uploadedBytes = 0;
+
+    for (let index = 0; index < chunks.length; index += 1) {
+      const chunk = chunks[index];
+      if (chunk === undefined) {
+        continue;
+      }
+
+      if (index > 0) {
+        emit("uploading", openAIUploadProgress(uploadedBytes, totalBytes), openAIUploadMessage(index, chunks.length), {
+          uploadedBytes,
+          totalBytes,
+        });
+      }
+
+      const response = await fetchJson(OPENAI_TRANSCRIPTIONS_ENDPOINT, {
+        providerId,
+        providerLabel: "OpenAI Whisper",
+        endpointLabel: "OpenAI transcription",
+        init: {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${request.apiKey}`,
+          },
+          body: createOpenAIWhisperFormData(chunk, language, prompt),
+          signal: options.signal,
         },
-        body: formData,
-        signal: options.signal,
-      },
-    });
+      });
+
+      throwIfCancelled(options.signal, providerId);
+      uploadedBytes += chunk.file.size;
+      chunkResults.push({
+        chunk,
+        response: parseOpenAIWhisperResponse(response),
+      });
+      emit("uploading", openAIUploadProgress(uploadedBytes, totalBytes), openAIUploadCompleteMessage(index, chunks.length), {
+        uploadedBytes,
+        totalBytes,
+      });
+    }
 
     throwIfCancelled(options.signal, providerId);
-    emit("transcribing", 0.75, "OpenAI transcription response received.", {
-      uploadedBytes: request.file.size,
-      totalBytes: request.file.size,
+    emit("transcribing", 0.75, chunks.length > 1 ? "OpenAI transcription responses received." : "OpenAI transcription response received.", {
+      uploadedBytes,
+      totalBytes,
     });
 
-    const parsedResponse = parseOpenAIWhisperResponse(response);
+    const parsedResponse = hasChunkMetadata ? mergeOpenAIWhisperChunkResults(chunkResults) : readOnlyOpenAIWhisperChunkResult(chunkResults).response;
+    const sourceChunks = hasChunkMetadata ? chunks.map((chunk) => ({
+      sourceStart: chunk.sourceStart,
+      sourceEnd: chunk.sourceEnd,
+    } satisfies TranscriptSourceChunkDraft)) : undefined;
 
     emit("normalizing", 0.9, "Normalizing OpenAI transcript.");
-    const document = buildOpenAIWhisperTranscriptDocument(request, parsedResponse);
+    const document = buildOpenAIWhisperTranscriptDocument(request, parsedResponse, sourceChunks);
 
     emit("completed", 1, "OpenAI transcription completed.");
     return document;
@@ -168,6 +214,7 @@ async function transcribeWithAssemblyAI(
     emit("validating", 0, "Validating AssemblyAI transcription request.");
     throwIfCancelled(options.signal, providerId);
     assertApiKey(request.apiKey, providerId, "AssemblyAI");
+    assertAssemblyAIRequestPreflight(request);
 
     emit("uploading", 0.1, "Uploading audio to AssemblyAI.", {
       uploadedBytes: 0,
@@ -231,6 +278,309 @@ async function transcribeWithAssemblyAI(
   }
 }
 
+function resolveOpenAIUploadChunks(request: TranscriptionRequest): readonly ResolvedOpenAIUploadChunk[] {
+  if (request.chunks !== undefined && request.chunks.length > 0) {
+    return request.chunks.map((chunk, index) => resolveOpenAIUploadChunk(request, chunk, index));
+  }
+
+  const sourceEnd = Number.isFinite(request.sourceDuration) && request.sourceDuration > 0 ? request.sourceDuration : 0;
+  const fileName = getOpenAIUploadFileName(request.file, request.sourceAssetName, 0);
+  assertOpenAIUploadFile(request.file, fileName, 0);
+
+  return [{
+    file: request.file,
+    fileName,
+    sourceStart: 0,
+    sourceEnd,
+    transcriptStart: 0,
+    transcriptEnd: sourceEnd,
+  }];
+}
+
+function resolveOpenAIUploadChunk(
+  request: TranscriptionRequest,
+  chunk: TranscriptionUploadChunk,
+  index: number,
+): ResolvedOpenAIUploadChunk {
+  const sourceRange = assertNonNegativeTimeRange(chunk.sourceStart, chunk.sourceEnd, {
+    providerId: "openai-whisper",
+    label: `OpenAI chunk ${index + 1} source range`,
+  });
+  const transcriptRange = assertNonNegativeTimeRange(chunk.transcriptStart, chunk.transcriptEnd, {
+    providerId: "openai-whisper",
+    label: `OpenAI chunk ${index + 1} transcript range`,
+  });
+  const fileName = getOpenAIUploadFileName(chunk.file, request.sourceAssetName, index);
+
+  assertOpenAIUploadFile(chunk.file, fileName, index);
+
+  return {
+    file: chunk.file,
+    fileName,
+    sourceStart: sourceRange.start,
+    sourceEnd: sourceRange.end,
+    transcriptStart: transcriptRange.start,
+    transcriptEnd: transcriptRange.end,
+  };
+}
+
+function assertOpenAIUploadFile(file: File | Blob, fileName: string, index: number): void {
+  assertUploadFileSize(file, {
+    providerId: "openai-whisper",
+    providerLabel: "OpenAI Whisper",
+    maxUploadBytes: OPENAI_WHISPER_MAX_UPLOAD_BYTES,
+    label: `OpenAI chunk ${index + 1}`,
+  });
+
+  const mimeType = normalizeMimeType(file.type);
+  const extension = extensionFromFileName(fileName);
+  const hasSupportedMimeType = mimeType !== undefined && isOpenAIWhisperSupportedMimeType(mimeType);
+  const hasSupportedExtension = extension !== undefined && isOpenAIWhisperSupportedExtension(extension);
+
+  if (!hasSupportedMimeType && !hasSupportedExtension) {
+    throw new TranscriptionError(
+      "unsupported-file-type",
+      `OpenAI Whisper does not support '${fileName}'. Supported formats are ${OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS.join(", ")}.`,
+      {
+        providerId: "openai-whisper",
+        technicalDetails: {
+          fileName,
+          mimeType,
+          supportedInputExtensions: OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS,
+          supportedInputMimeTypes: OPENAI_WHISPER_SUPPORTED_INPUT_MIME_TYPES,
+        },
+      },
+    );
+  }
+}
+
+function assertAssemblyAIRequestPreflight(request: TranscriptionRequest): void {
+  assertUploadFileSize(request.file, {
+    providerId: "assemblyai",
+    providerLabel: "AssemblyAI",
+    maxUploadBytes: ASSEMBLYAI_MAX_UPLOAD_BYTES,
+    label: "AssemblyAI upload",
+  });
+  assertSourceDurationWithinLimit(request.sourceDuration, {
+    providerId: "assemblyai",
+    providerLabel: "AssemblyAI",
+    maxDurationSeconds: ASSEMBLYAI_MAX_DURATION_SECONDS,
+  });
+  normalizeAssemblyAILanguageHint(request.language);
+}
+
+function assertUploadFileSize(
+  file: File | Blob,
+  options: {
+    readonly providerId: TranscriptionProviderId;
+    readonly providerLabel: string;
+    readonly maxUploadBytes: number;
+    readonly label: string;
+  },
+): void {
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    throw new TranscriptionError("invalid-request", `${options.label} must include a non-empty audio file.`, {
+      providerId: options.providerId,
+      technicalDetails: {
+        size: file.size,
+      },
+    });
+  }
+
+  if (file.size > options.maxUploadBytes) {
+    throw new TranscriptionError(
+      "file-too-large",
+      `${options.label} is ${formatByteCount(file.size)}, which exceeds the ${formatByteCount(options.maxUploadBytes)} ${options.providerLabel} upload limit.`,
+      {
+        providerId: options.providerId,
+        technicalDetails: {
+          size: file.size,
+          maxUploadBytes: options.maxUploadBytes,
+        },
+      },
+    );
+  }
+}
+
+function assertSourceDurationWithinLimit(
+  duration: number,
+  options: {
+    readonly providerId: TranscriptionProviderId;
+    readonly providerLabel: string;
+    readonly maxDurationSeconds: number;
+  },
+): void {
+  if (!Number.isFinite(duration) || duration <= 0) {
+    return;
+  }
+
+  if (duration > options.maxDurationSeconds) {
+    throw new TranscriptionError(
+      "duration-too-long",
+      `The source is ${formatDurationLimit(duration)}, which exceeds the ${formatDurationLimit(options.maxDurationSeconds)} ${options.providerLabel} transcription limit.`,
+      {
+        providerId: options.providerId,
+        technicalDetails: {
+          duration,
+          maxDurationSeconds: options.maxDurationSeconds,
+        },
+      },
+    );
+  }
+}
+
+function assertNonNegativeTimeRange(
+  start: number,
+  end: number,
+  options: {
+    readonly providerId: TranscriptionProviderId;
+    readonly label: string;
+  },
+): NormalizedTranscriptTimeRange {
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    throw new TranscriptionError("invalid-request", `${options.label} must use finite seconds.`, {
+      providerId: options.providerId,
+      technicalDetails: { start, end },
+    });
+  }
+
+  if (start < 0 || end < 0 || end < start) {
+    throw new TranscriptionError("invalid-request", `${options.label} must be a non-negative range with end at or after start.`, {
+      providerId: options.providerId,
+      technicalDetails: { start, end },
+    });
+  }
+
+  return { start, end };
+}
+
+function createOpenAIWhisperFormData(
+  chunk: ResolvedOpenAIUploadChunk,
+  language: string | undefined,
+  prompt: string | undefined,
+): FormData {
+  const formData = new FormData();
+
+  formData.append("file", chunk.file, chunk.fileName);
+  formData.append("model", OPENAI_WHISPER_MODEL_ID);
+  formData.append("response_format", "verbose_json");
+  formData.append("timestamp_granularities[]", "word");
+  formData.append("timestamp_granularities[]", "segment");
+
+  if (language) {
+    formData.append("language", language);
+  }
+
+  if (prompt) {
+    formData.append("prompt", prompt);
+  }
+
+  return formData;
+}
+
+function mergeOpenAIWhisperChunkResults(results: readonly OpenAIWhisperChunkResult[]): ParsedOpenAIWhisperResponse {
+  const segments = results.flatMap((result) => offsetOpenAITimedTexts(result.response.segments, result.chunk));
+  const words = results.flatMap((result) => offsetOpenAITimedTexts(result.response.words, result.chunk));
+  const text = joinText(segments.length > 0
+    ? segments.map((segment) => segment.text)
+    : words.length > 0
+      ? words.map((word) => word.text)
+      : results.map((result) => result.response.text));
+  let language: string | undefined;
+  let duration: number | undefined;
+
+  for (const result of results) {
+    if (language === undefined) {
+      language = result.response.language;
+    }
+
+    const responseDuration = result.response.duration === undefined ? undefined : result.chunk.sourceStart + result.response.duration;
+    const chunkDuration = Math.max(result.chunk.sourceEnd, responseDuration ?? 0);
+    duration = duration === undefined ? chunkDuration : Math.max(duration, chunkDuration);
+  }
+
+  if (!text && segments.length === 0 && words.length === 0) {
+    throw new TranscriptionError("normalization-failed", "OpenAI Whisper chunk responses did not include transcript text.");
+  }
+
+  return {
+    text,
+    ...(language === undefined ? {} : { language }),
+    ...(duration === undefined ? {} : { duration }),
+    segments: sortTimedTexts(segments),
+    words: sortTimedTexts(words),
+  };
+}
+
+function readOnlyOpenAIWhisperChunkResult(results: readonly OpenAIWhisperChunkResult[]): OpenAIWhisperChunkResult {
+  const result = results[0];
+  if (result === undefined) {
+    throw new TranscriptionError("normalization-failed", "OpenAI Whisper did not return a transcription response.", {
+      providerId: "openai-whisper",
+    });
+  }
+
+  return result;
+}
+
+function offsetOpenAITimedTexts(
+  values: readonly ParsedTimedText[],
+  chunk: ResolvedOpenAIUploadChunk,
+): readonly ParsedTimedText[] {
+  const transcriptWindow = getOpenAIChunkRelativeTranscriptWindow(chunk);
+
+  return values
+    .filter((value) => timedTextOverlapsTranscriptWindow(value, transcriptWindow))
+    .map((value) => {
+      const start = Math.max(value.start, transcriptWindow.start);
+      const end = Math.min(Math.max(value.end, value.start), transcriptWindow.end);
+
+      return {
+        start: start + chunk.sourceStart,
+        end: Math.max(start, end) + chunk.sourceStart,
+        text: value.text,
+      };
+    });
+}
+
+function getOpenAIChunkRelativeTranscriptWindow(chunk: ResolvedOpenAIUploadChunk): NormalizedTranscriptTimeRange {
+  return {
+    start: chunk.transcriptStart - chunk.sourceStart,
+    end: chunk.transcriptEnd - chunk.sourceStart,
+  };
+}
+
+function timedTextOverlapsTranscriptWindow(value: ParsedTimedText, transcriptWindow: NormalizedTranscriptTimeRange): boolean {
+  const start = Math.max(0, value.start);
+  const end = Math.max(start, value.end);
+
+  if (start === end) {
+    return start >= transcriptWindow.start - 0.001 && start <= transcriptWindow.end + 0.001;
+  }
+
+  return end > transcriptWindow.start + 0.001 && start < transcriptWindow.end - 0.001;
+}
+
+function sortTimedTexts(values: readonly ParsedTimedText[]): readonly ParsedTimedText[] {
+  return [...values].sort((left, right) => left.start - right.start || left.end - right.end || left.text.localeCompare(right.text));
+}
+
+function sumUploadBytes(chunks: readonly ResolvedOpenAIUploadChunk[]): number {
+  return chunks.reduce((total, chunk) => total + chunk.file.size, 0);
+}
+
+function openAIUploadProgress(uploadedBytes: number, totalBytes: number): number {
+  return 0.15 + (uploadedBytes / Math.max(1, totalBytes)) * 0.6;
+}
+
+function openAIUploadMessage(index: number, totalChunks: number): string {
+  return totalChunks > 1 ? `Uploading OpenAI audio chunk ${index + 1} of ${totalChunks}.` : "Uploading audio to OpenAI.";
+}
+
+function openAIUploadCompleteMessage(index: number, totalChunks: number): string {
+  return totalChunks > 1 ? `OpenAI audio chunk ${index + 1} of ${totalChunks} response received.` : "OpenAI upload completed.";
+}
+
 async function pollAssemblyAITranscript(
   request: TranscriptionRequest,
   options: TranscriptionProviderOptions,
@@ -288,6 +638,7 @@ async function pollAssemblyAITranscript(
 function buildOpenAIWhisperTranscriptDocument(
   request: TranscriptionRequest,
   response: ParsedOpenAIWhisperResponse,
+  sourceChunks?: readonly TranscriptSourceChunkDraft[],
 ): TranscriptDocument {
   const text = response.text || joinText(response.segments.map((segment) => segment.text)) || joinText(response.words.map((word) => word.text));
   const wordDrafts = response.words.map((word) => {
@@ -319,6 +670,7 @@ function buildOpenAIWhisperTranscriptDocument(
     providerDuration: response.duration,
     segmentDrafts,
     wordDrafts,
+    sourceChunks,
   });
 }
 
@@ -436,9 +788,7 @@ function buildTranscriptDocument(input: TranscriptDocumentBuildInput): Transcrip
     ...(segment.confidence === undefined ? {} : { confidence: segment.confidence }),
     wordIds: segmentWordIds[index] ?? [],
   } satisfies TranscriptSegment));
-  const sourceChunks = [
-    createSourceChunk(documentId, sourceDuration, input.providerJobId),
-  ];
+  const sourceChunks = createSourceChunks(documentId, sourceDuration, input.providerJobId, input.sourceChunks);
 
   return normalizeTranscriptDocument({
     id: documentId,
@@ -460,15 +810,32 @@ function buildTranscriptDocument(input: TranscriptDocumentBuildInput): Transcrip
   });
 }
 
-function createSourceChunk(
+function createSourceChunks(
   documentId: string,
   sourceDuration: number,
   providerJobId: string | undefined,
+  chunks: readonly TranscriptSourceChunkDraft[] | undefined,
+): readonly TranscriptSourceChunk[] {
+  if (chunks !== undefined && chunks.length > 0) {
+    return chunks.map((chunk, index) => createSourceChunk(documentId, index, chunk.sourceStart, chunk.sourceEnd, chunk.providerJobId ?? providerJobId));
+  }
+
+  return [
+    createSourceChunk(documentId, 0, 0, sourceDuration, providerJobId),
+  ];
+}
+
+function createSourceChunk(
+  documentId: string,
+  index: number,
+  sourceStart: number,
+  sourceEnd: number,
+  providerJobId: string | undefined,
 ): TranscriptSourceChunk {
   return {
-    id: createTranscriptSourceChunkId(documentId, 0, 0, sourceDuration, providerJobId),
-    sourceStart: 0,
-    sourceEnd: sourceDuration,
+    id: createTranscriptSourceChunkId(documentId, index, sourceStart, sourceEnd, providerJobId),
+    sourceStart,
+    sourceEnd,
     ...(providerJobId === undefined ? {} : { providerJobId }),
   };
 }
@@ -611,7 +978,7 @@ function createAssemblyAITranscriptRequest(
   request: TranscriptionRequest,
   uploadUrl: string,
 ): AssemblyAITranscriptRequestBody {
-  const language = optionalTrimmedText(request.language);
+  const language = normalizeAssemblyAILanguageHint(request.language);
   const expectedSpeakers = normalizeExpectedSpeakers(request.expectedSpeakers);
   const speakerLabels = request.speakerDiarization === true || expectedSpeakers !== undefined;
 
@@ -1015,37 +1382,137 @@ function createProgressEmitter(
   };
 }
 
-function getUploadFileName(file: File | Blob, fallbackName: string): string {
-  if ("name" in file && typeof file.name === "string" && file.name.trim()) {
-    return file.name.trim();
-  }
-
-  const fallback = optionalTrimmedText(fallbackName) ?? "audio";
-  return /\.[a-z0-9]{2,5}$/i.test(fallback) ? fallback : `${fallback}${extensionForMimeType(file.type)}`;
+function normalizeOpenAILanguageHint(language: string | undefined): string | undefined {
+  return normalizeLanguageHint(language, {
+    providerId: "openai-whisper",
+    providerLabel: "OpenAI Whisper",
+    pattern: /^[a-z]{2}$/i,
+    expectedFormat: "an ISO-639-1 two-letter code such as 'en'",
+  });
 }
 
-function extensionForMimeType(mimeType: string): string {
-  switch (mimeType.toLowerCase()) {
+function normalizeAssemblyAILanguageHint(language: string | undefined): string | undefined {
+  return normalizeLanguageHint(language, {
+    providerId: "assemblyai",
+    providerLabel: "AssemblyAI",
+    pattern: /^[a-z]{2}(?:[_-][a-z0-9]{2,8})*$/i,
+    expectedFormat: "a two-letter code or locale-style code such as 'en' or 'en_us'",
+  })?.replace(/-/g, "_");
+}
+
+function normalizeLanguageHint(
+  language: string | undefined,
+  options: {
+    readonly providerId: TranscriptionProviderId;
+    readonly providerLabel: string;
+    readonly pattern: RegExp;
+    readonly expectedFormat: string;
+  },
+): string | undefined {
+  const normalized = optionalTrimmedText(language);
+  if (normalized === undefined) {
+    return undefined;
+  }
+
+  if (!options.pattern.test(normalized)) {
+    throw new TranscriptionError(
+      "invalid-request",
+      `${options.providerLabel} language hint must be ${options.expectedFormat}.`,
+      {
+        providerId: options.providerId,
+        technicalDetails: {
+          language,
+        },
+      },
+    );
+  }
+
+  return normalized.toLowerCase();
+}
+
+function getOpenAIUploadFileName(file: File | Blob, fallbackName: string, chunkIndex: number): string {
+  const explicitName = getFileName(file);
+  const mimeExtension = extensionForOpenAIWhisperMimeType(file.type);
+
+  if (explicitName !== undefined) {
+    const explicitExtension = extensionFromFileName(explicitName);
+    if (explicitExtension === undefined || !isOpenAIWhisperSupportedExtension(explicitExtension)) {
+      return mimeExtension === undefined ? explicitName : `${baseFileName(explicitName)}.${mimeExtension}`;
+    }
+
+    return explicitName;
+  }
+
+  const fallbackBase = baseFileName(fallbackName);
+  const fallbackExtension = extensionFromFileName(fallbackName);
+  const suffix = chunkIndex === 0 ? "" : `-chunk-${chunkIndex + 1}`;
+  if (mimeExtension !== undefined) {
+    return `${fallbackBase}${suffix}.${mimeExtension}`;
+  }
+
+  return fallbackExtension === undefined ? `${fallbackBase}${suffix}` : `${fallbackBase}${suffix}.${fallbackExtension}`;
+}
+
+function getFileName(file: File | Blob): string | undefined {
+  if ("name" in file && typeof file.name === "string") {
+    return optionalTrimmedText(file.name);
+  }
+
+  return undefined;
+}
+
+function baseFileName(fileName: string): string {
+  const trimmed = optionalTrimmedText(fileName) ?? "audio";
+  const name = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  const base = name.replace(/\.[a-z0-9]{1,8}$/i, "");
+
+  return optionalTrimmedText(base) ?? "audio";
+}
+
+function extensionFromFileName(fileName: string): string | undefined {
+  const match = /\.([a-z0-9]{1,8})$/i.exec(fileName.trim());
+  return match?.[1]?.toLowerCase();
+}
+
+function normalizeMimeType(mimeType: string | undefined): string | undefined {
+  const normalized = optionalTrimmedText(mimeType)?.split(";")[0]?.trim().toLowerCase();
+  return normalized || undefined;
+}
+
+function isOpenAIWhisperSupportedExtension(extension: string): boolean {
+  return OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS.includes(extension.toLowerCase() as (typeof OPENAI_WHISPER_SUPPORTED_INPUT_EXTENSIONS)[number]);
+}
+
+function isOpenAIWhisperSupportedMimeType(mimeType: string): boolean {
+  return OPENAI_WHISPER_SUPPORTED_INPUT_MIME_TYPES.includes(mimeType.toLowerCase() as (typeof OPENAI_WHISPER_SUPPORTED_INPUT_MIME_TYPES)[number]);
+}
+
+function extensionForOpenAIWhisperMimeType(mimeType: string | undefined): string | undefined {
+  switch (normalizeMimeType(mimeType)) {
     case "audio/flac":
-      return ".flac";
+    case "audio/x-flac":
+      return "flac";
     case "audio/mpeg":
     case "audio/mp3":
-      return ".mp3";
+      return "mp3";
     case "audio/mp4":
     case "audio/x-m4a":
-      return ".m4a";
+      return "m4a";
+    case "application/ogg":
     case "audio/ogg":
-      return ".ogg";
+      return "ogg";
     case "audio/wav":
     case "audio/x-wav":
-      return ".wav";
+      return "wav";
     case "audio/webm":
     case "video/webm":
-      return ".webm";
+      return "webm";
     case "video/mp4":
-      return ".mp4";
+      return "mp4";
+    case "audio/mpga":
+      return "mpga";
     default:
-      return ".webm";
+      return undefined;
   }
 }
 
@@ -1124,6 +1591,36 @@ function joinText(parts: readonly string[]): string {
   return normalizeTranscriptText(parts.filter(Boolean).join(" "));
 }
 
+function formatByteCount(bytes: number): string {
+  if (bytes >= 1_000_000_000) {
+    return `${formatLimitNumber(bytes / 1_000_000_000)} GB`;
+  }
+
+  if (bytes >= 1_000_000) {
+    return `${formatLimitNumber(bytes / 1_000_000)} MB`;
+  }
+
+  if (bytes >= 1_000) {
+    return `${formatLimitNumber(bytes / 1_000)} KB`;
+  }
+
+  return `${bytes} bytes`;
+}
+
+function formatDurationLimit(seconds: number): string {
+  const hours = seconds / 3600;
+  if (hours >= 1) {
+    return `${formatLimitNumber(hours)} hours`;
+  }
+
+  const minutes = seconds / 60;
+  return minutes >= 1 ? `${formatLimitNumber(minutes)} minutes` : `${formatLimitNumber(seconds)} seconds`;
+}
+
+function formatLimitNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, "");
+}
+
 function clampProgress(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
@@ -1158,7 +1655,28 @@ interface TranscriptDocumentBuildInput {
   readonly providerDuration?: number;
   readonly segmentDrafts: readonly TranscriptSegmentDraft[];
   readonly wordDrafts: readonly TranscriptWordDraft[];
+  readonly sourceChunks?: readonly TranscriptSourceChunkDraft[];
   readonly warnings?: readonly TranscriptWarning[];
+}
+
+interface TranscriptSourceChunkDraft {
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly providerJobId?: string;
+}
+
+interface ResolvedOpenAIUploadChunk {
+  readonly file: File | Blob;
+  readonly fileName: string;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly transcriptStart: number;
+  readonly transcriptEnd: number;
+}
+
+interface OpenAIWhisperChunkResult {
+  readonly chunk: ResolvedOpenAIUploadChunk;
+  readonly response: ParsedOpenAIWhisperResponse;
 }
 
 interface TranscriptSegmentDraft {
