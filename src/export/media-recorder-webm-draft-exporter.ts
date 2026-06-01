@@ -129,7 +129,18 @@ export async function exportProjectWithMediaRecorderWebMDraft(options: MediaReco
     }
 
     const mimeType = options.mimeType ?? getSupportedVideoMimeType(audioMix?.included ?? false);
-    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    const recorderOptions: MediaRecorderOptions = {};
+    if (mimeType) {
+      recorderOptions.mimeType = mimeType;
+    }
+    const videoBitsPerSecond = options.videoBitrate ?? options.bitrate;
+    if (videoBitsPerSecond !== undefined) {
+      recorderOptions.videoBitsPerSecond = videoBitsPerSecond;
+    }
+    if (audioMix?.included && options.audioBitrate !== undefined) {
+      recorderOptions.audioBitsPerSecond = options.audioBitrate;
+    }
+    recorder = new MediaRecorder(stream, recorderOptions);
     const activeRecorder = recorder;
     const chunks: Blob[] = [];
     activeRecorder.ondataavailable = (event) => {

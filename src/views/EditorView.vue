@@ -75,9 +75,9 @@ import {
   type TimelineTrack,
   type TranscriptSelectionRange,
 } from '../engine';
-import { mediaRecorderWebMDraftExporter } from '../export/media-recorder-webm-draft-exporter';
 import type { ProjectExporter, ProjectExportProgress } from '../export/types';
 import { webCodecsMp4Exporter } from '../export/webcodecs-mp4-exporter';
+import { webCodecsWebMExporter } from '../export/webcodecs-webm-exporter';
 import {
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT,
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH,
@@ -340,11 +340,11 @@ interface GuidedFastAiClipMakerStepView {
 const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
   {
     id: 'webm-draft',
-    label: mediaRecorderWebMDraftExporter.label,
+    label: webCodecsWebMExporter.label,
     title: 'Export WebM Draft',
     kicker: 'Fast Draft Export',
-    extension: mediaRecorderWebMDraftExporter.extension,
-    exporter: mediaRecorderWebMDraftExporter,
+    extension: webCodecsWebMExporter.extension,
+    exporter: webCodecsWebMExporter,
   },
   {
     id: 'mp4-high-quality',
