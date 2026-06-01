@@ -1,5 +1,12 @@
 import type { TranscriptDocument, TranscriptSegment, TranscriptWord } from "../transcription";
-import type { AiClipCandidate, AiClipProposal, AiClipResolvedCandidate, AiClipResolvedRange, AiClipSourceRange } from "./types";
+import type {
+  AiClipCandidate,
+  AiClipProposal,
+  AiClipResolvedCandidate,
+  AiClipResolvedRange,
+  AiClipSourceRange,
+  AiClipTranscriptChunkPlan,
+} from "./types";
 import { AiClippingError } from "./types";
 
 const RANGE_TIME_TOLERANCE_SECONDS = 2;
@@ -20,7 +27,15 @@ export const DEFAULT_AI_CLIPPING_SYSTEM_PROMPT = [
   "Timestamps are advisory only; transcript ids are the canonical clipping references.",
 ].join("\n");
 
-export function buildAiClipUserContent(transcript: TranscriptDocument, userPrompt: string): string {
+export interface BuildAiClipUserContentOptions {
+  readonly chunk?: AiClipTranscriptChunkPlan;
+}
+
+export function buildAiClipUserContent(
+  transcript: TranscriptDocument,
+  userPrompt: string,
+  options: BuildAiClipUserContentOptions = {},
+): string {
   return JSON.stringify(
     {
       task: "Create transcript-based short-form clip candidates.",
@@ -52,6 +67,19 @@ export function buildAiClipUserContent(transcript: TranscriptDocument, userPromp
         ],
         warnings: ["Optional uncertainty notes"],
       },
+      ...(options.chunk
+        ? {
+            chunk: {
+              id: options.chunk.id,
+              index: options.chunk.index,
+              total: options.chunk.total,
+              start: options.chunk.start,
+              end: options.chunk.end,
+              instruction:
+                "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
+            },
+          }
+        : {}),
       userPrompt: userPrompt.trim(),
       transcript: serializeTranscriptForAiClip(transcript),
     },
@@ -143,8 +171,9 @@ export function parseAiClipJson(text: string): unknown {
   }
 }
 
-function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
+export function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
   const wordsBySegmentId = new Map<string, TranscriptWord[]>();
+  const segmentIds = new Set(transcript.segments.map((segment) => segment.id));
   for (const word of transcript.words) {
     if (!word.segmentId) {
       continue;
@@ -154,6 +183,7 @@ function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
     words.push(word);
     wordsBySegmentId.set(word.segmentId, words);
   }
+  const unsegmentedWords = transcript.words.filter((word) => !word.segmentId || !segmentIds.has(word.segmentId));
 
   return {
     transcriptId: transcript.id,
@@ -170,17 +200,22 @@ function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
       text: segment.text,
       words: segmentWordsForAi(segment, wordsBySegmentId.get(segment.id) ?? transcript.words.filter((word) => segment.wordIds.includes(word.id))),
     })),
+    ...(unsegmentedWords.length > 0 ? { unsegmentedWords: unsegmentedWords.map((word) => wordForAi(word)) } : {}),
   };
 }
 
 function segmentWordsForAi(segment: TranscriptSegment, words: readonly TranscriptWord[]) {
-  return words.map((word) => ({
+  return words.map((word) => wordForAi(word, segment.speakerId));
+}
+
+function wordForAi(word: TranscriptWord, fallbackSpeakerId?: string) {
+  return {
     wordId: word.id,
     start: roundTime(word.start),
     end: roundTime(word.end),
     text: word.text,
-    speakerId: word.speakerId ?? segment.speakerId,
-  }));
+    speakerId: word.speakerId ?? fallbackSpeakerId,
+  };
 }
 
 function normalizeClipCandidate(value: unknown, index: number): AiClipCandidate | null {
@@ -262,6 +297,7 @@ function resolveClipCandidate(
     durationSeconds: candidate.durationSeconds,
     resolvedDuration: roundTime(sourceRanges.reduce((duration, range) => duration + range.end - range.start, 0)),
     sourceRanges,
+    origin: candidate.origin,
   };
 }
 

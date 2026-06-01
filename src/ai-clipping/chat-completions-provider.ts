@@ -3,7 +3,15 @@ import {
   createChatCompletionsRequestBody,
   extractChatCompletionAssistantText,
   readChatCompletionJsonResponse,
+  type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
+import { createAiClipTranscriptSlice, estimateAiClipTokens, preflightAiClipProposal } from "./chunking";
+import {
+  buildAiClipDedupUserContent,
+  DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT,
+  findAiClipDedupGroups,
+  normalizeAiClipDedupDecision,
+} from "./dedup";
 import {
   DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
   buildAiClipUserContent,
@@ -11,7 +19,19 @@ import {
   parseAiClipJson,
   resolveAiClipProposalClips,
 } from "./proposal";
-import type { AiClipProposalRequest, AiClipProviderOptions, AiClipValidatedProposal } from "./types";
+import type {
+  AiClipCandidate,
+  AiClipCompletionSettings,
+  AiClipDedupResult,
+  AiClipPreflightResult,
+  AiClipProposal,
+  AiClipProposalRequest,
+  AiClipProviderOptions,
+  AiClipRawCompletionText,
+  AiClipResolvedCandidate,
+  AiClipTranscriptChunkPlan,
+  AiClipValidatedProposal,
+} from "./types";
 import { AiClippingError } from "./types";
 
 export async function createChatCompletionsAiClipProposal(
@@ -38,17 +58,297 @@ export async function createChatCompletionsAiClipProposal(
     throw new AiClippingError("missing_prompt", "Write a clipping prompt before running AI clipping.");
   }
 
-  const body = createChatCompletionRequestBody(request);
+  const preflight = preflightAiClipProposal(request);
+  if (preflight.requiresChunking) {
+    if (!preflight.chunkingEnabled) {
+      throw new AiClippingError(
+        "context_budget_exceeded",
+        "AI clipping transcript exceeds the estimated context budget and chunking is disabled.",
+        preflight,
+      );
+    }
+
+    if (preflight.chunks.length === 0) {
+      throw new AiClippingError(
+        "context_budget_exceeded",
+        "AI clipping transcript exceeds the estimated context budget and could not be chunked safely.",
+        preflight,
+      );
+    }
+
+    return createChunkedChatCompletionsAiClipProposal(request, apiKey, preflight, options);
+  }
+
+  const rawText = await fetchChatCompletionText(
+    request.settings,
+    apiKey,
+    [
+      {
+        role: "system",
+        content: DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
+      },
+      {
+        role: "user",
+        content: buildAiClipUserContent(request.transcript, userPrompt),
+      },
+    ],
+    options.signal,
+  );
+  const parsed = parseAiClipJson(rawText);
+  const proposal = normalizeAiClipProposal(parsed, request.transcript);
+  const resolved = resolveAiClipProposalClips(request.transcript, proposal);
+
+  return {
+    proposal,
+    clips: resolved.clips,
+    warnings: [...preflight.warnings, ...resolved.warnings],
+    rawText,
+    mode: "single-shot",
+    preflight,
+    rawTexts: [{ kind: "generation", text: rawText }],
+  };
+}
+
+async function createChunkedChatCompletionsAiClipProposal(
+  request: AiClipProposalRequest,
+  apiKey: string,
+  preflight: AiClipPreflightResult,
+  options: AiClipProviderOptions,
+): Promise<AiClipValidatedProposal> {
+  const rawTexts: AiClipRawCompletionText[] = [];
+  const proposalWarnings = [...preflight.warnings];
+  const candidates: AiClipCandidate[] = [];
+  const usedCandidateIds = new Set<string>();
+  let candidateOrder = 0;
+
+  for (const chunk of preflight.chunks) {
+    const chunkTranscript = createAiClipTranscriptSlice(request.transcript, chunk);
+    const rawText = await fetchChatCompletionText(
+      request.settings,
+      apiKey,
+      [
+        {
+          role: "system",
+          content: DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content: buildAiClipUserContent(chunkTranscript, request.userPrompt, { chunk }),
+        },
+      ],
+      options.signal,
+    );
+    rawTexts.push({ kind: "generation", chunkId: chunk.id, text: rawText });
+
+    let chunkProposal: AiClipProposal;
+    try {
+      chunkProposal = normalizeAiClipProposal(parseAiClipJson(rawText), request.transcript);
+    } catch (error) {
+      if (error instanceof AiClippingError && error.code === "empty_proposal") {
+        proposalWarnings.push(`AI clipping ${chunk.id} returned no usable candidates.`);
+        continue;
+      }
+
+      throw error;
+    }
+
+    for (const warning of chunkProposal.warnings ?? []) {
+      proposalWarnings.push(`${chunk.id}: ${warning}`);
+    }
+
+    for (const candidate of chunkProposal.clips) {
+      candidates.push(namespaceChunkCandidate(candidate, chunk, candidateOrder, usedCandidateIds));
+      candidateOrder += 1;
+    }
+  }
+
+  if (candidates.length === 0) {
+    throw new AiClippingError("empty_proposal", "AI clipping chunks did not return any usable clip candidates.");
+  }
+
+  const combinedProposal: AiClipProposal = {
+    transcriptId: request.transcript.id,
+    sourceAssetId: request.transcript.sourceAssetId,
+    clips: candidates,
+    warnings: proposalWarnings,
+  };
+  const resolved = resolveAiClipProposalClips(request.transcript, combinedProposal);
+  let finalProposal: AiClipProposal = combinedProposal;
+  let finalClips = resolved.clips;
+  let finalWarnings = [...resolved.warnings];
+  let dedup: AiClipDedupResult | undefined;
+
+  if (request.chunking?.dedup === true) {
+    const dedupResult = await deduplicateChunkedCandidates({
+      request,
+      apiKey,
+      preflight,
+      proposal: finalProposal,
+      clips: finalClips,
+      rawTexts,
+      signal: options.signal,
+    });
+    finalProposal = dedupResult.proposal;
+    finalClips = dedupResult.clips;
+    dedup = dedupResult.dedup;
+    finalWarnings = [...finalWarnings, ...dedupResult.dedup.warnings];
+  } else if (preflight.canDedup) {
+    finalWarnings.push(
+      "AI clipping used chunking without deduplication; adjacent chunk overlap can produce duplicate candidates.",
+    );
+  }
+
+  finalProposal = {
+    ...finalProposal,
+    warnings: finalWarnings,
+  };
+
+  return {
+    proposal: finalProposal,
+    clips: finalClips,
+    warnings: finalWarnings,
+    rawText: combineRawCompletionTexts(rawTexts),
+    mode: "chunked",
+    preflight,
+    rawTexts,
+    dedup,
+  };
+}
+
+async function deduplicateChunkedCandidates(input: {
+  readonly request: AiClipProposalRequest;
+  readonly apiKey: string;
+  readonly preflight: AiClipPreflightResult;
+  readonly proposal: AiClipProposal;
+  readonly clips: readonly AiClipResolvedCandidate[];
+  readonly rawTexts: AiClipRawCompletionText[];
+  readonly signal?: AbortSignal;
+}): Promise<{
+  readonly proposal: AiClipProposal;
+  readonly clips: readonly AiClipResolvedCandidate[];
+  readonly dedup: AiClipDedupResult;
+}> {
+  const groups = findAiClipDedupGroups(input.clips, {
+    overlapRatio: input.request.chunking?.dedupOverlapRatio,
+    overlapSeconds: input.request.chunking?.dedupOverlapSeconds,
+  });
+
+  if (groups.length === 0) {
+    return {
+      proposal: input.proposal,
+      clips: input.clips,
+      dedup: {
+        attempted: false,
+        succeeded: true,
+        groups,
+        keepCandidateIds: input.clips.map((clip) => clip.id),
+        dropCandidateIds: [],
+        warnings: [],
+      },
+    };
+  }
+
+  const userContent = buildAiClipDedupUserContent(input.clips, groups);
+  const estimatedDedupInputTokens =
+    estimateAiClipTokens(DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT) + estimateAiClipTokens(userContent);
+  if (estimatedDedupInputTokens > input.preflight.budget.availableInputTokens) {
+    return createDedupFallback(input.proposal, input.clips, groups, [
+      "AI clipping dedup was skipped because the compact dedup payload exceeded the estimated context budget.",
+    ]);
+  }
+
+  try {
+    const rawText = await fetchChatCompletionText(
+      input.request.settings,
+      input.apiKey,
+      [
+        {
+          role: "system",
+          content: DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content: userContent,
+        },
+      ],
+      input.signal,
+    );
+    input.rawTexts.push({ kind: "dedup", text: rawText });
+
+    const decision = normalizeAiClipDedupDecision(parseAiClipJson(rawText), groups);
+    if (!decision) {
+      return createDedupFallback(input.proposal, input.clips, groups, [
+        "AI clipping dedup response was invalid; kept all chunk candidates.",
+      ]);
+    }
+
+    const dropCandidateIds = new Set(decision.dropCandidateIds);
+    const clips = input.clips.filter((clip) => !dropCandidateIds.has(clip.id));
+    const proposal = {
+      ...input.proposal,
+      clips: input.proposal.clips.filter((clip) => !dropCandidateIds.has(clip.id)),
+    };
+
+    return {
+      proposal,
+      clips,
+      dedup: {
+        attempted: true,
+        succeeded: true,
+        groups,
+        keepCandidateIds: clips.map((clip) => clip.id),
+        dropCandidateIds: decision.dropCandidateIds,
+        warnings: decision.warnings,
+      },
+    };
+  } catch (error) {
+    if (error instanceof AiClippingError && error.code === "cancelled") {
+      throw error;
+    }
+
+    return createDedupFallback(input.proposal, input.clips, groups, [
+      "AI clipping dedup failed; kept all chunk candidates.",
+    ]);
+  }
+}
+
+function createDedupFallback(
+  proposal: AiClipProposal,
+  clips: readonly AiClipResolvedCandidate[],
+  groups: readonly ReturnType<typeof findAiClipDedupGroups>[number][],
+  warnings: readonly string[],
+) {
+  return {
+    proposal,
+    clips,
+    dedup: {
+      attempted: true,
+      succeeded: false,
+      groups,
+      keepCandidateIds: clips.map((clip) => clip.id),
+      dropCandidateIds: [],
+      warnings,
+    },
+  };
+}
+
+async function fetchChatCompletionText(
+  settings: AiClipCompletionSettings,
+  apiKey: string,
+  messages: readonly ChatCompletionsRequestMessage[],
+  signal?: AbortSignal,
+) {
+  const body = createChatCompletionRequestBody(settings, messages);
   let response: Response;
   try {
-    response = await fetch(chatCompletionsUrl(request.settings.baseUrl), {
+    response = await fetch(chatCompletionsUrl(settings.baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: options.signal,
+      signal,
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -68,33 +368,74 @@ export async function createChatCompletionsAiClipProposal(
     );
   }
 
-  const rawText = extractChatCompletionAssistantText(responseBody, createMissingTextAiClipResponseError);
-  const parsed = parseAiClipJson(rawText);
-  const proposal = normalizeAiClipProposal(parsed, request.transcript);
-  const resolved = resolveAiClipProposalClips(request.transcript, proposal);
+  return extractChatCompletionAssistantText(responseBody, createMissingTextAiClipResponseError);
+}
+
+function createChatCompletionRequestBody(
+  settings: AiClipCompletionSettings,
+  messages: readonly ChatCompletionsRequestMessage[],
+) {
+  return createChatCompletionsRequestBody({
+    settings,
+    messages,
+  });
+}
+
+function namespaceChunkCandidate(
+  candidate: AiClipCandidate,
+  chunk: AiClipTranscriptChunkPlan,
+  order: number,
+  usedCandidateIds: Set<string>,
+): AiClipCandidate {
+  const originalCandidateId = candidate.id;
+  const baseId = sanitizeCandidateId(`${chunk.id}-${originalCandidateId || `clip-${order + 1}`}`);
+  const id = uniqueCandidateId(baseId, usedCandidateIds);
 
   return {
-    proposal,
-    clips: resolved.clips,
-    warnings: resolved.warnings,
-    rawText,
+    ...candidate,
+    id,
+    origin: {
+      mode: "chunked",
+      chunkId: chunk.id,
+      chunkIndex: chunk.index,
+      chunkStart: chunk.start,
+      chunkEnd: chunk.end,
+      order,
+      originalCandidateId,
+    },
   };
 }
 
-function createChatCompletionRequestBody(request: AiClipProposalRequest) {
-  return createChatCompletionsRequestBody({
-    settings: request.settings,
-    messages: [
-      {
-        role: "system",
-        content: DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content: buildAiClipUserContent(request.transcript, request.userPrompt),
-      },
-    ],
-  });
+function uniqueCandidateId(baseId: string, usedCandidateIds: Set<string>) {
+  let id = baseId || "clip";
+  let suffix = 2;
+
+  while (usedCandidateIds.has(id)) {
+    id = `${baseId}-${suffix}`;
+    suffix += 1;
+  }
+
+  usedCandidateIds.add(id);
+  return id;
+}
+
+function sanitizeCandidateId(value: string) {
+  return (
+    value
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 96) || "clip"
+  );
+}
+
+function combineRawCompletionTexts(rawTexts: readonly AiClipRawCompletionText[]) {
+  return rawTexts
+    .map((item) => {
+      const label = item.chunkId ? `${item.kind}:${item.chunkId}` : item.kind;
+      return `[${label}]\n${item.text}`;
+    })
+    .join("\n\n");
 }
 
 function createNonJsonAiClipResponseError(technicalDetails?: unknown) {

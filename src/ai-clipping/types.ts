@@ -16,10 +16,74 @@ export interface AiClipProposalRequest {
   readonly transcript: TranscriptDocument;
   readonly userPrompt: string;
   readonly settings: AiClipCompletionSettings;
+  readonly chunking?: AiClipChunkingOptions;
 }
 
 export interface AiClipProviderOptions {
   readonly signal?: AbortSignal;
+}
+
+export type AiClipProposalMode = "single-shot" | "chunked";
+
+export interface AiClipChunkingOptions {
+  readonly enabled?: boolean;
+  readonly dedup?: boolean;
+  readonly contextWindowTokens?: number;
+  readonly safetyMarginTokens?: number;
+  readonly safetyMarginRatio?: number;
+  readonly overlapSeconds?: number;
+  readonly maxChunks?: number;
+  readonly dedupOverlapRatio?: number;
+  readonly dedupOverlapSeconds?: number;
+}
+
+export interface AiClipPreflightRequest {
+  readonly transcript: TranscriptDocument;
+  readonly userPrompt: string;
+  readonly settings: Pick<AiClipCompletionSettings, "providerId" | "model" | "maxCompletionTokens">;
+  readonly chunking?: AiClipChunkingOptions;
+}
+
+export interface AiClipContextBudget {
+  readonly model: string;
+  readonly contextWindowTokens: number;
+  readonly usesFallbackContextWindow: boolean;
+  readonly maxCompletionTokens: number;
+  readonly safetyMarginTokens: number;
+  readonly availableInputTokens: number;
+  readonly estimatedSystemPromptTokens: number;
+  readonly estimatedSchemaAndPromptTokens: number;
+  readonly estimatedTranscriptTokens: number;
+  readonly estimatedSingleShotInputTokens: number;
+  readonly maxChunkTranscriptTokens: number;
+}
+
+export interface AiClipTranscriptChunkPlan {
+  readonly id: string;
+  readonly index: number;
+  readonly total: number;
+  readonly start: number;
+  readonly end: number;
+  readonly segmentIds: readonly string[];
+  readonly wordIds: readonly string[];
+  readonly estimatedTranscriptTokens: number;
+  readonly estimatedInputTokens: number;
+  readonly overlapPreviousSeconds: number;
+  readonly overlapNextSeconds: number;
+}
+
+export interface AiClipPreflightResult {
+  readonly mode: AiClipProposalMode;
+  readonly requiresChunking: boolean;
+  readonly chunkingEnabled: boolean;
+  readonly canDedup: boolean;
+  readonly dedupRequested: boolean;
+  readonly estimatedGenerationCalls: number;
+  readonly estimatedDedupCalls: number;
+  readonly estimatedTotalCalls: number;
+  readonly budget: AiClipContextBudget;
+  readonly chunks: readonly AiClipTranscriptChunkPlan[];
+  readonly warnings: readonly string[];
 }
 
 export interface AiClipProposal {
@@ -38,6 +102,17 @@ export interface AiClipCandidate {
   readonly aspectRatio?: string;
   readonly durationSeconds?: number;
   readonly sourceRanges: readonly AiClipSourceRange[];
+  readonly origin?: AiClipCandidateOrigin;
+}
+
+export interface AiClipCandidateOrigin {
+  readonly mode: AiClipProposalMode;
+  readonly chunkId?: string;
+  readonly chunkIndex?: number;
+  readonly chunkStart?: number;
+  readonly chunkEnd?: number;
+  readonly order: number;
+  readonly originalCandidateId?: string;
 }
 
 export interface AiClipSourceRange {
@@ -71,6 +146,7 @@ export interface AiClipResolvedCandidate {
   readonly durationSeconds?: number;
   readonly resolvedDuration: number;
   readonly sourceRanges: readonly AiClipResolvedRange[];
+  readonly origin?: AiClipCandidateOrigin;
 }
 
 export interface AiClipValidatedProposal {
@@ -78,6 +154,34 @@ export interface AiClipValidatedProposal {
   readonly clips: readonly AiClipResolvedCandidate[];
   readonly warnings: readonly string[];
   readonly rawText: string;
+  readonly mode?: AiClipProposalMode;
+  readonly preflight?: AiClipPreflightResult;
+  readonly rawTexts?: readonly AiClipRawCompletionText[];
+  readonly dedup?: AiClipDedupResult;
+}
+
+export interface AiClipRawCompletionText {
+  readonly kind: "generation" | "dedup";
+  readonly chunkId?: string;
+  readonly text: string;
+}
+
+export interface AiClipDedupGroup {
+  readonly id: string;
+  readonly candidateIds: readonly string[];
+  readonly start: number;
+  readonly end: number;
+  readonly overlapSeconds: number;
+  readonly overlapRatio: number;
+}
+
+export interface AiClipDedupResult {
+  readonly attempted: boolean;
+  readonly succeeded: boolean;
+  readonly groups: readonly AiClipDedupGroup[];
+  readonly keepCandidateIds: readonly string[];
+  readonly dropCandidateIds: readonly string[];
+  readonly warnings: readonly string[];
 }
 
 export type AiClippingErrorCode =
@@ -89,6 +193,7 @@ export type AiClippingErrorCode =
   | "provider_error"
   | "invalid_response"
   | "empty_proposal"
+  | "context_budget_exceeded"
   | "cancelled";
 
 export class AiClippingError extends Error {

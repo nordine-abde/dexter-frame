@@ -37,6 +37,10 @@ import {
   AiClippingError,
   buildAiClipExportProject,
   createChatCompletionsAiClipProposal,
+  preflightAiClipProposal,
+  type AiClipChunkingOptions,
+  type AiClipCompletionSettings,
+  type AiClipPreflightResult,
   type AiClipResolvedCandidate,
   type AiClipValidatedProposal,
 } from '../ai-clipping';
@@ -277,6 +281,20 @@ interface TranscriptReuseCandidateView {
 
 type TranscriptReuseChoice = TranscriptDocument | 'transcribe' | null;
 type TranscriptReusePromptMode = 'import' | 'transcription';
+type AiClipChunkingDecision = 'cancel' | 'without-dedup' | 'with-dedup';
+type AiClipChunkingConfirmationFlow = 'ai-clip' | 'fast-ai-clip-maker';
+type AiClipChunkingResolution = AiClipChunkingOptions | AiClipChunkingBlockedResolution | null;
+
+interface AiClipChunkingConfirmationState {
+  readonly flow: AiClipChunkingConfirmationFlow;
+  readonly preflight: AiClipPreflightResult;
+  readonly dedupPreflight: AiClipPreflightResult | null;
+}
+
+interface AiClipChunkingBlockedResolution {
+  readonly blocked: true;
+  readonly error: string;
+}
 
 interface ApiKeyVaultContext {
   readonly kind: 'transcription' | 'llm';
@@ -462,6 +480,7 @@ const fastAiClipMakerController = ref<AbortController | null>(null);
 const fastAiClipMakerPhase = ref('Ready');
 const fastAiClipMakerError = ref<string | null>(null);
 const guidedFastAiClipMakerStep = ref<GuidedFastAiClipMakerStepId>('transcription');
+const aiClipChunkingConfirmation = ref<AiClipChunkingConfirmationState | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -487,6 +506,7 @@ const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
 let transportFrameId: number | null = null;
 let aiClipPreviewFrameId: number | null = null;
+let aiClipChunkingConfirmationResolver: ((decision: AiClipChunkingDecision) => void) | null = null;
 
 const unsubscribe = engine.subscribe((event) => {
   if (event.type === 'snapshot:changed') {
@@ -693,6 +713,22 @@ const transcriptReuseCandidateViews = computed<TranscriptReuseCandidateView[]>((
     segmentCount: transcript.segments.length,
   })),
 );
+const aiClipChunkingDialogStats = computed(() => {
+  const confirmation = aiClipChunkingConfirmation.value;
+  if (!confirmation) {
+    return null;
+  }
+
+  const { preflight, dedupPreflight } = confirmation;
+  return {
+    chunkCount: preflight.chunks.length,
+    noDedupCalls: preflight.estimatedTotalCalls,
+    dedupCalls: dedupPreflight?.estimatedTotalCalls ?? preflight.estimatedGenerationCalls + (preflight.canDedup ? 1 : 0),
+    model: preflight.budget.model || aiEditModel.value.trim() || 'Selected model',
+    estimatedSingleShotInputTokens: preflight.budget.estimatedSingleShotInputTokens,
+    availableInputTokens: preflight.budget.availableInputTokens,
+  };
+});
 const apiKeyVaultCurrentCredentialId = computed<ApiKeyVaultCredentialId>(() =>
   apiKeyVaultContext.value.kind === 'transcription'
     ? `transcription:${transcriptionProviderId.value}`
@@ -2492,6 +2528,107 @@ function restoreSavedAiClipProposalForSelection() {
   aiClipProposalRecordId.value = selectedRecord?.id ?? null;
 }
 
+function currentAiClipCompletionSettings(): AiClipCompletionSettings {
+  return {
+    providerId: aiEditProviderId.value,
+    apiKey: aiEditApiKey.value,
+    baseUrl: aiEditBaseUrl.value,
+    model: aiEditModel.value,
+    temperature: normalizedAiEditTemperature.value,
+    maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    jsonMode: aiEditJsonMode.value,
+    tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
+  };
+}
+
+function validateAiClipGenerationInputs(userPrompt: string, settings: AiClipCompletionSettings) {
+  if (!settings.apiKey.trim()) {
+    return 'AI clipping requires an API key.';
+  }
+
+  if (!settings.model.trim()) {
+    return 'Choose a Chat Completions model before running AI clipping.';
+  }
+
+  if (!userPrompt.trim()) {
+    return 'Write a clipping prompt before running AI clipping.';
+  }
+
+  return null;
+}
+
+async function resolveAiClipChunkingOptions(input: {
+  readonly flow: AiClipChunkingConfirmationFlow;
+  readonly transcript: TranscriptDocument;
+  readonly userPrompt: string;
+  readonly settings: AiClipCompletionSettings;
+}): Promise<AiClipChunkingResolution> {
+  const defaultChunking: AiClipChunkingOptions = { enabled: true, dedup: false };
+  const preflight = preflightAiClipProposal({
+    transcript: input.transcript,
+    userPrompt: input.userPrompt,
+    settings: input.settings,
+    chunking: defaultChunking,
+  });
+
+  if (!preflight.requiresChunking) {
+    return defaultChunking;
+  }
+
+  if (preflight.chunks.length === 0) {
+    return {
+      blocked: true,
+      error:
+        'This transcript is too long for the selected model and cannot be split into safe AI clipping chunks. Use a model with a larger context window, reduce max completion tokens, or shorten the transcript.',
+    };
+  }
+
+  const dedupPreflight = preflight.canDedup
+    ? preflightAiClipProposal({
+        transcript: input.transcript,
+        userPrompt: input.userPrompt,
+        settings: input.settings,
+        chunking: { enabled: true, dedup: true },
+      })
+    : null;
+  const decision = await requestAiClipChunkingConfirmation({
+    flow: input.flow,
+    preflight,
+    dedupPreflight,
+  });
+
+  if (decision === 'cancel') {
+    return null;
+  }
+
+  return {
+    enabled: true,
+    dedup: decision === 'with-dedup' && preflight.canDedup,
+  };
+}
+
+function isBlockedAiClipChunkingResolution(
+  resolution: AiClipChunkingResolution,
+): resolution is AiClipChunkingBlockedResolution {
+  return Boolean(resolution && 'blocked' in resolution);
+}
+
+function requestAiClipChunkingConfirmation(state: AiClipChunkingConfirmationState): Promise<AiClipChunkingDecision> {
+  resolveAiClipChunkingConfirmation('cancel');
+  aiClipChunkingConfirmation.value = state;
+
+  return new Promise((resolve) => {
+    aiClipChunkingConfirmationResolver = resolve;
+  });
+}
+
+function resolveAiClipChunkingConfirmation(decision: AiClipChunkingDecision) {
+  const resolver = aiClipChunkingConfirmationResolver;
+  aiClipChunkingConfirmation.value = null;
+  aiClipChunkingConfirmationResolver = null;
+  resolver?.(decision);
+}
+
 async function startAiClipProposal() {
   if (isAiClipping.value) {
     return;
@@ -2507,7 +2644,29 @@ async function startAiClipProposal() {
     return;
   }
 
+  const prompt = aiClipPrompt.value;
+  const settings = currentAiClipCompletionSettings();
+  const validationError = validateAiClipGenerationInputs(prompt, settings);
+  if (validationError) {
+    aiClipError.value = validationError;
+    return;
+  }
+
   aiClipError.value = null;
+  const chunking = await resolveAiClipChunkingOptions({
+    flow: 'ai-clip',
+    transcript,
+    userPrompt: prompt,
+    settings,
+  });
+  if (!chunking) {
+    return;
+  }
+  if (isBlockedAiClipChunkingResolution(chunking)) {
+    aiClipError.value = chunking.error;
+    return;
+  }
+
   clearActiveAiClipProposalState();
   clearAiClipExportResults();
   const controller = new AbortController();
@@ -2518,17 +2677,9 @@ async function startAiClipProposal() {
     const proposal = await createChatCompletionsAiClipProposal(
       {
         transcript,
-        userPrompt: aiClipPrompt.value,
-        settings: {
-          providerId: aiEditProviderId.value,
-          apiKey: aiEditApiKey.value,
-          baseUrl: aiEditBaseUrl.value,
-          model: aiEditModel.value,
-          temperature: normalizedAiEditTemperature.value,
-          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
-          jsonMode: aiEditJsonMode.value,
-          tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
-        },
+        userPrompt: prompt,
+        settings,
+        chunking,
       },
       {
         signal: controller.signal,
@@ -2544,6 +2695,9 @@ async function startAiClipProposal() {
 }
 
 function cancelAiClipProposal() {
+  if (aiClipChunkingConfirmation.value?.flow === 'ai-clip') {
+    resolveAiClipChunkingConfirmation('cancel');
+  }
   aiClipController.value?.abort();
 }
 
@@ -2587,21 +2741,39 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
     }
 
     const prompt = request.prompt?.trim() || aiClipPrompt.value.trim();
+    const settings = currentAiClipCompletionSettings();
+    const validationError = validateAiClipGenerationInputs(prompt, settings);
+    if (validationError) {
+      fastAiClipMakerError.value = validationError;
+      fastAiClipMakerPhase.value = 'Stopped';
+      return;
+    }
+
+    fastAiClipMakerPhase.value = 'Checking transcript length';
+    const chunking = await resolveAiClipChunkingOptions({
+      flow: 'fast-ai-clip-maker',
+      transcript,
+      userPrompt: prompt,
+      settings,
+    });
+    if (!chunking) {
+      fastAiClipMakerPhase.value = 'Ready';
+      return;
+    }
+    if (isBlockedAiClipChunkingResolution(chunking)) {
+      fastAiClipMakerError.value = chunking.error;
+      fastAiClipMakerPhase.value = 'Stopped';
+      return;
+    }
+    throwIfAborted(controller.signal);
+
     fastAiClipMakerPhase.value = 'Generating candidates';
     const proposal = await createChatCompletionsAiClipProposal(
       {
         transcript,
         userPrompt: prompt,
-        settings: {
-          providerId: aiEditProviderId.value,
-          apiKey: aiEditApiKey.value,
-          baseUrl: aiEditBaseUrl.value,
-          model: aiEditModel.value,
-          temperature: normalizedAiEditTemperature.value,
-          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
-          jsonMode: aiEditJsonMode.value,
-          tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
-        },
+        settings,
+        chunking,
       },
       {
         signal: controller.signal,
@@ -2641,6 +2813,9 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
 }
 
 function cancelFastAiClipMakerRun() {
+  if (aiClipChunkingConfirmation.value?.flow === 'fast-ai-clip-maker') {
+    resolveAiClipChunkingConfirmation('cancel');
+  }
   fastAiClipMakerController.value?.abort();
   cancelTranscription();
 }
@@ -3746,6 +3921,10 @@ function formatDateTime(value: string) {
   }).format(parsed);
 }
 
+function formatWholeNumber(value: number) {
+  return Math.round(value).toLocaleString('en-US');
+}
+
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Export failed.';
 }
@@ -4350,6 +4529,7 @@ onBeforeUnmount(() => {
   cancelAiEditProposal();
   cancelAiClipProposal();
   cancelFastAiClipMakerRun();
+  resolveAiClipChunkingConfirmation('cancel');
   cancelAiClipExport();
   resolveTranscriptReuse(null);
   apiKeyVaultSession.lock();
@@ -5004,6 +5184,79 @@ onBeforeUnmount(() => {
       />
     </main>
 
+    <div v-if="aiClipChunkingConfirmation" class="export-backdrop" role="dialog" aria-modal="true" aria-labelledby="ai-clip-chunking-title">
+      <section class="transcript-reuse-dialog">
+        <header class="export-header">
+          <div>
+            <p class="export-kicker">
+              {{ aiClipChunkingConfirmation.flow === 'fast-ai-clip-maker' ? 'Fast AI Clip Maker' : 'AI Clip Maker' }}
+            </p>
+            <h2 id="ai-clip-chunking-title">Long transcript needs chunking</h2>
+          </div>
+        </header>
+
+        <div class="transcript-reuse-body">
+          <p>
+            This transcript is too long for a single AI request. Dexter Frame will split it into multiple chunks and make
+            multiple AI calls. Generation may take longer, provider cost may increase, and duplicate or overlapping clips
+            can appear between chunks.
+          </p>
+
+          <dl v-if="aiClipChunkingDialogStats" class="meta-list">
+            <div>
+              <dt>Model</dt>
+              <dd>{{ aiClipChunkingDialogStats.model }}</dd>
+            </div>
+            <div>
+              <dt>Chunks</dt>
+              <dd>{{ formatWholeNumber(aiClipChunkingDialogStats.chunkCount) }}</dd>
+            </div>
+            <div>
+              <dt>Calls</dt>
+              <dd>
+                {{ formatWholeNumber(aiClipChunkingDialogStats.noDedupCalls) }} without deduplication,
+                {{ formatWholeNumber(aiClipChunkingDialogStats.dedupCalls) }} with AI deduplication
+              </dd>
+            </div>
+            <div>
+              <dt>Budget</dt>
+              <dd>
+                {{ formatWholeNumber(aiClipChunkingDialogStats.estimatedSingleShotInputTokens) }} estimated input tokens,
+                {{ formatWholeNumber(aiClipChunkingDialogStats.availableInputTokens) }} available
+              </dd>
+            </div>
+          </dl>
+
+          <p v-if="aiClipChunkingConfirmation.preflight.canDedup">
+            AI deduplication adds a compact review pass for overlapping candidates so the final list is less likely to
+            contain repeated clips.
+          </p>
+          <p v-else class="export-error">
+            AI deduplication is unavailable for this chunk plan. You can still start without deduplication.
+          </p>
+
+          <p v-if="aiClipChunkingConfirmation.preflight.warnings.length > 0" class="export-error">
+            {{ aiClipChunkingConfirmation.preflight.warnings.join(' ') }}
+          </p>
+        </div>
+
+        <footer class="export-actions ai-clip-chunking-actions">
+          <button class="secondary-action" type="button" @click="resolveAiClipChunkingConfirmation('cancel')">Cancel</button>
+          <div class="export-action-group ai-clip-chunking-action-group">
+            <button class="secondary-action" type="button" @click="resolveAiClipChunkingConfirmation('without-dedup')">Start without deduplication</button>
+            <button
+              class="primary-action"
+              type="button"
+              :disabled="!aiClipChunkingConfirmation.preflight.canDedup"
+              @click="resolveAiClipChunkingConfirmation('with-dedup')"
+            >
+              Start with AI deduplication
+            </button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
     <div v-if="transcriptReuseCandidates.length > 0" class="export-backdrop" role="dialog" aria-modal="true" aria-labelledby="transcript-reuse-title">
       <section class="transcript-reuse-dialog">
         <header class="export-header">
@@ -5067,3 +5320,19 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.ai-clip-chunking-actions,
+.ai-clip-chunking-action-group {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ai-clip-chunking-action-group {
+  justify-content: flex-end;
+}
+
+.ai-clip-chunking-action-group button {
+  white-space: normal;
+}
+</style>
