@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, ref, watch, type CSSProperties } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, ref, watch, type CSSProperties } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -252,6 +252,16 @@ interface FastAiClipMakerExportRequest {
   readonly acceptedOnly?: boolean;
 }
 
+type GuidedFastAiClipMakerStepId = 'transcription' | 'generation' | 'review';
+
+interface GuidedFastAiClipMakerStepView {
+  readonly id: GuidedFastAiClipMakerStepId;
+  readonly label: string;
+  readonly summary: string;
+  readonly available: boolean;
+  readonly complete: boolean;
+}
+
 const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
   {
     id: 'webm-draft',
@@ -391,6 +401,7 @@ const aiClipCreateProjectController = ref<AbortController | null>(null);
 const fastAiClipMakerController = ref<AbortController | null>(null);
 const fastAiClipMakerPhase = ref('Ready');
 const fastAiClipMakerError = ref<string | null>(null);
+const guidedFastAiClipMakerStep = ref<GuidedFastAiClipMakerStepId>('transcription');
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -554,6 +565,29 @@ const isAiClipping = computed(() => aiClipController.value !== null);
 const isAiClipExporting = computed(() => aiClipExportController.value !== null);
 const isAiClipCreatingProject = computed(() => aiClipCreateProjectController.value !== null);
 const isFastAiClipMakerRunning = computed(() => fastAiClipMakerController.value !== null);
+const hasCompletedSelectedTranscript = computed(() => selectedTranscript.value?.status === 'completed');
+const selectedTranscriptionModelLabel = computed(() => {
+  const transcript = selectedTranscript.value;
+  if (transcript?.providerId === transcriptionProviderId.value) {
+    return transcript.modelId;
+  }
+
+  return transcriptionProviderId.value === 'openai-whisper' ? 'whisper-1' : 'universal-3-pro + universal-2';
+});
+const guidedTranscriptionPrimaryLabel = computed(() => {
+  if (isTranscribing.value) {
+    return 'Transcribing';
+  }
+
+  if (hasCompletedSelectedTranscript.value) {
+    return 'Continue to AI settings';
+  }
+
+  return selectedTranscript.value ? 'Retranscribe and continue' : 'Transcribe and continue';
+});
+const canUseGuidedTranscriptionPrimaryAction = computed(() =>
+  hasCompletedSelectedTranscript.value ? !isTranscribing.value : canStartGuidedTranscription.value,
+);
 const savedAiClipProposalRecords = computed(() => savedAiClipProposalsForProject(project.value));
 const savedAiClipProposalCount = computed(() => savedAiClipProposalRecords.value.length);
 const selectedAiClipProposalRecords = computed(() => {
@@ -625,6 +659,41 @@ const activeFastAiClipMakerProposal = computed<AiClipValidatedProposal | null>((
 const fastAiClipMakerCandidateStatuses = computed<Record<string, FastModeCandidateReviewState>>(() =>
   Object.fromEntries((activeFastAiClipMakerRun.value?.candidates ?? []).map((candidate) => [candidate.id, candidate.reviewState])),
 );
+const hasFastAiClipMakerCandidates = computed(() => (activeFastAiClipMakerRun.value?.candidates.length ?? 0) > 0);
+const guidedFastAiClipMakerContextKey = computed(() => `${project.value.id}:${selectedTranscriptionAsset.value?.id ?? 'none'}`);
+const guidedFastAiClipMakerSteps = computed<readonly GuidedFastAiClipMakerStepView[]>(() => [
+  {
+    id: 'transcription',
+    label: 'Source',
+    summary: hasCompletedSelectedTranscript.value
+      ? `${selectedTranscript.value?.words.length ?? 0} transcript words`
+      : isTranscribing.value
+        ? `${transcriptionProgress.value?.phase ?? 'Transcribing'} ${transcriptionProgressPercent.value}%`
+        : 'Import and transcribe',
+    available: true,
+    complete: hasCompletedSelectedTranscript.value,
+  },
+  {
+    id: 'generation',
+    label: 'Generate',
+    summary: isFastAiClipMakerRunning.value
+      ? fastAiClipMakerPhase.value
+      : hasFastAiClipMakerCandidates.value
+        ? `${activeFastAiClipMakerRun.value?.candidates.length ?? 0} candidates`
+        : 'AI clip settings',
+    available: hasCompletedSelectedTranscript.value,
+    complete: hasFastAiClipMakerCandidates.value,
+  },
+  {
+    id: 'review',
+    label: 'Review',
+    summary: hasFastAiClipMakerCandidates.value
+      ? `${acceptedFastAiClipMakerCandidates.value.length} accepted`
+      : 'Export candidates',
+    available: hasFastAiClipMakerCandidates.value,
+    complete: acceptedFastAiClipMakerCandidates.value.length > 0,
+  },
+]);
 
 const activeVideo = computed(() => {
   snapshot.value.revision;
@@ -751,6 +820,43 @@ watch(
       clearAiClipPreview();
     }
   },
+);
+
+watch(
+  () => guidedFastAiClipMakerContextKey.value,
+  () => {
+    if (isGuidedFastAiClipMaker.value) {
+      guidedFastAiClipMakerStep.value = defaultGuidedFastAiClipMakerStep();
+      if (guidedFastAiClipMakerStep.value === 'review') {
+        ensureGuidedFastAiClipMakerReviewPreview();
+      }
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [() => guidedFastAiClipMakerStep.value, () => hasCompletedSelectedTranscript.value, () => hasFastAiClipMakerCandidates.value],
+  () => {
+    if (!isGuidedFastAiClipMaker.value) {
+      return;
+    }
+
+    if (guidedFastAiClipMakerStep.value === 'generation' && !hasCompletedSelectedTranscript.value) {
+      guidedFastAiClipMakerStep.value = 'transcription';
+      return;
+    }
+
+    if (guidedFastAiClipMakerStep.value === 'review' && !hasFastAiClipMakerCandidates.value) {
+      guidedFastAiClipMakerStep.value = hasCompletedSelectedTranscript.value ? 'generation' : 'transcription';
+      return;
+    }
+
+    if (guidedFastAiClipMakerStep.value === 'review') {
+      ensureGuidedFastAiClipMakerReviewPreview();
+    }
+  },
+  { flush: 'post' },
 );
 
 const activeCaptionCues = computed<PreviewCaption[]>(() => {
@@ -898,13 +1004,74 @@ function importFromFileInput(event: Event) {
   input.value = '';
 }
 
-function focusGuidedTranscriptionSettings() {
-  if (!selectedTranscriptionAsset.value) {
-    projectStatus.value = 'Import a source before setting up transcription';
+function defaultGuidedFastAiClipMakerStep(): GuidedFastAiClipMakerStepId {
+  if (hasFastAiClipMakerCandidates.value) {
+    return 'review';
+  }
+
+  return hasCompletedSelectedTranscript.value ? 'generation' : 'transcription';
+}
+
+function goToGuidedFastAiClipMakerStep(stepId: GuidedFastAiClipMakerStepId) {
+  if (stepId === 'generation' && !hasCompletedSelectedTranscript.value) {
+    projectStatus.value = 'Complete transcription before AI settings';
+    guidedFastAiClipMakerStep.value = 'transcription';
     return;
   }
 
-  guidedTranscriptionCard.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (stepId === 'review' && !hasFastAiClipMakerCandidates.value) {
+    projectStatus.value = 'Generate clips before review';
+    guidedFastAiClipMakerStep.value = hasCompletedSelectedTranscript.value ? 'generation' : 'transcription';
+    return;
+  }
+
+  guidedFastAiClipMakerStep.value = stepId;
+  if (stepId === 'review') {
+    ensureGuidedFastAiClipMakerReviewPreview();
+  }
+}
+
+async function continueGuidedTranscriptionStep() {
+  if (hasCompletedSelectedTranscript.value) {
+    goToGuidedFastAiClipMakerStep('generation');
+    return;
+  }
+
+  const transcript = await startTranscription();
+  await nextTick();
+  if (transcript?.status === 'completed' || hasCompletedSelectedTranscript.value) {
+    goToGuidedFastAiClipMakerStep('generation');
+  }
+}
+
+async function generateGuidedFastAiClips() {
+  if (!hasCompletedSelectedTranscript.value) {
+    goToGuidedFastAiClipMakerStep('transcription');
+    return;
+  }
+
+  await startFastAiClipMakerRun();
+  await nextTick();
+  if (hasFastAiClipMakerCandidates.value) {
+    goToGuidedFastAiClipMakerStep('review');
+  }
+}
+
+function ensureGuidedFastAiClipMakerReviewPreview() {
+  const run = activeFastAiClipMakerRun.value;
+  if (!run) {
+    return;
+  }
+
+  const currentCandidate = run.candidates.find((candidate) => candidate.id === aiClipPreviewCandidateId.value && candidate.reviewState !== 'deleted');
+  if (aiClipPreviewSource.value === 'fast-ai-clip-maker' && currentCandidate) {
+    return;
+  }
+
+  const candidate = run.candidates.find((item) => item.reviewState === 'accepted') ?? run.candidates.find((item) => item.reviewState !== 'deleted');
+  if (candidate) {
+    previewFastAiClipMakerCandidate({ runId: run.id, candidateId: candidate.id });
+  }
 }
 
 async function importFiles(fileList: FileList | File[]) {
@@ -3594,192 +3761,303 @@ onBeforeUnmount(() => {
         <span>Drop media to import</span>
       </div>
 
-      <section class="guided-fast-grid" aria-label="Fast AI Clip Maker">
-        <section class="panel guided-source-panel" aria-label="Source">
-          <header class="panel-header">
-            <h2>Source</h2>
-            <span class="selection-count">{{ assets.length }} files</span>
-          </header>
+      <section class="guided-fast-shell" aria-label="Fast AI Clip Maker wizard">
+        <nav class="guided-fast-stepper" aria-label="Fast AI Clip Maker steps">
+          <button
+            v-for="(step, index) in guidedFastAiClipMakerSteps"
+            :key="step.id"
+            class="guided-step-tab"
+            :class="{ active: guidedFastAiClipMakerStep === step.id, complete: step.complete }"
+            type="button"
+            :disabled="!step.available"
+            @click="goToGuidedFastAiClipMakerStep(step.id)"
+          >
+            <span class="guided-step-number">{{ index + 1 }}</span>
+            <span class="guided-step-copy">
+              <strong>{{ step.label }}</strong>
+              <small>{{ step.summary }}</small>
+            </span>
+          </button>
+        </nav>
 
-          <label class="guided-import-target">
-            <Upload :size="18" />
-            <span>Import video or audio</span>
-            <input type="file" multiple accept="video/*,audio/*" @change="importFromFileInput" />
-          </label>
+        <section v-if="guidedFastAiClipMakerStep === 'transcription'" class="guided-fast-step guided-fast-step-source">
+          <section class="panel guided-source-panel" aria-label="Source and transcription">
+            <header class="panel-header">
+              <h2>Step 1: Source and transcription</h2>
+              <span class="selection-count">{{ assets.length }} files</span>
+            </header>
 
-          <div v-if="assets.length > 0" class="guided-source-list">
-            <button
-              v-for="asset in assets"
-              :key="asset.id"
-              class="guided-source-card"
-              :class="{ selected: asset.id === selectedTranscriptionAsset?.id }"
-              type="button"
-              @click="selectMediaAsset(asset)"
-            >
-              <span class="guided-source-thumb">
-                <video v-if="asset.kind === 'video'" :src="asset.url" muted preload="metadata" />
-                <FileAudio2 v-else-if="asset.kind === 'audio'" :size="24" />
-                <ImageIcon v-else :size="24" />
-              </span>
-              <span class="guided-source-meta">
-                <strong>{{ asset.name }}</strong>
-                <small>{{ asset.kind }} · {{ formatDuration(asset.duration) }} · {{ formatBytes(asset.size) }}</small>
-              </span>
-            </button>
-          </div>
+            <label class="guided-import-target">
+              <Upload :size="18" />
+              <span>Import video or audio</span>
+              <input type="file" multiple accept="video/*,audio/*" @change="importFromFileInput" />
+            </label>
 
-          <div v-else class="empty-state guided-source-empty">
-            <Film :size="22" />
-            <p>No source selected.</p>
-          </div>
-
-          <section v-if="selectedTranscriptionAsset" ref="guidedTranscriptionCard" class="guided-transcription-card" aria-label="Transcript">
-            <div class="section-title">
-              <h3>Transcript</h3>
-              <span class="selection-count">{{ selectedTranscript?.status ?? 'Needed' }}</span>
-            </div>
-
-            <div class="guided-transcription-fields">
-              <label class="export-field compact">
-                <span>Provider</span>
-                <select :value="transcriptionProviderId" :disabled="isTranscribing" @change="updateTranscriptionProvider(($event.target as HTMLSelectElement).value as TranscriptionProviderId)">
-                  <option v-for="provider in transcriptionProviderOptions" :key="provider.id" :value="provider.id">
-                    {{ provider.label }}
-                  </option>
-                </select>
-              </label>
-
-              <label class="export-field compact">
-                <span>API key</span>
-                <input
-                  class="text-control"
-                  type="password"
-                  autocomplete="off"
-                  spellcheck="false"
-                  :value="transcriptionApiKey"
-                  :disabled="isTranscribing"
-                  @input="updateTranscriptionApiKey(($event.target as HTMLInputElement).value)"
-                />
-              </label>
-
-              <label class="export-field compact">
-                <span>Language</span>
-                <input
-                  class="text-control"
-                  type="text"
-                  placeholder="auto"
-                  maxlength="8"
-                  :value="transcriptionLanguage"
-                  :disabled="isTranscribing"
-                  @input="transcriptionLanguage = ($event.target as HTMLInputElement).value"
-                />
-              </label>
-
-              <label v-if="selectedTranscriptionProvider.capabilities.supportsPrompt" class="export-field compact full">
-                <span>Prompt</span>
-                <textarea
-                  class="text-control textarea-control"
-                  rows="3"
-                  :value="transcriptionPrompt"
-                  :disabled="isTranscribing"
-                  @input="transcriptionPrompt = ($event.target as HTMLTextAreaElement).value"
-                />
-              </label>
-            </div>
-
-            <div class="guided-transcription-actions">
-              <button class="primary-action export-start" type="button" :disabled="!canStartGuidedTranscription" @click="startTranscription()">
-                <Loader2 v-if="isTranscribing" class="spin" :size="15" />
-                <FileText v-else :size="15" />
-                <span>{{ selectedTranscript ? 'Retranscribe' : 'Transcribe' }}</span>
-              </button>
-              <button v-if="isTranscribing" class="icon-button danger" type="button" title="Cancel transcription" @click="cancelTranscription">
-                <Square :size="16" />
+            <div v-if="assets.length > 0" class="guided-source-list">
+              <button
+                v-for="asset in assets"
+                :key="asset.id"
+                class="guided-source-card"
+                :class="{ selected: asset.id === selectedTranscriptionAsset?.id }"
+                type="button"
+                @click="selectMediaAsset(asset)"
+              >
+                <span class="guided-source-thumb">
+                  <video v-if="asset.kind === 'video'" :src="asset.url" muted preload="metadata" />
+                  <FileAudio2 v-else-if="asset.kind === 'audio'" :size="24" />
+                  <ImageIcon v-else :size="24" />
+                </span>
+                <span class="guided-source-meta">
+                  <strong>{{ asset.name }}</strong>
+                  <small>{{ asset.kind }} · {{ formatDuration(asset.duration) }} · {{ formatBytes(asset.size) }}</small>
+                </span>
               </button>
             </div>
 
-            <div v-if="transcriptionProgress || transcriptionError" class="guided-transcription-progress">
-              <p v-if="transcriptionProgress" class="progress-label">
-                <span>{{ transcriptionProgress.phase }}</span>
-                <strong>{{ transcriptionProgressPercent }}%</strong>
-              </p>
-              <div v-if="transcriptionProgress" class="linear-progress">
-                <span :style="{ width: `${transcriptionProgressPercent}%` }" />
+            <div v-else class="empty-state guided-source-empty">
+              <Film :size="22" />
+              <p>No source selected.</p>
+            </div>
+
+            <section v-if="selectedTranscriptionAsset" ref="guidedTranscriptionCard" class="guided-transcription-card" aria-label="Transcription settings">
+              <div class="section-title">
+                <h3>Transcription settings</h3>
+                <span class="selection-count">{{ selectedTranscript?.status ?? 'Needed' }}</span>
               </div>
-              <p v-if="transcriptionError" class="export-error">{{ transcriptionError }}</p>
-            </div>
+
+              <dl class="meta-list guided-source-summary">
+                <div>
+                  <dt>Source</dt>
+                  <dd>{{ selectedTranscriptionAsset.name }}</dd>
+                </div>
+                <div v-if="selectedTranscript">
+                  <dt>Transcript</dt>
+                  <dd>{{ selectedTranscript.words.length }} words · {{ selectedTranscript.modelId }}</dd>
+                </div>
+              </dl>
+
+              <div v-if="selectedTranscriptionAsset.kind === 'image'" class="inspector-empty guided-step-message">
+                <p>Select a video or audio source to transcribe.</p>
+              </div>
+
+              <template v-else>
+                <div class="guided-transcription-fields">
+                  <label class="export-field compact">
+                    <span>Provider</span>
+                    <select :value="transcriptionProviderId" :disabled="isTranscribing" @change="updateTranscriptionProvider(($event.target as HTMLSelectElement).value as TranscriptionProviderId)">
+                      <option v-for="provider in transcriptionProviderOptions" :key="provider.id" :value="provider.id">
+                        {{ provider.label }}
+                      </option>
+                    </select>
+                  </label>
+
+                  <label class="export-field compact">
+                    <span>Model</span>
+                    <input class="text-control" type="text" :value="selectedTranscriptionModelLabel" disabled />
+                  </label>
+
+                  <label class="export-field compact">
+                    <span>API key</span>
+                    <input
+                      class="text-control"
+                      type="password"
+                      autocomplete="off"
+                      spellcheck="false"
+                      :value="transcriptionApiKey"
+                      :disabled="isTranscribing"
+                      @input="updateTranscriptionApiKey(($event.target as HTMLInputElement).value)"
+                    />
+                  </label>
+
+                  <label class="export-field compact">
+                    <span>Language</span>
+                    <input
+                      class="text-control"
+                      type="text"
+                      placeholder="auto"
+                      maxlength="8"
+                      :value="transcriptionLanguage"
+                      :disabled="isTranscribing"
+                      @input="transcriptionLanguage = ($event.target as HTMLInputElement).value"
+                    />
+                  </label>
+
+                  <label v-if="selectedTranscriptionProvider.capabilities.supportsPrompt" class="export-field compact full">
+                    <span>Prompt</span>
+                    <textarea
+                      class="text-control textarea-control"
+                      rows="3"
+                      :value="transcriptionPrompt"
+                      :disabled="isTranscribing"
+                      @input="transcriptionPrompt = ($event.target as HTMLTextAreaElement).value"
+                    />
+                  </label>
+                </div>
+
+                <p class="transcription-disclosure">
+                  Remote transcription sends this media to {{ selectedTranscriptionProvider.capabilities.label }}. Keys stay in this browser session.
+                </p>
+
+                <div class="guided-transcription-actions">
+                  <button class="primary-action export-start" type="button" :disabled="!canUseGuidedTranscriptionPrimaryAction" @click="continueGuidedTranscriptionStep">
+                    <Loader2 v-if="isTranscribing" class="spin" :size="15" />
+                    <FileText v-else :size="15" />
+                    <span>{{ guidedTranscriptionPrimaryLabel }}</span>
+                  </button>
+                  <button v-if="isTranscribing" class="icon-button danger" type="button" title="Cancel transcription" @click="cancelTranscription">
+                    <Square :size="16" />
+                  </button>
+                </div>
+              </template>
+
+              <div v-if="transcriptionProgress || transcriptionError" class="guided-transcription-progress">
+                <p v-if="transcriptionProgress" class="progress-label">
+                  <span>{{ transcriptionProgress.phase }}</span>
+                  <strong>{{ transcriptionProgressPercent }}%</strong>
+                </p>
+                <div v-if="transcriptionProgress" class="linear-progress">
+                  <span :style="{ width: `${transcriptionProgressPercent}%` }" />
+                </div>
+                <p v-if="transcriptionError" class="export-error">{{ transcriptionError }}</p>
+              </div>
+            </section>
           </section>
         </section>
 
-        <PreviewMonitor
-          class="guided-preview-panel"
-          :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
-          :active-captions="clipsPreviewModeActive ? aiClipPreviewCaptions : activeCaptionCues"
-          :aspect-ratio="clipsPreviewModeActive ? aiClipPreviewAspectRatio : timeline.settings.width / timeline.settings.height"
-          :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
-          :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
-          :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
-          :can-play="clipsPreviewModeActive ? canPlayAiClipPreview : canPlayTimeline"
-          @seek-source="clipsPreviewModeActive ? updateAiClipPreviewFromSource($event) : updateFromPreview($event)"
-          @playback-change="clipsPreviewModeActive ? updateAiClipPreviewPlaybackState($event) : updatePlaybackState($event)"
-        />
+        <section v-else-if="guidedFastAiClipMakerStep === 'generation'" class="guided-fast-step guided-fast-step-generation">
+          <FastAiClipMakerPanel
+            class="guided-fast-controls"
+            mode="guided-generation"
+            :asset="selectedTranscriptionAsset"
+            :transcript="selectedTranscript"
+            :is-transcribing="isTranscribing"
+            :transcription-progress="transcriptionProgress?.progress ?? null"
+            :transcription-phase="transcriptionProgress?.phase ?? null"
+            :ai-edit-base-url="aiEditBaseUrl"
+            :ai-edit-model="aiEditModel"
+            :ai-edit-api-key="aiEditApiKey"
+            :ai-clip-prompt="aiClipPrompt"
+            :ai-edit-temperature="normalizedAiEditTemperature"
+            :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-json-mode="aiEditJsonMode"
+            :ai-clip-proposal="activeFastAiClipMakerProposal"
+            :candidate-statuses="fastAiClipMakerCandidateStatuses"
+            :is-ai-clipping="isFastAiClipMakerRunning"
+            :ai-clip-phase="fastAiClipMakerPhase"
+            :ai-clip-error="fastAiClipMakerError"
+            :export-settings="aiClipExportSettings"
+            :export-format-options="EXPORT_FORMAT_OPTIONS"
+            :export-size-options="EXPORT_SIZE_OPTIONS"
+            :export-quality-options="EXPORT_QUALITY_OPTIONS"
+            :export-fps-options="EXPORT_FPS_OPTIONS"
+            :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
+            :export-resolved-width="selectedAiClipExportSize.width"
+            :export-resolved-height="selectedAiClipExportSize.height"
+            :is-exporting="isAiClipExporting"
+            :export-progress="aiClipExportProgress"
+            :export-phase="aiClipExportPhase"
+            :export-error="aiClipExportError"
+            :export-results="aiClipExportResults"
+            :export-candidate-id="aiClipExportCandidateId"
+            :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
+            @update:ai-edit-base-url="aiEditBaseUrl = $event"
+            @update:ai-edit-model="aiEditModel = $event"
+            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-clip-prompt="aiClipPrompt = $event"
+            @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+            @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-json-mode="aiEditJsonMode = $event"
+            @update:export-settings="updateAiClipExportSettings"
+            @request-transcription="goToGuidedFastAiClipMakerStep('transcription')"
+            @start-ai-clip="generateGuidedFastAiClips"
+            @cancel-ai-clip="cancelFastAiClipMakerRun"
+            @clear-ai-clip-proposal="clearFastAiClipMakerRun()"
+            @preview-ai-clip-candidate="previewFastAiClipMakerCandidate({ candidateId: $event.candidateId, sourceTime: $event.start })"
+            @accept-ai-clip-candidate="acceptFastAiClipMakerCandidate({ candidateId: $event })"
+            @delete-ai-clip-candidate="deleteFastAiClipMakerCandidate({ candidateId: $event })"
+            @restore-ai-clip-candidate="restoreFastAiClipMakerCandidate({ candidateId: $event })"
+            @create-ai-clip-project="createFastAiClipMakerProject({ candidateId: $event })"
+            @export-ai-clip-candidate="exportFastAiClipMakerCandidates({ candidateId: $event })"
+            @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
+            @cancel-ai-clip-export="cancelAiClipExport"
+            @clear-ai-clip-export-results="clearAiClipExportResults"
+            @seek="seekTranscriptSource"
+          />
+        </section>
 
-        <FastAiClipMakerPanel
-          class="guided-fast-controls"
-          :asset="selectedTranscriptionAsset"
-          :transcript="selectedTranscript"
-          :is-transcribing="isTranscribing"
-          :transcription-progress="transcriptionProgress?.progress ?? null"
-          :transcription-phase="transcriptionProgress?.phase ?? null"
-          :ai-edit-base-url="aiEditBaseUrl"
-          :ai-edit-model="aiEditModel"
-          :ai-edit-api-key="aiEditApiKey"
-          :ai-clip-prompt="aiClipPrompt"
-          :ai-edit-temperature="normalizedAiEditTemperature"
-          :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
-          :ai-edit-json-mode="aiEditJsonMode"
-          :ai-clip-proposal="activeFastAiClipMakerProposal"
-          :candidate-statuses="fastAiClipMakerCandidateStatuses"
-          :is-ai-clipping="isFastAiClipMakerRunning"
-          :ai-clip-error="fastAiClipMakerError"
-          :export-settings="aiClipExportSettings"
-          :export-format-options="EXPORT_FORMAT_OPTIONS"
-          :export-size-options="EXPORT_SIZE_OPTIONS"
-          :export-quality-options="EXPORT_QUALITY_OPTIONS"
-          :export-fps-options="EXPORT_FPS_OPTIONS"
-          :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
-          :export-resolved-width="selectedAiClipExportSize.width"
-          :export-resolved-height="selectedAiClipExportSize.height"
-          :is-exporting="isAiClipExporting"
-          :export-progress="aiClipExportProgress"
-          :export-phase="aiClipExportPhase"
-          :export-error="aiClipExportError"
-          :export-results="aiClipExportResults"
-          :export-candidate-id="aiClipExportCandidateId"
-          :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
-          @update:ai-edit-base-url="aiEditBaseUrl = $event"
-          @update:ai-edit-model="aiEditModel = $event"
-          @update:ai-edit-api-key="aiEditApiKey = $event"
-          @update:ai-clip-prompt="aiClipPrompt = $event"
-          @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
-          @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
-          @update:ai-edit-json-mode="aiEditJsonMode = $event"
-          @update:export-settings="updateAiClipExportSettings"
-          @request-transcription="focusGuidedTranscriptionSettings"
-          @start-ai-clip="startFastAiClipMakerRun"
-          @cancel-ai-clip="cancelFastAiClipMakerRun"
-          @clear-ai-clip-proposal="clearFastAiClipMakerRun()"
-          @preview-ai-clip-candidate="previewFastAiClipMakerCandidate({ candidateId: $event.candidateId, sourceTime: $event.start })"
-          @accept-ai-clip-candidate="acceptFastAiClipMakerCandidate({ candidateId: $event })"
-          @delete-ai-clip-candidate="deleteFastAiClipMakerCandidate({ candidateId: $event })"
-          @restore-ai-clip-candidate="restoreFastAiClipMakerCandidate({ candidateId: $event })"
-          @create-ai-clip-project="createFastAiClipMakerProject({ candidateId: $event })"
-          @export-ai-clip-candidate="exportFastAiClipMakerCandidates({ candidateId: $event })"
-          @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
-          @cancel-ai-clip-export="cancelAiClipExport"
-          @clear-ai-clip-export-results="clearAiClipExportResults"
-          @seek="seekTranscriptSource"
-        />
+        <section v-else class="guided-fast-step guided-review-layout">
+          <PreviewMonitor
+            class="guided-preview-panel"
+            :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
+            :active-captions="clipsPreviewModeActive ? aiClipPreviewCaptions : activeCaptionCues"
+            :aspect-ratio="clipsPreviewModeActive ? aiClipPreviewAspectRatio : timeline.settings.width / timeline.settings.height"
+            :current-timecode="clipsPreviewModeActive ? aiClipPreviewCurrentTimecode : currentTimecode"
+            :total-timecode="clipsPreviewModeActive ? aiClipPreviewTotalTimecode : totalTimecode"
+            :is-playing="clipsPreviewModeActive ? isAiClipPreviewPlaying : isPlaying"
+            :can-play="clipsPreviewModeActive ? canPlayAiClipPreview : canPlayTimeline"
+            @seek-source="clipsPreviewModeActive ? updateAiClipPreviewFromSource($event) : updateFromPreview($event)"
+            @playback-change="clipsPreviewModeActive ? updateAiClipPreviewPlaybackState($event) : updatePlaybackState($event)"
+          />
+
+          <FastAiClipMakerPanel
+            class="guided-fast-controls"
+            mode="guided-review"
+            :asset="selectedTranscriptionAsset"
+            :transcript="selectedTranscript"
+            :is-transcribing="isTranscribing"
+            :transcription-progress="transcriptionProgress?.progress ?? null"
+            :transcription-phase="transcriptionProgress?.phase ?? null"
+            :ai-edit-base-url="aiEditBaseUrl"
+            :ai-edit-model="aiEditModel"
+            :ai-edit-api-key="aiEditApiKey"
+            :ai-clip-prompt="aiClipPrompt"
+            :ai-edit-temperature="normalizedAiEditTemperature"
+            :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-json-mode="aiEditJsonMode"
+            :ai-clip-proposal="activeFastAiClipMakerProposal"
+            :candidate-statuses="fastAiClipMakerCandidateStatuses"
+            :is-ai-clipping="isFastAiClipMakerRunning"
+            :ai-clip-phase="fastAiClipMakerPhase"
+            :ai-clip-error="fastAiClipMakerError"
+            :export-settings="aiClipExportSettings"
+            :export-format-options="EXPORT_FORMAT_OPTIONS"
+            :export-size-options="EXPORT_SIZE_OPTIONS"
+            :export-quality-options="EXPORT_QUALITY_OPTIONS"
+            :export-fps-options="EXPORT_FPS_OPTIONS"
+            :export-bitrate-options="EXPORT_BITRATE_OPTIONS"
+            :export-resolved-width="selectedAiClipExportSize.width"
+            :export-resolved-height="selectedAiClipExportSize.height"
+            :is-exporting="isAiClipExporting"
+            :export-progress="aiClipExportProgress"
+            :export-phase="aiClipExportPhase"
+            :export-error="aiClipExportError"
+            :export-results="aiClipExportResults"
+            :export-candidate-id="aiClipExportCandidateId"
+            :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
+            @update:ai-edit-base-url="aiEditBaseUrl = $event"
+            @update:ai-edit-model="aiEditModel = $event"
+            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-clip-prompt="aiClipPrompt = $event"
+            @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+            @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-json-mode="aiEditJsonMode = $event"
+            @update:export-settings="updateAiClipExportSettings"
+            @request-transcription="goToGuidedFastAiClipMakerStep('transcription')"
+            @start-ai-clip="generateGuidedFastAiClips"
+            @cancel-ai-clip="cancelFastAiClipMakerRun"
+            @clear-ai-clip-proposal="clearFastAiClipMakerRun()"
+            @preview-ai-clip-candidate="previewFastAiClipMakerCandidate({ candidateId: $event.candidateId, sourceTime: $event.start })"
+            @accept-ai-clip-candidate="acceptFastAiClipMakerCandidate({ candidateId: $event })"
+            @delete-ai-clip-candidate="deleteFastAiClipMakerCandidate({ candidateId: $event })"
+            @restore-ai-clip-candidate="restoreFastAiClipMakerCandidate({ candidateId: $event })"
+            @create-ai-clip-project="createFastAiClipMakerProject({ candidateId: $event })"
+            @export-ai-clip-candidate="exportFastAiClipMakerCandidates({ candidateId: $event })"
+            @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
+            @cancel-ai-clip-export="cancelAiClipExport"
+            @clear-ai-clip-export-results="clearAiClipExportResults"
+            @seek="seekTranscriptSource"
+          />
+        </section>
       </section>
 
       <footer class="guided-fast-status">

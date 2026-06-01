@@ -270,10 +270,26 @@ integrations should not require an application backend.
   and failure state so a failed later stage does not discard earlier paid or
   time-consuming results.
 - The first Fast AI Clip Maker interface can be intentionally narrow and
-  wizard-like: choose or import a source video, choose transcription provider,
-  choose clip-generation provider, choose vertical format, generate, preview
-  candidates, delete or accept, export. Advanced editing remains available by
-  opening an accepted candidate as a normal editor project.
+  wizard-like, but it should not feel like a simplified editor workspace. The
+  user should move through a linear step-by-step flow with only the controls
+  needed for the current decision.
+- Fast AI Clip Maker's first step should focus only on source transcription:
+  choose or import the video, select the transcription provider/model, enter the
+  required secret key, and generate or confirm the transcript. The UI should not
+  expose clip generation, timeline controls, captions, or export decisions in
+  this step.
+- The next step should collect only the clip-generation AI settings: provider
+  base URL when needed, model id, secret key, and a minimal preset or prompt
+  choice. Advanced LLM parameters can remain tucked away, but the default path
+  should be one clear action to generate clips.
+- The review step should show only finished vertical clip candidates that are
+  already center-cropped and captioned for short-form output. A non-technical
+  user should be able to watch each candidate, accept it, reject/delete it, and
+  export accepted clips without seeing the full editor, timeline, transcript
+  editor, or workspace customization.
+- Opening an accepted candidate in the full editor remains an optional escape
+  hatch for users who want manual control, not part of the default fast-mode
+  flow.
 
 ### Face Tracking and Auto Reframe
 

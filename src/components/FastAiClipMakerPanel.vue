@@ -27,6 +27,7 @@ type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
 type FastAiClipCandidateStatus = 'pending' | 'accepted' | 'deleted';
+type FastAiClipMakerPanelMode = 'workspace' | 'guided-generation' | 'guided-review';
 
 interface ExportSettings {
   readonly format: ExportFormat;
@@ -114,6 +115,7 @@ interface TranscriptSegmentView {
 }
 
 const props = withDefaults(defineProps<{
+  mode?: FastAiClipMakerPanelMode;
   asset: EditorAsset | null;
   transcript: TranscriptDocument | null;
   isTranscribing?: boolean;
@@ -129,6 +131,7 @@ const props = withDefaults(defineProps<{
   aiClipProposal: AiClipValidatedProposal | null;
   candidateStatuses?: Readonly<Record<string, FastAiClipCandidateStatus>>;
   isAiClipping: boolean;
+  aiClipPhase?: string | null;
   aiClipError: string | null;
   exportSettings: ExportSettings;
   exportFormatOptions: readonly ExportFormatOption[];
@@ -146,10 +149,12 @@ const props = withDefaults(defineProps<{
   exportCandidateId: string | null;
   previewCandidateId?: string | null;
 }>(), {
+  mode: 'workspace',
   isTranscribing: false,
   transcriptionProgress: null,
   transcriptionPhase: null,
   candidateStatuses: () => ({}),
+  aiClipPhase: null,
   previewCandidateId: null,
 });
 
@@ -180,8 +185,28 @@ const emit = defineEmits<{
 
 const showDeletedCandidates = ref(false);
 
+const isGuidedGenerationMode = computed(() => props.mode === 'guided-generation');
+const isGuidedReviewMode = computed(() => props.mode === 'guided-review');
+const isWorkspaceMode = computed(() => props.mode === 'workspace');
+const showPipeline = computed(() => isWorkspaceMode.value);
+const showProviderControls = computed(() => !isGuidedReviewMode.value);
+const showOutputControls = computed(() => isWorkspaceMode.value);
+const showReviewControls = computed(() => !isGuidedGenerationMode.value);
+const showTranscriptHighlights = computed(() => isWorkspaceMode.value);
+const showCreateProjectAction = computed(() => isWorkspaceMode.value);
+const showReviewMaintenanceActions = computed(() => isWorkspaceMode.value);
+const panelTitle = computed(() =>
+  isGuidedGenerationMode.value
+    ? 'Step 2: AI clip generation'
+    : isGuidedReviewMode.value
+      ? 'Step 3: Review and export'
+      : 'Fast AI Clip Maker',
+);
 const allCandidates = computed(() => props.aiClipProposal?.clips ?? []);
 const candidateCount = computed(() => allCandidates.value.length);
+const panelBadgeLabel = computed(() =>
+  isGuidedGenerationMode.value ? 'Settings' : `${candidateCount.value} clips`,
+);
 const reviewStats = computed(() => {
   const counts: Record<FastAiClipCandidateStatus, number> = {
     pending: 0,
@@ -209,6 +234,7 @@ const canGenerate = computed(() =>
   Boolean(
     props.asset &&
       props.asset.kind !== 'image' &&
+      (isWorkspaceMode.value || props.transcript?.status === 'completed') &&
       props.aiEditApiKey.trim() &&
       props.aiEditModel.trim() &&
       props.aiClipPrompt.trim() &&
@@ -297,6 +323,39 @@ const transcriptionStatusDetail = computed(() => {
   }
 
   return props.transcript.warnings[0]?.message ?? 'Open transcription to finish setup.';
+});
+const generationTone = computed(() => {
+  if (props.isAiClipping) {
+    return 'active';
+  }
+
+  if (props.aiClipError) {
+    return 'error';
+  }
+
+  return candidateCount.value > 0 ? 'ready' : 'waiting';
+});
+const generationStatusLabel = computed(() => {
+  if (props.isAiClipping) {
+    return 'Generating';
+  }
+
+  if (props.aiClipError) {
+    return 'Stopped';
+  }
+
+  return candidateCount.value > 0 ? 'Ready for review' : 'Ready';
+});
+const generationStatusDetail = computed(() => {
+  if (props.isAiClipping) {
+    return props.aiClipPhase ?? 'Generating candidates';
+  }
+
+  if (props.aiClipError) {
+    return props.aiClipError;
+  }
+
+  return candidateCount.value > 0 ? `${candidateCount.value} candidates generated` : 'Configure the LLM and generate clips.';
 });
 const transcriptSegments = computed<readonly TranscriptSegmentView[]>(() => {
   const transcript = props.transcript;
@@ -475,11 +534,11 @@ function formatSize(value: number) {
 <template>
   <aside class="panel transcription-panel fast-ai-clip-panel">
     <div class="panel-header">
-      <h2>Fast AI Clip Maker</h2>
-      <span class="selection-count">{{ candidateCount }} clips</span>
+      <h2>{{ panelTitle }}</h2>
+      <span class="selection-count">{{ panelBadgeLabel }}</span>
     </div>
 
-    <section class="property-section fast-clip-pipeline" aria-label="Fast clip pipeline">
+    <section v-if="showPipeline" class="property-section fast-clip-pipeline" aria-label="Fast clip pipeline">
       <div class="fast-clip-step" :class="sourceStatusTone">
         <FileVideoCamera :size="16" />
         <div>
@@ -496,17 +555,26 @@ function formatSize(value: number) {
           <strong>{{ transcriptionStatusLabel }}</strong>
           <small>{{ transcriptionStatusDetail }}</small>
         </div>
-        <button class="secondary-action compact" type="button" :disabled="isTranscribing" @click="emit('requestTranscription')">
+        <button v-if="isWorkspaceMode" class="secondary-action compact" type="button" :disabled="isTranscribing" @click="emit('requestTranscription')">
           <Loader2 v-if="isTranscribing" class="spin" :size="13" />
           <FileText v-else :size="13" />
           <span>{{ transcript ? 'Open' : 'Set up' }}</span>
         </button>
       </div>
+
+      <div v-if="isGuidedGenerationMode" class="fast-clip-step" :class="generationTone">
+        <Scissors :size="16" />
+        <div>
+          <span>Clip generation</span>
+          <strong>{{ generationStatusLabel }}</strong>
+          <small>{{ generationStatusDetail }}</small>
+        </div>
+      </div>
     </section>
 
-    <section class="property-section fast-clip-provider">
+    <section v-if="showProviderControls" class="property-section fast-clip-provider">
       <div class="section-title">
-        <h3>AI provider</h3>
+        <h3>LLM settings</h3>
         <Bot :size="14" />
       </div>
 
@@ -558,21 +626,21 @@ function formatSize(value: number) {
         />
       </label>
 
-      <label class="toggle-row transcript-toggle">
-        <span>JSON mode</span>
-        <input
-          type="checkbox"
-          :checked="aiEditJsonMode"
-          :disabled="isAiClipping || isExporting"
-          @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
-        />
-      </label>
-
-      <div class="fast-clip-advanced">
-        <div class="section-title">
-          <h3>Settings</h3>
+      <details class="fast-clip-advanced" :open="isWorkspaceMode">
+        <summary class="section-title">
+          <h3>Advanced settings</h3>
           <SlidersHorizontal :size="14" />
-        </div>
+        </summary>
+
+        <label class="toggle-row transcript-toggle">
+          <span>JSON mode</span>
+          <input
+            type="checkbox"
+            :checked="aiEditJsonMode"
+            :disabled="isAiClipping || isExporting"
+            @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
+          />
+        </label>
 
         <label class="export-field compact">
           <span>Temperature</span>
@@ -600,18 +668,18 @@ function formatSize(value: number) {
             @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
           />
         </label>
-      </div>
+      </details>
 
       <div class="ai-edit-actions">
         <button class="primary-action export-start" type="button" :disabled="!canGenerate || isExporting" @click="emit('startAiClip')">
           <Loader2 v-if="isAiClipping" class="spin" :size="15" />
           <Scissors v-else :size="15" />
-          <span>{{ isAiClipping ? 'Generating' : 'Generate' }}</span>
+          <span>{{ isAiClipping ? 'Generating' : 'Generate clips' }}</span>
         </button>
         <button v-if="isAiClipping" class="icon-button danger" type="button" title="Cancel generation" @click="emit('cancelAiClip')">
           <Square :size="16" />
         </button>
-        <button class="icon-button danger" type="button" title="Clear candidates" :disabled="(!aiClipProposal && !aiClipError) || isExporting" @click="emit('clearAiClipProposal')">
+        <button v-if="isWorkspaceMode" class="icon-button danger" type="button" title="Clear candidates" :disabled="(!aiClipProposal && !aiClipError) || isExporting" @click="emit('clearAiClipProposal')">
           <X :size="15" />
         </button>
       </div>
@@ -619,7 +687,7 @@ function formatSize(value: number) {
       <p v-if="aiClipError" class="export-error">{{ aiClipError }}</p>
     </section>
 
-    <section class="property-section fast-clip-output">
+    <section v-if="showOutputControls" class="property-section fast-clip-output">
       <div class="section-title">
         <h3>Vertical output</h3>
         <span class="selection-count">{{ selectedFormatLabel }} · {{ exportResolvedWidth }} x {{ exportResolvedHeight }}</span>
@@ -670,7 +738,7 @@ function formatSize(value: number) {
       </div>
     </section>
 
-    <section class="property-section fast-clip-review">
+    <section v-if="showReviewControls" class="property-section fast-clip-review">
       <div class="section-title">
         <h3>Review queue</h3>
         <span class="selection-count">{{ reviewStats.pending }} pending · {{ reviewStats.deleted }} deleted</span>
@@ -680,15 +748,22 @@ function formatSize(value: number) {
         <button class="secondary-action compact" type="button" :disabled="!hasAcceptedCandidates || isExporting" @click="emit('exportAllAiClipCandidates')">
           <Loader2 v-if="isExporting" class="spin" :size="14" />
           <Download v-else :size="14" />
-          <span>{{ isExporting ? 'Exporting' : 'Export all' }}</span>
+          <span>{{ isExporting ? 'Exporting' : 'Export accepted' }}</span>
         </button>
         <button v-if="isExporting" class="icon-button danger" type="button" title="Cancel export" @click="emit('cancelAiClipExport')">
           <Square :size="16" />
         </button>
-        <button class="icon-button danger" type="button" title="Clear export results" :disabled="exportResults.length === 0 || isExporting" @click="emit('clearAiClipExportResults')">
+        <button
+          v-if="showReviewMaintenanceActions"
+          class="icon-button danger"
+          type="button"
+          title="Clear export results"
+          :disabled="exportResults.length === 0 || isExporting"
+          @click="emit('clearAiClipExportResults')"
+        >
           <Trash2 :size="15" />
         </button>
-        <label class="fast-clip-show-deleted">
+        <label v-if="showReviewMaintenanceActions" class="fast-clip-show-deleted">
           <input v-model="showDeletedCandidates" type="checkbox" />
           <span>Deleted</span>
         </label>
@@ -745,6 +820,7 @@ function formatSize(value: number) {
                 <span>Accept</span>
               </button>
               <button
+                v-if="showCreateProjectAction"
                 class="secondary-action compact"
                 type="button"
                 :disabled="card.status !== 'accepted' || isExporting"
@@ -772,7 +848,7 @@ function formatSize(value: number) {
               >
                 <Trash2 :size="14" />
               </button>
-              <button v-else class="secondary-action compact" type="button" :disabled="isExporting" @click="emit('restoreAiClipCandidate', card.candidate.id)">
+              <button v-else-if="showReviewMaintenanceActions" class="secondary-action compact" type="button" :disabled="isExporting" @click="emit('restoreAiClipCandidate', card.candidate.id)">
                 <Undo2 :size="13" />
                 <span>Restore</span>
               </button>
@@ -810,7 +886,7 @@ function formatSize(value: number) {
       </div>
     </section>
 
-    <section v-if="transcriptSegments.length > 0" class="property-section fast-clip-transcript">
+    <section v-if="showTranscriptHighlights && transcriptSegments.length > 0" class="property-section fast-clip-transcript">
       <div class="section-title">
         <h3>Transcript review</h3>
         <span class="selection-count">candidate highlights</span>
