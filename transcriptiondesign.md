@@ -56,6 +56,12 @@ Known limits in the current implementation:
 - Cached transcript reuse depends on exact source file fingerprints. Edited,
   recompressed, or re-exported files are treated as different sources unless a
   later import/linking workflow explicitly connects them.
+- Fast AI Clip Maker uses the same transcript reuse and import path as the full
+  workspace so the first step can be completed without a remote transcription
+  call when the user already has compatible transcript data.
+- Transcript reuse is checked immediately after video/audio import, not only
+  after pressing a transcription button. The explicit transcription action stays
+  as the fallback when no cached transcript is available or the user skips reuse.
 - Transcript-based AI edit proposals are implemented through a browser-side
   Chat Completions-compatible request. The proposal output resolves to normal
   transcript selections so users can review, preview, and apply the rough cut

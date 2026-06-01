@@ -286,9 +286,12 @@ integrations should not require an application backend.
   needed for the current decision.
 - Fast AI Clip Maker's first step should focus only on source transcription:
   choose or import the video, select the transcription provider/model, enter the
-  required secret key, and generate or confirm the transcript. The UI should not
-  expose clip generation, timeline controls, captions, or export decisions in
-  this step.
+  required secret key, and generate, import, reuse, or confirm the transcript.
+  The UI should not expose clip generation, timeline controls, captions, or
+  export decisions in this step.
+- When any video or audio source is imported, the app should immediately check
+  the local transcript cache for the same source fingerprint and surface a reuse
+  choice before the user has to start a new transcription.
 - The next step should collect only the clip-generation AI settings: provider
   base URL when needed, model id, secret key, and a minimal preset or prompt
   choice. Advanced LLM parameters can remain tucked away, but the default path

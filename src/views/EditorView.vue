@@ -274,6 +274,7 @@ interface TranscriptReuseCandidateView {
 }
 
 type TranscriptReuseChoice = TranscriptDocument | 'transcribe' | null;
+type TranscriptReusePromptMode = 'import' | 'transcription';
 
 interface ApiKeyVaultContext {
   readonly kind: 'transcription' | 'llm';
@@ -470,6 +471,7 @@ const projectStatus = ref('Unsaved');
 const hasUnsavedChanges = ref(false);
 const transcriptReuseCandidates = ref<TranscriptDocument[]>([]);
 const transcriptReuseResolver = ref<((choice: TranscriptReuseChoice) => void) | null>(null);
+const transcriptReusePromptMode = ref<TranscriptReusePromptMode>('transcription');
 const apiKeyVaultSession = createApiKeyVaultSession();
 const apiKeyVaultOpen = ref(false);
 const apiKeyVaultBusy = ref(false);
@@ -625,7 +627,7 @@ const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcript
 const selectedAiEditProvider = computed(() => getChatCompletionsProviderPreset(aiEditProviderId.value));
 const transcriptionProgressPercent = computed(() => Math.round((transcriptionProgress.value?.progress ?? 0) * 100));
 const canStartGuidedTranscription = computed(() =>
-  Boolean(selectedTranscriptionAsset.value && selectedTranscriptionAsset.value.kind !== 'image' && transcriptionApiKey.value.trim() && transcriptionController.value === null),
+  Boolean(selectedTranscriptionAsset.value && selectedTranscriptionAsset.value.kind !== 'image' && transcriptionController.value === null),
 );
 const isTranscribing = computed(() => transcriptionController.value !== null);
 const isAiEditing = computed(() => aiEditController.value !== null);
@@ -1133,6 +1135,15 @@ function importFromFileInput(event: Event) {
   input.value = '';
 }
 
+function importTranscriptFromFileInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0] ?? null;
+  if (file) {
+    void importTranscriptFile(file);
+  }
+  input.value = '';
+}
+
 function defaultGuidedFastAiClipMakerStep(): GuidedFastAiClipMakerStepId {
   if (hasFastAiClipMakerCandidates.value) {
     return 'review';
@@ -1234,6 +1245,7 @@ async function importFiles(fileList: FileList | File[]) {
     selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
+      await promptForReusableTranscriptAfterMediaImport(viewAsset, file, mediaHash);
     }
   }
 }
@@ -1924,30 +1936,18 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
     return null;
   }
 
-  const reuseChoice = await promptForReusableTranscript(asset, file, mediaHash);
+  let reuseChoice: TranscriptReuseChoice;
+  try {
+    reuseChoice = await promptForReusableTranscript(asset, file, mediaHash);
+  } catch (error) {
+    projectStatus.value = `Transcript reuse skipped: ${errorMessage(error)}`;
+    reuseChoice = 'transcribe';
+  }
   if (reuseChoice === null) {
     return null;
   }
   if (reuseChoice !== 'transcribe') {
-    const clonedTranscript = cloneTranscriptForAsset(reuseChoice, {
-      sourceAssetId: asset.id,
-      sourceAssetName: asset.name,
-      sourceDuration: asset.duration,
-      mediaHash,
-      sourceFileSize: file.size,
-      sourceFileType: file.type,
-    });
-    await saveTranscriptDocumentForSelectedAsset(clonedTranscript, 'Reused cached transcript');
-    transcriptionProgress.value = {
-      jobId: clonedTranscript.id,
-      phase: 'completed',
-      progress: 1,
-    };
-    transcriptionError.value = null;
-    transcriptSearchQuery.value = '';
-    clearAiEditProposal();
-    clearActiveAiClipProposalState();
-    return clonedTranscript;
+    return reuseCachedTranscriptForAsset(reuseChoice, asset, file, mediaHash, 'Reused cached transcript');
   }
 
   if (!transcriptionApiKey.value.trim()) {
@@ -2036,6 +2036,28 @@ function cancelTranscription() {
   transcriptionController.value?.abort();
 }
 
+async function promptForReusableTranscriptAfterMediaImport(
+  asset: EditorAsset,
+  file: File | Blob,
+  mediaHash: string,
+): Promise<TranscriptDocument | null> {
+  if (asset.kind === 'image') {
+    return null;
+  }
+
+  try {
+    const reuseChoice = await promptForReusableTranscript(asset, file, mediaHash, 'import');
+    if (reuseChoice === null || reuseChoice === 'transcribe') {
+      return null;
+    }
+
+    return reuseCachedTranscriptForAsset(reuseChoice, asset, file, mediaHash, 'Reused cached transcript');
+  } catch (error) {
+    projectStatus.value = `Transcript reuse skipped: ${errorMessage(error)}`;
+    return null;
+  }
+}
+
 async function ensureMediaHashForAsset(asset: EditorAsset, file: File | Blob): Promise<string> {
   const existingHash = readAssetMediaHash(asset);
   if (existingHash) {
@@ -2076,6 +2098,7 @@ async function promptForReusableTranscript(
   asset: EditorAsset,
   file: File | Blob,
   mediaHash: string,
+  mode: TranscriptReusePromptMode = 'transcription',
 ): Promise<TranscriptReuseChoice> {
   const candidates = await listTranscriptCacheCandidates({ mediaHash });
   const usableCandidates = candidates.filter(
@@ -2090,6 +2113,7 @@ async function promptForReusableTranscript(
   }
 
   transcriptReuseCandidates.value = usableCandidates;
+  transcriptReusePromptMode.value = mode;
   projectStatus.value = `Found ${usableCandidates.length} reusable transcript${usableCandidates.length === 1 ? '' : 's'}`;
   return new Promise<TranscriptReuseChoice>((resolve) => {
     transcriptReuseResolver.value = resolve;
@@ -2097,8 +2121,37 @@ async function promptForReusableTranscript(
     if (assetFiles.get(asset.id) === file) {
       transcriptReuseCandidates.value = [];
       transcriptReuseResolver.value = null;
+      transcriptReusePromptMode.value = 'transcription';
     }
   });
+}
+
+async function reuseCachedTranscriptForAsset(
+  sourceTranscript: TranscriptDocument,
+  asset: EditorAsset,
+  file: File | Blob,
+  mediaHash: string,
+  status: string,
+): Promise<TranscriptDocument> {
+  const clonedTranscript = cloneTranscriptForAsset(sourceTranscript, {
+    sourceAssetId: asset.id,
+    sourceAssetName: asset.name,
+    sourceDuration: asset.duration,
+    mediaHash,
+    sourceFileSize: file.size,
+    sourceFileType: file.type,
+  });
+  await saveTranscriptDocumentForAsset(clonedTranscript, asset.id, status, { cache: false });
+  transcriptionProgress.value = {
+    jobId: clonedTranscript.id,
+    phase: 'completed',
+    progress: 1,
+  };
+  transcriptionError.value = null;
+  transcriptSearchQuery.value = '';
+  clearAiEditProposal();
+  clearActiveAiClipProposalState();
+  return clonedTranscript;
 }
 
 function resolveTranscriptReuse(choice: TranscriptReuseChoice) {
@@ -2142,13 +2195,23 @@ function withTranscriptStorageMetadata(
 }
 
 async function saveTranscriptDocumentForSelectedAsset(transcript: TranscriptDocument, status: string) {
-  if (selectedTranscript.value) {
-    engine.replaceTranscript({ existingTranscriptId: selectedTranscript.value.id, transcript });
+  await saveTranscriptDocumentForAsset(transcript, transcript.sourceAssetId, status);
+}
+
+async function saveTranscriptDocumentForAsset(
+  transcript: TranscriptDocument,
+  assetId: string,
+  status: string,
+  options: { readonly cache?: boolean } = {},
+) {
+  const existingTranscript = findTranscriptForAsset(assetId);
+  if (existingTranscript) {
+    engine.replaceTranscript({ existingTranscriptId: existingTranscript.id, transcript });
   } else {
     engine.addTranscript({ transcript });
   }
 
-  if (transcript.status === 'completed') {
+  if (options.cache !== false && transcript.status === 'completed') {
     try {
       await saveTranscriptToCache(transcript);
     } catch (error) {
@@ -2157,6 +2220,15 @@ async function saveTranscriptDocumentForSelectedAsset(transcript: TranscriptDocu
   }
 
   await persistCurrentProjectToBrowser(status);
+}
+
+function findTranscriptForAsset(assetId: string): TranscriptDocument | null {
+  const transcripts = project.value.transcripts ?? {};
+  return (
+    (project.value.transcriptOrder ?? Object.keys(transcripts))
+      .map((transcriptId) => transcripts[transcriptId])
+      .find((transcript): transcript is TranscriptDocument => Boolean(transcript && transcript.sourceAssetId === assetId)) ?? null
+  );
 }
 
 async function importTranscriptFile(file: File) {
@@ -4485,6 +4557,11 @@ onBeforeUnmount(() => {
                   <button v-if="isTranscribing" class="icon-button danger" type="button" title="Cancel transcription" @click="cancelTranscription">
                     <Square :size="16" />
                   </button>
+                  <label class="secondary-action compact transcript-import-action" :class="{ disabled: isTranscribing }">
+                    <Upload :size="14" />
+                    <span>Import transcript</span>
+                    <input type="file" accept=".vtt,.srt,.json,text/vtt,application/json,text/plain" :disabled="isTranscribing" @change="importTranscriptFromFileInput" />
+                  </label>
                 </div>
               </template>
 
@@ -4943,7 +5020,7 @@ onBeforeUnmount(() => {
 
         <footer class="export-actions">
           <button class="secondary-action" type="button" @click="resolveTranscriptReuse(null)">Cancel</button>
-          <button class="secondary-action" type="button" @click="resolveTranscriptReuse('transcribe')">Transcribe again</button>
+          <button v-if="transcriptReusePromptMode === 'transcription'" class="secondary-action" type="button" @click="resolveTranscriptReuse('transcribe')">Transcribe again</button>
         </footer>
       </section>
     </div>

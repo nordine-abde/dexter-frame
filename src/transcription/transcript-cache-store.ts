@@ -15,7 +15,7 @@ import type {
 } from "./types";
 
 const DB_NAME = "dexter-frame-transcript-cache";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const TRANSCRIPT_STORE = "transcripts";
 const MEDIA_HASH_INDEX = "byMediaHash";
 const MEDIA_HASH_PROVIDER_INDEX = "byMediaHashProvider";
@@ -83,14 +83,15 @@ export async function listTranscriptCacheCandidates(
   await done;
   db.close();
 
-  return transcripts
+  const normalizedCandidates = transcripts
     .filter((transcript) => transcript.status === "completed")
     .filter((transcript) => transcript.metadata?.mediaHash === mediaHash)
     .filter((transcript) => query.providerId === undefined || transcript.providerId === query.providerId)
     .filter((transcript) => query.modelId === undefined || transcript.modelId === query.modelId)
     .filter((transcript) => query.language === undefined || transcript.language === query.language)
-    .map(normalizeTranscriptDocument)
-    .sort(compareCachedTranscripts);
+    .map(normalizeTranscriptDocument);
+
+  return dedupeCachedTranscripts(normalizedCandidates);
 }
 
 export async function deleteTranscriptFromCache(transcriptId: string): Promise<void> {
@@ -211,20 +212,28 @@ async function getTranscriptCandidatesFromStore(
     Pick<TranscriptCacheCandidateQuery, "providerId" | "modelId" | "language">,
 ): Promise<TranscriptDocument[]> {
   if (query.providerId !== undefined && query.modelId !== undefined) {
-    return getAll<TranscriptDocument>(
-      store.index(MEDIA_HASH_PROVIDER_MODEL_INDEX),
-      IDBKeyRange.only([query.mediaHash, query.providerId, query.modelId]),
-    );
+    if (store.indexNames.contains(MEDIA_HASH_PROVIDER_MODEL_INDEX)) {
+      return getAll<TranscriptDocument>(
+        store.index(MEDIA_HASH_PROVIDER_MODEL_INDEX),
+        IDBKeyRange.only([query.mediaHash, query.providerId, query.modelId]),
+      );
+    }
   }
 
   if (query.providerId !== undefined) {
-    return getAll<TranscriptDocument>(
-      store.index(MEDIA_HASH_PROVIDER_INDEX),
-      IDBKeyRange.only([query.mediaHash, query.providerId]),
-    );
+    if (store.indexNames.contains(MEDIA_HASH_PROVIDER_INDEX)) {
+      return getAll<TranscriptDocument>(
+        store.index(MEDIA_HASH_PROVIDER_INDEX),
+        IDBKeyRange.only([query.mediaHash, query.providerId]),
+      );
+    }
   }
 
-  return getAll<TranscriptDocument>(store.index(MEDIA_HASH_INDEX), IDBKeyRange.only(query.mediaHash));
+  if (store.indexNames.contains(MEDIA_HASH_INDEX)) {
+    return getAll<TranscriptDocument>(store.index(MEDIA_HASH_INDEX), IDBKeyRange.only(query.mediaHash));
+  }
+
+  return getAll<TranscriptDocument>(store);
 }
 
 function resolveRemappedWordSegmentIndex(
@@ -258,6 +267,30 @@ function compareCachedTranscripts(a: TranscriptDocument, b: TranscriptDocument):
   const bTime = Date.parse(b.metadata?.cachedAt ?? b.createdAt);
 
   return bTime - aTime;
+}
+
+function dedupeCachedTranscripts(transcripts: readonly TranscriptDocument[]): readonly TranscriptDocument[] {
+  const deduped = new Map<string, TranscriptDocument>();
+
+  for (const transcript of [...transcripts].sort(compareCachedTranscripts)) {
+    const key = cachedTranscriptDedupeKey(transcript);
+    if (!deduped.has(key)) {
+      deduped.set(key, transcript);
+    }
+  }
+
+  return [...deduped.values()];
+}
+
+function cachedTranscriptDedupeKey(transcript: TranscriptDocument): string {
+  return [
+    transcript.metadata?.mediaHash ?? "",
+    transcript.providerId,
+    transcript.modelId,
+    transcript.language ?? "",
+    transcript.text,
+    transcript.segments.map((segment) => `${segment.start}:${segment.end}:${segment.text}`).join("|"),
+  ].join("\u001f");
 }
 
 function openTranscriptCacheDatabase(): Promise<IDBDatabase> {

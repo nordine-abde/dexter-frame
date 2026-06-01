@@ -44,7 +44,7 @@ const selectedProvider = computed(
   () => props.providers.find((provider) => provider.id === props.providerId) ?? props.providers[0] ?? null,
 );
 const canTranscribe = computed(() =>
-  Boolean(props.asset && props.asset.kind !== 'image' && props.apiKey.trim() && !props.isTranscribing),
+  Boolean(props.asset && props.asset.kind !== 'image' && !props.isTranscribing),
 );
 const progressPercent = computed(() => Math.round((props.progress?.progress ?? 0) * 100));
 
