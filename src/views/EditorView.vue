@@ -8,6 +8,7 @@ import {
   FileText,
   Film,
   ImageIcon,
+  KeyRound,
   Loader2,
   Save,
   Square,
@@ -15,6 +16,7 @@ import {
 } from '@lucide/vue';
 
 import ExportDialog from '../components/ExportDialog.vue';
+import ApiKeyVaultDialog from '../components/ApiKeyVaultDialog.vue';
 import ClipsPanel from '../components/ClipsPanel.vue';
 import FastAiClipMakerPanel from '../components/FastAiClipMakerPanel.vue';
 import InspectorPanel from '../components/InspectorPanel.vue';
@@ -38,6 +40,12 @@ import {
   type AiClipResolvedCandidate,
   type AiClipValidatedProposal,
 } from '../ai-clipping';
+import {
+  DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID,
+  getChatCompletionsProviderPreset,
+  listChatCompletionsProviderPresets,
+  type ChatCompletionsProviderId,
+} from '../ai/chat-completions-presets';
 import {
   serializeCaptionTrackToSrt,
   serializeCaptionTrackToWebVtt,
@@ -87,13 +95,23 @@ import {
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
+  createApiKeyVaultSession,
+  type ApiKeyVaultCredentialId,
+  type ApiKeyVaultCredentialMetadata,
+  type ApiKeyVaultCredentialTarget,
+} from '../security/key-vault';
+import {
   loadProjectFromBrowser,
   saveProjectToBrowser,
 } from '../storage/project-store';
 import {
   TranscriptionError,
+  cloneTranscriptForAsset,
   getTranscriptionProvider,
+  listTranscriptCacheCandidates,
+  parseTranscriptImportFile,
   prepareTranscriptionAudioUpload,
+  saveTranscriptToCache,
   transcriptionProviderIds,
   type TranscriptDocument,
   type TranscriptionProgress,
@@ -130,6 +148,9 @@ const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
 const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
 const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 const AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
+const AI_EDIT_METADATA_VERSION = 1;
+const AI_EDIT_METADATA_PROPOSALS_KEY = 'aiEditProposals';
+const AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiEditProposalId';
 const AI_CLIP_METADATA_VERSION = 1;
 const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
@@ -216,6 +237,7 @@ interface SavedAiClipProposalRecord {
   readonly sourceAssetId: string;
   readonly sourceAssetName: string;
   readonly prompt: string;
+  readonly providerId?: ChatCompletionsProviderId | string;
   readonly model: string;
   readonly baseUrl: string;
   readonly temperature: number;
@@ -223,6 +245,38 @@ interface SavedAiClipProposalRecord {
   readonly jsonMode: boolean;
   readonly createdAt: string;
   readonly proposal: AiClipValidatedProposal;
+}
+
+interface SavedAiEditProposalRecord {
+  readonly id: string;
+  readonly version: number;
+  readonly transcriptId: string;
+  readonly sourceAssetId: string;
+  readonly sourceAssetName: string;
+  readonly prompt: string;
+  readonly providerId: ChatCompletionsProviderId | string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly temperature: number;
+  readonly maxCompletionTokens: number;
+  readonly jsonMode: boolean;
+  readonly createdAt: string;
+  readonly proposal: AiEditValidatedProposal;
+}
+
+interface TranscriptReuseCandidateView {
+  readonly transcriptId: string;
+  readonly providerLabel: string;
+  readonly modelLabel: string;
+  readonly createdAtLabel: string;
+  readonly wordCount: number;
+  readonly segmentCount: number;
+}
+
+type TranscriptReuseChoice = TranscriptDocument | 'transcribe' | null;
+
+interface ApiKeyVaultContext {
+  readonly kind: 'transcription' | 'llm';
 }
 
 interface StartTranscriptionOptions {
@@ -302,6 +356,7 @@ const EXPORT_BITRATE_OPTIONS: readonly ExportBitrateOption[] = [
   { value: 8_000_000, label: '8 Mbps' },
   { value: 16_000_000, label: '16 Mbps' },
 ];
+const CHAT_COMPLETIONS_PROVIDER_OPTIONS = listChatCompletionsProviderPresets();
 const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
   draft: 4_000_000,
   good: 8_000_000,
@@ -365,8 +420,10 @@ const transcriptionController = ref<AbortController | null>(null);
 const transcriptSearchQuery = ref('');
 const transcriptDraftSelection = ref<TranscriptSelectionDraft | null>(null);
 const transcriptPreEditPreviewActive = ref(false);
-const aiEditBaseUrl = ref('https://api.openai.com/v1');
-const aiEditModel = ref('gpt-4o-mini');
+const initialAiEditProviderPreset = getChatCompletionsProviderPreset(DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID);
+const aiEditProviderId = ref<ChatCompletionsProviderId>(DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID);
+const aiEditBaseUrl = ref(initialAiEditProviderPreset.baseUrl);
+const aiEditModel = ref(initialAiEditProviderPreset.defaultModel);
 const aiEditApiKey = ref('');
 const aiEditPrompt = ref('Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.');
 const aiEditTemperature = ref(AI_EDIT_DEFAULT_TEMPERATURE);
@@ -411,6 +468,16 @@ const exportSettings = ref<ExportSettings>({
 });
 const projectStatus = ref('Unsaved');
 const hasUnsavedChanges = ref(false);
+const transcriptReuseCandidates = ref<TranscriptDocument[]>([]);
+const transcriptReuseResolver = ref<((choice: TranscriptReuseChoice) => void) | null>(null);
+const apiKeyVaultSession = createApiKeyVaultSession();
+const apiKeyVaultOpen = ref(false);
+const apiKeyVaultBusy = ref(false);
+const apiKeyVaultError = ref<string | null>(null);
+const apiKeyVaultContext = ref<ApiKeyVaultContext>({ kind: 'llm' });
+const apiKeyVaultHasVault = ref(false);
+const apiKeyVaultUnlocked = ref(false);
+const apiKeyVaultCredentials = ref<readonly ApiKeyVaultCredentialMetadata[]>([]);
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
@@ -555,6 +622,7 @@ const transcriptionProviderOptions = computed<TranscriptionProviderCapabilities[
 );
 const selectedTranscriptionProvider = computed(() => getTranscriptionProvider(transcriptionProviderId.value));
 const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcriptionProviderId.value]);
+const selectedAiEditProvider = computed(() => getChatCompletionsProviderPreset(aiEditProviderId.value));
 const transcriptionProgressPercent = computed(() => Math.round((transcriptionProgress.value?.progress ?? 0) * 100));
 const canStartGuidedTranscription = computed(() =>
   Boolean(selectedTranscriptionAsset.value && selectedTranscriptionAsset.value.kind !== 'image' && transcriptionApiKey.value.trim() && transcriptionController.value === null),
@@ -590,6 +658,7 @@ const canUseGuidedTranscriptionPrimaryAction = computed(() =>
 );
 const savedAiClipProposalRecords = computed(() => savedAiClipProposalsForProject(project.value));
 const savedAiClipProposalCount = computed(() => savedAiClipProposalRecords.value.length);
+const savedAiEditProposalRecords = computed(() => savedAiEditProposalsForProject(project.value));
 const selectedAiClipProposalRecords = computed(() => {
   const transcript = selectedTranscript.value;
   if (!transcript) {
@@ -600,6 +669,66 @@ const selectedAiClipProposalRecords = computed(() => {
     (record) => record.transcriptId === transcript.id && record.sourceAssetId === transcript.sourceAssetId,
   );
 });
+const selectedAiEditProposalRecords = computed(() => {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return [];
+  }
+
+  return savedAiEditProposalRecords.value.filter(
+    (record) => record.transcriptId === transcript.id && record.sourceAssetId === transcript.sourceAssetId,
+  );
+});
+const transcriptReuseCandidateViews = computed<TranscriptReuseCandidateView[]>(() =>
+  (transcriptReuseCandidates.value as readonly any[]).map((transcript) => ({
+    transcriptId: transcript.id,
+    providerLabel: transcriptProviderLabel(transcript.providerId as TranscriptDocument['providerId']),
+    modelLabel: transcript.modelId,
+    createdAtLabel: formatDateTime(typeof transcript.metadata?.cachedAt === 'string' ? transcript.metadata.cachedAt : transcript.createdAt),
+    wordCount: transcript.words.length,
+    segmentCount: transcript.segments.length,
+  })),
+);
+const apiKeyVaultCurrentCredentialId = computed<ApiKeyVaultCredentialId>(() =>
+  apiKeyVaultContext.value.kind === 'transcription'
+    ? `transcription:${transcriptionProviderId.value}`
+    : `llm:${aiEditProviderId.value}`,
+);
+const apiKeyVaultCurrentCredentialLabel = computed(() =>
+  apiKeyVaultContext.value.kind === 'transcription'
+    ? `${selectedTranscriptionProvider.value.capabilities.label} API key`
+    : `${selectedAiEditProvider.value.label} API key`,
+);
+const apiKeyVaultCurrentCredentialScope = computed(() => apiKeyVaultContext.value.kind);
+const apiKeyVaultCurrentCredentialProviderId = computed(() =>
+  apiKeyVaultContext.value.kind === 'transcription' ? transcriptionProviderId.value : aiEditProviderId.value,
+);
+const apiKeyVaultCurrentApiKey = computed(() =>
+  apiKeyVaultContext.value.kind === 'transcription' ? transcriptionApiKey.value : aiEditApiKey.value,
+);
+const apiKeyVaultCurrentCredentialMetadata = computed<Record<string, string>>(() => {
+  const metadata: Record<string, string> = {
+    providerLabel:
+      apiKeyVaultContext.value.kind === 'transcription'
+        ? selectedTranscriptionProvider.value.capabilities.label
+        : selectedAiEditProvider.value.label,
+  };
+  if (apiKeyVaultContext.value.kind === 'transcription') {
+    return metadata;
+  }
+
+  metadata.baseUrl = aiEditBaseUrl.value;
+  metadata.model = aiEditModel.value;
+  return metadata;
+});
+const apiKeyVaultTitle = computed(() =>
+  apiKeyVaultContext.value.kind === 'transcription' ? 'Transcription API key vault' : 'LLM API key vault',
+);
+const apiKeyVaultDescription = computed(() =>
+  apiKeyVaultContext.value.kind === 'transcription'
+    ? 'Save transcription provider keys locally so you can reuse them without pasting them again.'
+    : 'Save Chat Completions provider keys locally so AI editing and clipping can reuse them.',
+);
 const fastAiClipMakerRunRecords = computed(() => getFastModeRuns(project.value));
 const selectedFastAiClipMakerRunRecords = computed(() => {
   const transcript = selectedTranscript.value;
@@ -1081,7 +1210,7 @@ async function importFiles(fileList: FileList | File[]) {
     const url = URL.createObjectURL(file);
     objectUrls.add(url);
 
-    const metadata = await readMediaMetadata(url, kind);
+    const [metadata, mediaHash] = await Promise.all([readMediaMetadata(url, kind), computeBlobSha256(file)]);
     const asset = engine.addMediaAsset({
       kind,
       name: file.name,
@@ -1090,6 +1219,7 @@ async function importFiles(fileList: FileList | File[]) {
       intrinsicWidth: metadata.width,
       intrinsicHeight: metadata.height,
       metadata: {
+        mediaHash,
         size: file.size,
         type: file.type,
         localObjectUrl: true,
@@ -1099,6 +1229,7 @@ async function importFiles(fileList: FileList | File[]) {
     const viewAsset = toViewAsset(asset);
     assetFiles.set(asset.id, file);
     resetTranscriptEditPreview();
+    clearAiEditProposal();
     clearActiveAiClipProposalState();
     selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
@@ -1128,9 +1259,9 @@ function addClipForAsset(asset: EditorAsset) {
 function selectMediaAsset(asset: EditorAsset) {
   if (selectedMediaAssetId.value !== asset.id) {
     resetTranscriptEditPreview();
-    clearAiEditProposal();
   }
   selectedMediaAssetId.value = asset.id;
+  restoreSavedAiEditProposalForSelection();
   syncAiClipStateForPanelVisibility();
 }
 
@@ -1139,9 +1270,9 @@ function selectClip(clipId: string) {
   if (clip) {
     if (selectedMediaAssetId.value !== clip.assetId) {
       resetTranscriptEditPreview();
-      clearAiEditProposal();
     }
     selectedMediaAssetId.value = clip.assetId;
+    restoreSavedAiEditProposalForSelection();
   }
   engine.selectClip(clipId);
   syncAiClipStateForPanelVisibility();
@@ -1513,9 +1644,9 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
     });
     applyWorkspacePreset(workspacePresetFromMetadata(loadedProject.project.metadata));
     resetTranscriptEditPreview();
-    clearAiEditProposal();
     clearActiveAiClipProposalState();
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
+    restoreSavedAiEditProposalForSelection();
     syncAiClipStateForPanelVisibility();
     markProjectClean('Loaded from browser');
   } catch (error) {
@@ -1655,6 +1786,119 @@ function updateTranscriptionApiKey(apiKey: string) {
   };
 }
 
+function updateAiEditProvider(providerId: ChatCompletionsProviderId | string) {
+  const preset = getChatCompletionsProviderPreset(providerId);
+  aiEditProviderId.value = preset.id;
+  aiEditBaseUrl.value = preset.baseUrl;
+  aiEditModel.value = preset.defaultModel;
+  aiEditError.value = null;
+  aiClipError.value = null;
+  fastAiClipMakerError.value = null;
+}
+
+async function refreshApiKeyVaultStatus() {
+  try {
+    const status = await apiKeyVaultSession.getStatus();
+    apiKeyVaultHasVault.value = status.exists;
+    apiKeyVaultUnlocked.value = status.unlocked;
+    apiKeyVaultCredentials.value = status.credentials;
+  } catch (error) {
+    apiKeyVaultError.value = errorMessage(error);
+  }
+}
+
+async function openApiKeyVault(kind: ApiKeyVaultContext['kind']) {
+  apiKeyVaultContext.value = { kind };
+  apiKeyVaultError.value = null;
+  apiKeyVaultOpen.value = true;
+  await refreshApiKeyVaultStatus();
+}
+
+async function createVault(password: string) {
+  await runApiKeyVaultAction(async () => {
+    await apiKeyVaultSession.create(password);
+  });
+}
+
+async function unlockVault(password: string) {
+  await runApiKeyVaultAction(async () => {
+    await apiKeyVaultSession.unlock(password);
+  });
+}
+
+async function lockVault() {
+  apiKeyVaultSession.lock();
+  await refreshApiKeyVaultStatus();
+}
+
+async function clearVault() {
+  if (!window.confirm('Clear all locally saved API keys? This cannot be undone.')) {
+    return;
+  }
+
+  await runApiKeyVaultAction(async () => {
+    await apiKeyVaultSession.clearVault();
+  });
+}
+
+async function saveCurrentApiKeyToVault(credential: ApiKeyVaultCredentialTarget) {
+  await runApiKeyVaultAction(async () => {
+    await apiKeyVaultSession.saveCredential({
+      ...credential,
+      apiKey: apiKeyVaultCurrentApiKey.value,
+    });
+    projectStatus.value = 'API key saved to local vault';
+  });
+}
+
+async function useSavedApiKey(id: ApiKeyVaultCredentialId) {
+  await runApiKeyVaultAction(async () => {
+    const credential = await apiKeyVaultSession.loadCredential(id);
+    if (credential.scope === 'transcription') {
+      if (credential.providerId === 'openai-whisper' || credential.providerId === 'assemblyai') {
+        updateTranscriptionProvider(credential.providerId);
+      }
+      updateTranscriptionApiKey(credential.apiKey);
+    } else if (credential.scope === 'llm') {
+      updateAiEditProvider(credential.providerId ?? aiEditProviderId.value);
+      aiEditApiKey.value = credential.apiKey;
+      const baseUrl = typeof credential.metadata?.baseUrl === 'string' ? credential.metadata.baseUrl : '';
+      const model = typeof credential.metadata?.model === 'string' ? credential.metadata.model : '';
+      if (baseUrl) {
+        aiEditBaseUrl.value = baseUrl;
+      }
+      if (model) {
+        aiEditModel.value = model;
+      }
+    } else if (apiKeyVaultContext.value.kind === 'transcription') {
+      updateTranscriptionApiKey(credential.apiKey);
+    } else {
+      aiEditApiKey.value = credential.apiKey;
+    }
+    projectStatus.value = 'API key loaded from local vault';
+  });
+}
+
+async function deleteSavedApiKey(id: ApiKeyVaultCredentialId) {
+  await runApiKeyVaultAction(async () => {
+    await apiKeyVaultSession.deleteCredential(id);
+    projectStatus.value = 'Saved API key deleted';
+  });
+}
+
+async function runApiKeyVaultAction(action: () => Promise<void>) {
+  apiKeyVaultBusy.value = true;
+  apiKeyVaultError.value = null;
+  try {
+    await action();
+    await refreshApiKeyVaultStatus();
+  } catch (error) {
+    apiKeyVaultError.value = errorMessage(error);
+  } finally {
+    apiKeyVaultBusy.value = false;
+  }
+}
+
 async function startTranscription(options: StartTranscriptionOptions = {}): Promise<TranscriptDocument | null> {
   if (isTranscribing.value) {
     return null;
@@ -1670,6 +1914,40 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
   if (!file) {
     transcriptionError.value = 'The original media blob is not available in this browser session.';
     return null;
+  }
+
+  let mediaHash: string;
+  try {
+    mediaHash = await ensureMediaHashForAsset(asset, file);
+  } catch (error) {
+    transcriptionError.value = errorMessage(error);
+    return null;
+  }
+
+  const reuseChoice = await promptForReusableTranscript(asset, file, mediaHash);
+  if (reuseChoice === null) {
+    return null;
+  }
+  if (reuseChoice !== 'transcribe') {
+    const clonedTranscript = cloneTranscriptForAsset(reuseChoice, {
+      sourceAssetId: asset.id,
+      sourceAssetName: asset.name,
+      sourceDuration: asset.duration,
+      mediaHash,
+      sourceFileSize: file.size,
+      sourceFileType: file.type,
+    });
+    await saveTranscriptDocumentForSelectedAsset(clonedTranscript, 'Reused cached transcript');
+    transcriptionProgress.value = {
+      jobId: clonedTranscript.id,
+      phase: 'completed',
+      progress: 1,
+    };
+    transcriptionError.value = null;
+    transcriptSearchQuery.value = '';
+    clearAiEditProposal();
+    clearActiveAiClipProposalState();
+    return clonedTranscript;
   }
 
   if (!transcriptionApiKey.value.trim()) {
@@ -1709,7 +1987,7 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
         onProgress: updateTranscriptionProgress,
       },
     );
-    const transcript = await selectedTranscriptionProvider.value.transcribe(
+    const providerTranscript = await selectedTranscriptionProvider.value.transcribe(
       {
         jobId,
         sourceAssetId: asset.id,
@@ -1729,12 +2007,9 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
         },
       },
     );
+    const transcript = withTranscriptStorageMetadata(providerTranscript, asset, file, mediaHash);
 
-    if (selectedTranscript.value) {
-      engine.replaceTranscript({ existingTranscriptId: selectedTranscript.value.id, transcript });
-    } else {
-      engine.addTranscript({ transcript });
-    }
+    await saveTranscriptDocumentForSelectedAsset(transcript, 'Transcription saved');
     transcriptionProgress.value = {
       jobId: transcript.id,
       phase: 'completed',
@@ -1759,6 +2034,162 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
 
 function cancelTranscription() {
   transcriptionController.value?.abort();
+}
+
+async function ensureMediaHashForAsset(asset: EditorAsset, file: File | Blob): Promise<string> {
+  const existingHash = readAssetMediaHash(asset);
+  if (existingHash) {
+    return existingHash;
+  }
+
+  projectStatus.value = 'Fingerprinting media';
+  const mediaHash = await computeBlobSha256(file);
+  const sourceAsset = project.value.mediaAssets[asset.id];
+  if (!sourceAsset) {
+    return mediaHash;
+  }
+
+  engine.replaceProject({
+    ...project.value,
+    mediaAssets: {
+      ...project.value.mediaAssets,
+      [asset.id]: {
+        ...sourceAsset,
+        metadata: {
+          ...sourceAsset.metadata,
+          mediaHash,
+        },
+      },
+    },
+    updatedAt: new Date().toISOString(),
+  });
+  return mediaHash;
+}
+
+function readAssetMediaHash(asset: EditorAsset | MediaAsset): string | undefined {
+  const metadata = 'metadata' in asset ? asset.metadata : project.value.mediaAssets[asset.id]?.metadata;
+  const mediaHash = metadata?.mediaHash;
+  return typeof mediaHash === 'string' && mediaHash.trim() ? mediaHash : undefined;
+}
+
+async function promptForReusableTranscript(
+  asset: EditorAsset,
+  file: File | Blob,
+  mediaHash: string,
+): Promise<TranscriptReuseChoice> {
+  const candidates = await listTranscriptCacheCandidates({ mediaHash });
+  const usableCandidates = candidates.filter(
+    (candidate) =>
+      candidate.sourceAssetId !== selectedTranscript.value?.sourceAssetId ||
+      candidate.id !== selectedTranscript.value?.id ||
+      candidate.providerId !== selectedTranscript.value?.providerId,
+  );
+
+  if (usableCandidates.length === 0) {
+    return 'transcribe';
+  }
+
+  transcriptReuseCandidates.value = usableCandidates;
+  projectStatus.value = `Found ${usableCandidates.length} reusable transcript${usableCandidates.length === 1 ? '' : 's'}`;
+  return new Promise<TranscriptReuseChoice>((resolve) => {
+    transcriptReuseResolver.value = resolve;
+  }).finally(() => {
+    if (assetFiles.get(asset.id) === file) {
+      transcriptReuseCandidates.value = [];
+      transcriptReuseResolver.value = null;
+    }
+  });
+}
+
+function resolveTranscriptReuse(choice: TranscriptReuseChoice) {
+  const resolver = transcriptReuseResolver.value;
+  transcriptReuseResolver.value = null;
+  transcriptReuseCandidates.value = [];
+  resolver?.(choice);
+}
+
+function resolveTranscriptReuseById(transcriptId: string) {
+  const candidates = transcriptReuseCandidates.value as readonly TranscriptDocument[];
+  resolveTranscriptReuse(candidates.find((transcript) => transcript.id === transcriptId) ?? null);
+}
+
+function withTranscriptStorageMetadata(
+  transcript: TranscriptDocument,
+  asset: EditorAsset,
+  file: File | Blob,
+  mediaHash: string,
+): TranscriptDocument {
+  return {
+    ...transcript,
+    metadata: {
+      ...transcript.metadata,
+      mediaHash,
+      originalSourceAssetId: transcript.metadata?.originalSourceAssetId ?? asset.id,
+      originalSourceAssetName: transcript.metadata?.originalSourceAssetName ?? asset.name,
+      originalSourceDuration: transcript.metadata?.originalSourceDuration ?? asset.duration,
+      sourceFileSize: file.size,
+      sourceFileType: file.type,
+      transcriptionProviderId: transcript.providerId,
+      transcriptionModelId: transcript.modelId,
+      transcriptionOptions: {
+        language: transcriptionLanguage.value.trim() || null,
+        prompt: transcriptionPrompt.value.trim() || null,
+        speakerDiarization: transcriptionSpeakerDiarization.value,
+        expectedSpeakers: transcriptionExpectedSpeakers.value,
+      },
+    },
+  };
+}
+
+async function saveTranscriptDocumentForSelectedAsset(transcript: TranscriptDocument, status: string) {
+  if (selectedTranscript.value) {
+    engine.replaceTranscript({ existingTranscriptId: selectedTranscript.value.id, transcript });
+  } else {
+    engine.addTranscript({ transcript });
+  }
+
+  if (transcript.status === 'completed') {
+    try {
+      await saveTranscriptToCache(transcript);
+    } catch (error) {
+      projectStatus.value = `Transcript cache skipped: ${errorMessage(error)}`;
+    }
+  }
+
+  await persistCurrentProjectToBrowser(status);
+}
+
+async function importTranscriptFile(file: File) {
+  const asset = selectedTranscriptionAsset.value;
+  if (!asset || asset.kind === 'image') {
+    transcriptionError.value = 'Select a video or audio asset before importing a transcript.';
+    return;
+  }
+
+  const sourceFile = assetFiles.get(asset.id);
+  const mediaHash = sourceFile ? await ensureMediaHashForAsset(asset, sourceFile) : readAssetMediaHash(asset);
+  try {
+    const transcript = await parseTranscriptImportFile(file, {
+      sourceAssetId: asset.id,
+      sourceAssetName: asset.name,
+      sourceDuration: asset.duration,
+      mediaHash,
+      sourceFileSize: sourceFile?.size,
+      sourceFileType: sourceFile?.type,
+    });
+    await saveTranscriptDocumentForSelectedAsset(transcript, 'Imported transcript saved');
+    transcriptionProgress.value = {
+      jobId: transcript.id,
+      phase: 'completed',
+      progress: 1,
+    };
+    transcriptionError.value = null;
+    transcriptSearchQuery.value = '';
+    clearAiEditProposal();
+    clearActiveAiClipProposalState();
+  } catch (error) {
+    transcriptionError.value = errorMessage(error);
+  }
 }
 
 function deleteSelectedTranscript() {
@@ -1860,20 +2291,22 @@ async function startAiEditProposal() {
         transcript,
         userPrompt: aiEditPrompt.value,
         settings: {
+          providerId: aiEditProviderId.value,
           apiKey: aiEditApiKey.value,
           baseUrl: aiEditBaseUrl.value,
           model: aiEditModel.value,
           temperature: normalizedAiEditTemperature.value,
           maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
           jsonMode: aiEditJsonMode.value,
+          tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
         },
       },
       {
         signal: controller.signal,
       },
     );
-    aiEditProposal.value = proposal;
-    projectStatus.value = `AI edit proposed ${proposal.ranges.length} ranges`;
+    await persistAiEditProposal(proposal);
+    projectStatus.value = `AI edit proposed and saved ${proposal.ranges.length} ranges`;
   } catch (error) {
     aiEditError.value = aiEditingErrorMessage(error);
   } finally {
@@ -1922,6 +2355,24 @@ function useAiEditProposal() {
 function clearAiEditProposal() {
   aiEditProposal.value = null;
   aiEditError.value = null;
+}
+
+function restoreSavedAiEditProposalForSelection() {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    clearAiEditProposal();
+    return;
+  }
+
+  const activeId = activeSavedAiEditProposalId(project.value);
+  const matchingRecords = selectedAiEditProposalRecords.value;
+  const selectedRecord =
+    matchingRecords.find((record) => record.id === activeId) ??
+    [...matchingRecords].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ??
+    null;
+
+  aiEditError.value = null;
+  aiEditProposal.value = selectedRecord?.proposal ?? null;
 }
 
 function clearActiveAiClipProposalState() {
@@ -1981,12 +2432,14 @@ async function startAiClipProposal() {
         transcript,
         userPrompt: aiClipPrompt.value,
         settings: {
+          providerId: aiEditProviderId.value,
           apiKey: aiEditApiKey.value,
           baseUrl: aiEditBaseUrl.value,
           model: aiEditModel.value,
           temperature: normalizedAiEditTemperature.value,
           maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
           jsonMode: aiEditJsonMode.value,
+          tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
         },
       },
       {
@@ -2052,12 +2505,14 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
         transcript,
         userPrompt: prompt,
         settings: {
+          providerId: aiEditProviderId.value,
           apiKey: aiEditApiKey.value,
           baseUrl: aiEditBaseUrl.value,
           model: aiEditModel.value,
           temperature: normalizedAiEditTemperature.value,
           maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
           jsonMode: aiEditJsonMode.value,
+          tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
         },
       },
       {
@@ -2799,7 +3254,7 @@ function createFastAiClipMakerRunRecordFromProposal(input: {
     sourceAssetId: input.transcript.sourceAssetId,
     sourceAssetName: input.transcript.sourceAssetName,
     prompt: input.prompt,
-    provider: 'chat-completions',
+    provider: aiEditProviderId.value,
     model: aiEditModel.value.trim(),
     baseUrl: aiEditBaseUrl.value.trim(),
     temperature: normalizedAiEditTemperature.value,
@@ -2999,6 +3454,7 @@ async function persistAiClipProposal(proposal: AiClipValidatedProposal) {
     sourceAssetId: transcript.sourceAssetId,
     sourceAssetName: transcript.sourceAssetName,
     prompt: aiClipPrompt.value,
+    providerId: aiEditProviderId.value,
     model: aiEditModel.value.trim(),
     baseUrl: aiEditBaseUrl.value.trim(),
     temperature: normalizedAiEditTemperature.value,
@@ -3012,6 +3468,53 @@ async function persistAiClipProposal(proposal: AiClipValidatedProposal) {
   aiClipProposal.value = proposal;
   aiClipProposalRecordId.value = record.id;
   await persistCurrentProjectToBrowser('AI clip proposal saved');
+}
+
+async function persistAiEditProposal(proposal: AiEditValidatedProposal) {
+  const transcript = selectedTranscript.value;
+  if (!transcript) {
+    return;
+  }
+
+  const createdAt = new Date().toISOString();
+  const record: SavedAiEditProposalRecord = {
+    id: createBrowserJobId('ai_edit_proposal'),
+    version: AI_EDIT_METADATA_VERSION,
+    transcriptId: transcript.id,
+    sourceAssetId: transcript.sourceAssetId,
+    sourceAssetName: transcript.sourceAssetName,
+    prompt: aiEditPrompt.value,
+    providerId: aiEditProviderId.value,
+    model: aiEditModel.value.trim(),
+    baseUrl: aiEditBaseUrl.value.trim(),
+    temperature: normalizedAiEditTemperature.value,
+    maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    jsonMode: aiEditJsonMode.value,
+    createdAt,
+    proposal,
+  };
+
+  replaceProjectWithAiEditProposalRecords([...savedAiEditProposalRecords.value, record], record.id);
+  aiEditProposal.value = proposal;
+  await persistCurrentProjectToBrowser('AI edit proposal saved');
+}
+
+function replaceProjectWithAiEditProposalRecords(records: readonly SavedAiEditProposalRecord[], activeProposalId: string | null) {
+  const metadata: Record<string, unknown> = {
+    ...(project.value.metadata ?? {}),
+    [AI_EDIT_METADATA_PROPOSALS_KEY]: records,
+  };
+  if (activeProposalId === null) {
+    delete metadata[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY];
+  } else {
+    metadata[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
+  }
+
+  engine.replaceProject({
+    ...project.value,
+    metadata,
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipProposalRecord[], activeProposalId: string | null) {
@@ -3032,6 +3535,20 @@ function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipPr
   });
 }
 
+function savedAiEditProposalsForProject(sourceProject: EditorProject): readonly SavedAiEditProposalRecord[] {
+  const value = sourceProject.metadata?.[AI_EDIT_METADATA_PROPOSALS_KEY];
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter(isSavedAiEditProposalRecord);
+}
+
+function activeSavedAiEditProposalId(sourceProject: EditorProject) {
+  const value = sourceProject.metadata?.[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY];
+  return typeof value === 'string' ? value : null;
+}
+
 function savedAiClipProposalsForProject(sourceProject: EditorProject): readonly SavedAiClipProposalRecord[] {
   const value = sourceProject.metadata?.[AI_CLIP_METADATA_PROPOSALS_KEY];
   if (!Array.isArray(value)) {
@@ -3044,6 +3561,22 @@ function savedAiClipProposalsForProject(sourceProject: EditorProject): readonly 
 function activeSavedAiClipProposalId(sourceProject: EditorProject) {
   const value = sourceProject.metadata?.[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY];
   return typeof value === 'string' ? value : null;
+}
+
+function isSavedAiEditProposalRecord(value: unknown): value is SavedAiEditProposalRecord {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const record = value as Partial<SavedAiEditProposalRecord>;
+  return (
+    record.version === AI_EDIT_METADATA_VERSION &&
+    typeof record.id === 'string' &&
+    typeof record.transcriptId === 'string' &&
+    typeof record.sourceAssetId === 'string' &&
+    typeof record.createdAt === 'string' &&
+    isAiEditValidatedProposal(record.proposal)
+  );
 }
 
 function isSavedAiClipProposalRecord(value: unknown): value is SavedAiClipProposalRecord {
@@ -3059,6 +3592,16 @@ function isSavedAiClipProposalRecord(value: unknown): value is SavedAiClipPropos
     typeof record.sourceAssetId === 'string' &&
     typeof record.createdAt === 'string' &&
     isAiClipValidatedProposal(record.proposal)
+  );
+}
+
+function isAiEditValidatedProposal(value: unknown): value is AiEditValidatedProposal {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'proposal' in value &&
+      Array.isArray((value as { ranges?: unknown }).ranges) &&
+      Array.isArray((value as { warnings?: unknown }).warnings),
   );
 }
 
@@ -3093,6 +3636,26 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
 
   event.preventDefault();
   event.returnValue = '';
+}
+
+function transcriptProviderLabel(providerId: TranscriptDocument['providerId']) {
+  if (providerId === 'imported') {
+    return 'Imported transcript';
+  }
+
+  return getTranscriptionProvider(providerId).capabilities.label;
+}
+
+function formatDateTime(value: string) {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(parsed);
 }
 
 function errorMessage(error: unknown) {
@@ -3557,6 +4120,13 @@ async function readMediaMetadata(url: string, kind: EditorAsset['kind']) {
   });
 }
 
+async function computeBlobSha256(blob: Blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 function videoLayerForTrack(trackId: string) {
   return trackId === VIDEO_OVERLAY_TRACK_ID ? 2 : trackId === VIDEO_PRIMARY_TRACK_ID ? 1 : 0;
 }
@@ -3677,6 +4247,7 @@ watch(
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload);
+  void refreshApiKeyVaultStatus();
   const projectId = routeProjectId();
   if (projectId) {
     void loadSavedProject(projectId, { confirmDiscard: false });
@@ -3692,6 +4263,8 @@ onBeforeUnmount(() => {
   cancelAiClipProposal();
   cancelFastAiClipMakerRun();
   cancelAiClipExport();
+  resolveTranscriptReuse(null);
+  apiKeyVaultSession.lock();
   revokeExportUrl();
   revokeAiClipExportUrls();
   timelineAudio.destroy();
@@ -3869,6 +4442,11 @@ onBeforeUnmount(() => {
                     />
                   </label>
 
+                  <button class="secondary-action compact transcription-vault-action" type="button" :disabled="isTranscribing" @click="openApiKeyVault('transcription')">
+                    <KeyRound :size="14" />
+                    <span>Vault</span>
+                  </button>
+
                   <label class="export-field compact">
                     <span>Language</span>
                     <input
@@ -3895,7 +4473,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <p class="transcription-disclosure">
-                  Remote transcription sends this media to {{ selectedTranscriptionProvider.capabilities.label }}. Keys stay in this browser session.
+                  Remote transcription sends this media to {{ selectedTranscriptionProvider.capabilities.label }}. Keys stay session-only unless you save them to the local vault.
                 </p>
 
                 <div class="guided-transcription-actions">
@@ -3933,6 +4511,8 @@ onBeforeUnmount(() => {
             :is-transcribing="isTranscribing"
             :transcription-progress="transcriptionProgress?.progress ?? null"
             :transcription-phase="transcriptionProgress?.phase ?? null"
+            :ai-edit-provider-id="aiEditProviderId"
+            :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
@@ -3960,6 +4540,7 @@ onBeforeUnmount(() => {
             :export-results="aiClipExportResults"
             :export-candidate-id="aiClipExportCandidateId"
             :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
+            @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
             @update:ai-edit-model="aiEditModel = $event"
             @update:ai-edit-api-key="aiEditApiKey = $event"
@@ -3981,6 +4562,7 @@ onBeforeUnmount(() => {
             @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
             @cancel-ai-clip-export="cancelAiClipExport"
             @clear-ai-clip-export-results="clearAiClipExportResults"
+            @open-api-key-vault="openApiKeyVault('llm')"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -4007,6 +4589,8 @@ onBeforeUnmount(() => {
             :is-transcribing="isTranscribing"
             :transcription-progress="transcriptionProgress?.progress ?? null"
             :transcription-phase="transcriptionProgress?.phase ?? null"
+            :ai-edit-provider-id="aiEditProviderId"
+            :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
@@ -4034,6 +4618,7 @@ onBeforeUnmount(() => {
             :export-results="aiClipExportResults"
             :export-candidate-id="aiClipExportCandidateId"
             :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
+            @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
             @update:ai-edit-model="aiEditModel = $event"
             @update:ai-edit-api-key="aiEditApiKey = $event"
@@ -4055,6 +4640,7 @@ onBeforeUnmount(() => {
             @export-all-ai-clip-candidates="exportFastAiClipMakerCandidates()"
             @cancel-ai-clip-export="cancelAiClipExport"
             @clear-ai-clip-export-results="clearAiClipExportResults"
+            @open-api-key-vault="openApiKeyVault('llm')"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -4155,6 +4741,8 @@ onBeforeUnmount(() => {
               @start="startTranscription"
               @cancel="cancelTranscription"
               @delete="deleteSelectedTranscript"
+              @import-transcript="importTranscriptFile"
+              @open-api-key-vault="openApiKeyVault('transcription')"
             />
 
             <TranscriptPanel
@@ -4166,6 +4754,8 @@ onBeforeUnmount(() => {
               :selection-ranges="selectedTranscriptSelections"
               :draft-selection="transcriptDraftSelection"
               :pre-edit-preview-active="transcriptPreEditPreviewActive"
+              :ai-edit-provider-id="aiEditProviderId"
+              :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
               :ai-edit-base-url="aiEditBaseUrl"
               :ai-edit-model="aiEditModel"
               :ai-edit-api-key="aiEditApiKey"
@@ -4186,6 +4776,7 @@ onBeforeUnmount(() => {
               @clear-selections="clearSelectedTranscriptSelections"
               @preview-edit="toggleTranscriptPreEditPreview"
               @apply-edit="applyTranscriptPreEdit"
+              @update:ai-edit-provider-id="updateAiEditProvider"
               @update:ai-edit-base-url="aiEditBaseUrl = $event"
               @update:ai-edit-model="aiEditModel = $event"
               @update:ai-edit-api-key="aiEditApiKey = $event"
@@ -4197,6 +4788,7 @@ onBeforeUnmount(() => {
               @cancel-ai-edit="cancelAiEditProposal"
               @use-ai-edit-proposal="useAiEditProposal"
               @clear-ai-edit-proposal="clearAiEditProposal"
+              @open-api-key-vault="openApiKeyVault('llm')"
               @generate-captions="generateSelectedCaptionTrack"
               @remove-captions="removeSelectedCaptionTrack"
               @download-captions="downloadTranscriptCaptions"
@@ -4206,6 +4798,8 @@ onBeforeUnmount(() => {
               v-else-if="panel.id === 'clips'"
               :asset="selectedTranscriptionAsset"
               :transcript="selectedTranscript"
+              :ai-edit-provider-id="aiEditProviderId"
+              :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
               :ai-edit-base-url="aiEditBaseUrl"
               :ai-edit-model="aiEditModel"
               :ai-edit-api-key="aiEditApiKey"
@@ -4232,6 +4826,7 @@ onBeforeUnmount(() => {
               :export-candidate-id="aiClipExportCandidateId"
               :preview-candidate-id="aiClipPreviewCandidateId"
               :saved-proposal-count="savedAiClipProposalCount"
+              @update:ai-edit-provider-id="updateAiEditProvider"
               @update:ai-edit-base-url="aiEditBaseUrl = $event"
               @update:ai-edit-model="aiEditModel = $event"
               @update:ai-edit-api-key="aiEditApiKey = $event"
@@ -4250,6 +4845,7 @@ onBeforeUnmount(() => {
               @cancel-ai-clip-export="cancelAiClipExport"
               @clear-ai-clip-export-results="clearAiClipExportResults"
               @request-transcription="revealWorkspaceSection('transcription')"
+              @open-api-key-vault="openApiKeyVault('llm')"
               @seek="seekTranscriptSource"
             />
 
@@ -4314,5 +4910,67 @@ onBeforeUnmount(() => {
         @update:settings="updateExportSettings"
       />
     </main>
+
+    <div v-if="transcriptReuseCandidates.length > 0" class="export-backdrop" role="dialog" aria-modal="true" aria-labelledby="transcript-reuse-title">
+      <section class="transcript-reuse-dialog">
+        <header class="export-header">
+          <div>
+            <p class="export-kicker">Reusable transcript</p>
+            <h2 id="transcript-reuse-title">A transcript already exists for this media</h2>
+          </div>
+        </header>
+
+        <div class="transcript-reuse-body">
+          <p>
+            Dexter Frame found transcript data saved for the same source file fingerprint. Reuse one to avoid sending the
+            media to a transcription provider again.
+          </p>
+
+          <div class="transcript-reuse-list">
+            <article v-for="candidate in transcriptReuseCandidateViews" :key="candidate.transcriptId" class="transcript-reuse-card">
+              <div>
+                <strong>{{ candidate.providerLabel }}</strong>
+                <span>{{ candidate.modelLabel }} · {{ candidate.createdAtLabel }}</span>
+                <small>{{ candidate.wordCount }} words · {{ candidate.segmentCount }} segments</small>
+              </div>
+              <button class="primary-action compact" type="button" @click="resolveTranscriptReuseById(candidate.transcriptId)">
+                <FileText :size="15" />
+                <span>Reuse</span>
+              </button>
+            </article>
+          </div>
+        </div>
+
+        <footer class="export-actions">
+          <button class="secondary-action" type="button" @click="resolveTranscriptReuse(null)">Cancel</button>
+          <button class="secondary-action" type="button" @click="resolveTranscriptReuse('transcribe')">Transcribe again</button>
+        </footer>
+      </section>
+    </div>
+
+    <ApiKeyVaultDialog
+      :open="apiKeyVaultOpen"
+      :has-vault="apiKeyVaultHasVault"
+      :is-unlocked="apiKeyVaultUnlocked"
+      :credentials="apiKeyVaultCredentials"
+      :current-api-key="apiKeyVaultCurrentApiKey"
+      :current-credential-id="apiKeyVaultCurrentCredentialId"
+      :current-credential-label="apiKeyVaultCurrentCredentialLabel"
+      :current-credential-scope="apiKeyVaultCurrentCredentialScope"
+      :current-credential-provider-id="apiKeyVaultCurrentCredentialProviderId"
+      :current-credential-metadata="apiKeyVaultCurrentCredentialMetadata"
+      :busy="apiKeyVaultBusy"
+      :error="apiKeyVaultError"
+      :title="apiKeyVaultTitle"
+      :description="apiKeyVaultDescription"
+      @close="apiKeyVaultOpen = false"
+      @create-vault="createVault"
+      @unlock-vault="unlockVault"
+      @lock-vault="lockVault"
+      @clear-vault="clearVault"
+      @save-current-key="saveCurrentApiKeyToVault"
+      @use-saved-key="useSavedApiKey"
+      @delete-saved-key="deleteSavedApiKey"
+    />
   </div>
 </template>

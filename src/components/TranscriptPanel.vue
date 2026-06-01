@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Download, Eye, EyeOff, FileText, KeyRound, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   CaptionTrack,
@@ -8,6 +8,7 @@ import type {
   TranscriptSelectionRange,
 } from '../engine';
 import type { AiEditValidatedProposal } from '../ai-editing';
+import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { TranscriptSegment, TranscriptWord } from '../transcription';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
@@ -30,6 +31,8 @@ const props = defineProps<{
   selectionRanges: readonly TranscriptSelectionRange[];
   draftSelection: TranscriptSelectionDraft | null;
   preEditPreviewActive: boolean;
+  aiEditProviderId: ChatCompletionsProviderId;
+  aiEditProviderPresets: readonly ChatCompletionsProviderPreset[];
   aiEditBaseUrl: string;
   aiEditModel: string;
   aiEditApiKey: string;
@@ -44,6 +47,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:searchQuery': [query: string];
+  'update:aiEditProviderId': [providerId: ChatCompletionsProviderId | string];
   'update:aiEditBaseUrl': [baseUrl: string];
   'update:aiEditModel': [model: string];
   'update:aiEditApiKey': [apiKey: string];
@@ -64,6 +68,7 @@ const emit = defineEmits<{
   cancelAiEdit: [];
   useAiEditProposal: [];
   clearAiEditProposal: [];
+  openApiKeyVault: [];
   generateCaptions: [];
   removeCaptions: [captionTrackId: string];
   downloadCaptions: [format: CaptionDownloadFormat];
@@ -349,16 +354,17 @@ onBeforeUnmount(() => {
             <span class="selection-count">{{ aiEditProposal ? `${aiEditProposal.ranges.length} ranges` : 'Chat Completions' }}</span>
           </div>
 
-          <label class="export-field compact full">
-            <span>Endpoint</span>
-            <input
-              class="text-control"
-              type="url"
-              spellcheck="false"
-              :value="aiEditBaseUrl"
+          <label class="export-field compact">
+            <span>Provider</span>
+            <select
+              :value="aiEditProviderId"
               :disabled="isAiEditing"
-              @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
-            />
+              @change="emit('update:aiEditProviderId', ($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="provider in aiEditProviderPresets" :key="provider.id" :value="provider.id">
+                {{ provider.label }}
+              </option>
+            </select>
           </label>
 
           <label class="export-field compact">
@@ -370,6 +376,18 @@ onBeforeUnmount(() => {
               :value="aiEditModel"
               :disabled="isAiEditing"
               @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label class="export-field compact full">
+            <span>Endpoint</span>
+            <input
+              class="text-control"
+              type="url"
+              spellcheck="false"
+              :value="aiEditBaseUrl"
+              :disabled="isAiEditing"
+              @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
             />
           </label>
 
@@ -385,6 +403,11 @@ onBeforeUnmount(() => {
               @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
             />
           </label>
+
+          <button class="secondary-action compact transcription-vault-action" type="button" :disabled="isAiEditing" @click="emit('openApiKeyVault')">
+            <KeyRound :size="14" />
+            <span>Vault</span>
+          </button>
 
           <label class="export-field compact full">
             <span>Edit prompt</span>
@@ -441,7 +464,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="transcription-disclosure">
-            Chat Completions request from this browser. Keys stay in this browser session.
+            Chat Completions request from this browser. Keys stay session-only unless you save them to the local vault.
           </p>
 
           <div class="ai-edit-actions">

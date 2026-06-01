@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { FileText, Loader2, Square, Trash2 } from '@lucide/vue';
+import { FileText, KeyRound, Loader2, Square, Trash2, Upload } from '@lucide/vue';
 
 import type { TranscriptDocument } from '../engine';
 import type {
@@ -36,6 +36,8 @@ const emit = defineEmits<{
   start: [];
   cancel: [];
   delete: [];
+  importTranscript: [file: File];
+  openApiKeyVault: [];
 }>();
 
 const selectedProvider = computed(
@@ -55,6 +57,15 @@ function emitProvider(providerId: string) {
 function updateExpectedSpeakers(value: string) {
   const parsed = Number(value);
   emit('update:expectedSpeakers', Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null);
+}
+
+function importTranscript(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0] ?? null;
+  if (file) {
+    emit('importTranscript', file);
+  }
+  input.value = '';
 }
 </script>
 
@@ -104,6 +115,11 @@ function updateExpectedSpeakers(value: string) {
           />
         </label>
 
+        <button class="secondary-action compact transcription-vault-action" type="button" :disabled="isTranscribing" @click="emit('openApiKeyVault')">
+          <KeyRound :size="14" />
+          <span>Vault</span>
+        </button>
+
         <label class="export-field compact">
           <span>Language</span>
           <input
@@ -152,7 +168,7 @@ function updateExpectedSpeakers(value: string) {
         </label>
 
         <p class="transcription-disclosure">
-          Remote transcription sends this media to {{ selectedProvider?.label ?? 'the selected provider' }}. Keys stay in this browser session.
+          Remote transcription sends this media to {{ selectedProvider?.label ?? 'the selected provider' }}. Keys stay session-only unless you save them to the local vault.
         </p>
 
         <div class="transcription-actions">
@@ -167,6 +183,11 @@ function updateExpectedSpeakers(value: string) {
           <button v-if="transcript && !isTranscribing" class="icon-button danger" type="button" title="Delete transcript" @click="emit('delete')">
             <Trash2 :size="16" />
           </button>
+          <label class="secondary-action compact transcript-import-action" :class="{ disabled: isTranscribing }">
+            <Upload :size="14" />
+            <span>Import transcript</span>
+            <input type="file" accept=".vtt,.srt,.json,text/vtt,application/json,text/plain" :disabled="isTranscribing" @change="importTranscript" />
+          </label>
         </div>
       </section>
 

@@ -10,6 +10,14 @@ The first transcription milestone is implemented in the browser editor.
 Implemented:
 
 - Provider abstraction and normalized transcript model under `src/transcription`.
+- Transcript documents carry optional source metadata, including source media
+  hash, file size/type, original asset identity, transcription provider/model,
+  and transcription options.
+- A browser IndexedDB transcript cache stores completed transcripts by media
+  hash so the editor can offer reuse before spending another provider request.
+- Users can import existing transcript files in VTT, SRT, or JSON form. VTT/SRT
+  imports preserve cue timing and approximate word timing when word timestamps
+  are not available.
 - Project-level transcript storage with browser persistence.
 - OpenAI Whisper adapter using `whisper-1`, `verbose_json`, and word plus
   segment timestamp requests.
@@ -24,6 +32,9 @@ Implemented:
   converted to a temporary mono 16 kHz 16-bit PCM WAV derivative when the
   browser can decode the source media.
 - API keys remain browser UI state and are not stored in saved projects.
+- API keys remain session-only by default. Users may opt into a separate local
+  encrypted API key vault that stores keys in browser IndexedDB using a
+  password-derived WebCrypto key. Vault passwords cannot be recovered.
 
 Known limits in the current implementation:
 
@@ -42,6 +53,9 @@ Known limits in the current implementation:
   behavior.
 - Transcript correction, transcript diffing, and manual caption editing are not
   implemented yet.
+- Cached transcript reuse depends on exact source file fingerprints. Edited,
+  recompressed, or re-exported files are treated as different sources unless a
+  later import/linking workflow explicitly connects them.
 - Transcript-based AI edit proposals are implemented through a browser-side
   Chat Completions-compatible request. The proposal output resolves to normal
   transcript selections so users can review, preview, and apply the rough cut
@@ -209,8 +223,13 @@ Requirements:
 - The UI must clearly state that remote provider transcription sends audio to
   the selected provider.
 - The user should be able to choose temporary session-only keys.
-- Persistent local key storage can be offered later, but must be explicit and
-  reversible.
+- Persistent local key storage is optional and explicit. The encrypted vault is
+  separate from saved projects, stores no password or password hash, and can be
+  cleared by the user.
+- The vault protects browser storage at rest only. Unlocked keys are available
+  to JavaScript memory until the user locks the vault, reloads, or closes the
+  tab; malicious browser extensions or scripts running on the same origin remain
+  out of scope.
 - Any provider SDK that warns about browser-side use should be evaluated before
   adoption. Direct `fetch` adapters may be preferable to avoid bundling broad
   SDK behavior into the editor.

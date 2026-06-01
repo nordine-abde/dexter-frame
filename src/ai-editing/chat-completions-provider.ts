@@ -1,4 +1,10 @@
 import {
+  chatCompletionsUrl,
+  createChatCompletionsRequestBody,
+  extractChatCompletionAssistantText,
+  readChatCompletionJsonResponse,
+} from "../ai/chat-completions-request";
+import {
   DEFAULT_AI_EDITING_SYSTEM_PROMPT,
   buildAiEditUserContent,
   normalizeAiEditProposal,
@@ -7,19 +13,6 @@ import {
 } from "./proposal";
 import type { AiEditProposalRequest, AiEditProviderOptions, AiEditValidatedProposal } from "./types";
 import { AiEditingError } from "./types";
-
-interface ChatCompletionResponse {
-  readonly choices?: readonly ChatCompletionChoice[];
-  readonly error?: {
-    readonly message?: string;
-  };
-}
-
-interface ChatCompletionChoice {
-  readonly message?: {
-    readonly content?: unknown;
-  };
-}
 
 export async function createChatCompletionsAiEditProposal(
   request: AiEditProposalRequest,
@@ -65,7 +58,7 @@ export async function createChatCompletionsAiEditProposal(
     throw new AiEditingError("network_error", "AI edit request failed before the provider responded.", error);
   }
 
-  const responseBody = await readJsonResponse(response);
+  const responseBody = await readChatCompletionJsonResponse(response, createNonJsonAiEditResponseError);
   if (!response.ok) {
     const providerMessage = responseBody.error?.message?.trim();
     throw new AiEditingError(
@@ -75,7 +68,7 @@ export async function createChatCompletionsAiEditProposal(
     );
   }
 
-  const rawText = extractAssistantText(responseBody);
+  const rawText = extractChatCompletionAssistantText(responseBody, createMissingTextAiEditResponseError);
   const parsed = parseAiEditJson(rawText);
   const proposal = normalizeAiEditProposal(parsed, request.transcript);
   const resolved = resolveAiEditProposalRanges(request.transcript, proposal);
@@ -89,8 +82,8 @@ export async function createChatCompletionsAiEditProposal(
 }
 
 function createChatCompletionRequestBody(request: AiEditProposalRequest) {
-  const body: Record<string, unknown> = {
-    model: request.settings.model.trim(),
+  return createChatCompletionsRequestBody({
+    settings: request.settings,
     messages: [
       {
         role: "system",
@@ -101,55 +94,17 @@ function createChatCompletionRequestBody(request: AiEditProposalRequest) {
         content: buildAiEditUserContent(request.transcript, request.userPrompt),
       },
     ],
-    temperature: request.settings.temperature,
-    max_completion_tokens: request.settings.maxCompletionTokens,
-    stream: false,
-  };
-
-  if (request.settings.jsonMode) {
-    body.response_format = { type: "json_object" };
-  }
-
-  return body;
+  });
 }
 
-function chatCompletionsUrl(baseUrl: string) {
-  const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "") || "https://api.openai.com/v1";
-  return trimmedBaseUrl.endsWith("/chat/completions") ? trimmedBaseUrl : `${trimmedBaseUrl}/chat/completions`;
+function createNonJsonAiEditResponseError(technicalDetails?: unknown) {
+  return new AiEditingError("invalid_response", "AI edit provider returned a non-JSON response.", technicalDetails);
 }
 
-async function readJsonResponse(response: Response): Promise<ChatCompletionResponse> {
-  try {
-    return (await response.json()) as ChatCompletionResponse;
-  } catch (error) {
-    throw new AiEditingError("invalid_response", "AI edit provider returned a non-JSON response.", error);
-  }
-}
-
-function extractAssistantText(response: ChatCompletionResponse) {
-  const content = response.choices?.[0]?.message?.content;
-  if (typeof content === "string") {
-    return content;
-  }
-
-  if (Array.isArray(content)) {
-    const text = content.map(extractContentPartText).join("").trim();
-    if (text) {
-      return text;
-    }
-  }
-
-  throw new AiEditingError("invalid_response", "AI edit provider response did not contain assistant text.", response);
-}
-
-function extractContentPartText(part: unknown) {
-  if (typeof part === "string") {
-    return part;
-  }
-
-  if (typeof part === "object" && part !== null && "text" in part && typeof part.text === "string") {
-    return part.text;
-  }
-
-  return "";
+function createMissingTextAiEditResponseError(technicalDetails?: unknown) {
+  return new AiEditingError(
+    "invalid_response",
+    "AI edit provider response did not contain assistant text.",
+    technicalDetails,
+  );
 }

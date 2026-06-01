@@ -1,4 +1,10 @@
 import {
+  chatCompletionsUrl,
+  createChatCompletionsRequestBody,
+  extractChatCompletionAssistantText,
+  readChatCompletionJsonResponse,
+} from "../ai/chat-completions-request";
+import {
   DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
   buildAiClipUserContent,
   normalizeAiClipProposal,
@@ -7,19 +13,6 @@ import {
 } from "./proposal";
 import type { AiClipProposalRequest, AiClipProviderOptions, AiClipValidatedProposal } from "./types";
 import { AiClippingError } from "./types";
-
-interface ChatCompletionResponse {
-  readonly choices?: readonly ChatCompletionChoice[];
-  readonly error?: {
-    readonly message?: string;
-  };
-}
-
-interface ChatCompletionChoice {
-  readonly message?: {
-    readonly content?: unknown;
-  };
-}
 
 export async function createChatCompletionsAiClipProposal(
   request: AiClipProposalRequest,
@@ -65,7 +58,7 @@ export async function createChatCompletionsAiClipProposal(
     throw new AiClippingError("network_error", "AI clipping request failed before the provider responded.", error);
   }
 
-  const responseBody = await readJsonResponse(response);
+  const responseBody = await readChatCompletionJsonResponse(response, createNonJsonAiClipResponseError);
   if (!response.ok) {
     const providerMessage = responseBody.error?.message?.trim();
     throw new AiClippingError(
@@ -75,7 +68,7 @@ export async function createChatCompletionsAiClipProposal(
     );
   }
 
-  const rawText = extractAssistantText(responseBody);
+  const rawText = extractChatCompletionAssistantText(responseBody, createMissingTextAiClipResponseError);
   const parsed = parseAiClipJson(rawText);
   const proposal = normalizeAiClipProposal(parsed, request.transcript);
   const resolved = resolveAiClipProposalClips(request.transcript, proposal);
@@ -89,8 +82,8 @@ export async function createChatCompletionsAiClipProposal(
 }
 
 function createChatCompletionRequestBody(request: AiClipProposalRequest) {
-  const body: Record<string, unknown> = {
-    model: request.settings.model.trim(),
+  return createChatCompletionsRequestBody({
+    settings: request.settings,
     messages: [
       {
         role: "system",
@@ -101,55 +94,17 @@ function createChatCompletionRequestBody(request: AiClipProposalRequest) {
         content: buildAiClipUserContent(request.transcript, request.userPrompt),
       },
     ],
-    temperature: request.settings.temperature,
-    max_completion_tokens: request.settings.maxCompletionTokens,
-    stream: false,
-  };
-
-  if (request.settings.jsonMode) {
-    body.response_format = { type: "json_object" };
-  }
-
-  return body;
+  });
 }
 
-function chatCompletionsUrl(baseUrl: string) {
-  const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "") || "https://api.openai.com/v1";
-  return trimmedBaseUrl.endsWith("/chat/completions") ? trimmedBaseUrl : `${trimmedBaseUrl}/chat/completions`;
+function createNonJsonAiClipResponseError(technicalDetails?: unknown) {
+  return new AiClippingError("invalid_response", "AI clipping provider returned a non-JSON response.", technicalDetails);
 }
 
-async function readJsonResponse(response: Response): Promise<ChatCompletionResponse> {
-  try {
-    return (await response.json()) as ChatCompletionResponse;
-  } catch (error) {
-    throw new AiClippingError("invalid_response", "AI clipping provider returned a non-JSON response.", error);
-  }
-}
-
-function extractAssistantText(response: ChatCompletionResponse) {
-  const content = response.choices?.[0]?.message?.content;
-  if (typeof content === "string") {
-    return content;
-  }
-
-  if (Array.isArray(content)) {
-    const text = content.map(extractContentPartText).join("").trim();
-    if (text) {
-      return text;
-    }
-  }
-
-  throw new AiClippingError("invalid_response", "AI clipping provider response did not contain assistant text.", response);
-}
-
-function extractContentPartText(part: unknown) {
-  if (typeof part === "string") {
-    return part;
-  }
-
-  if (typeof part === "object" && part !== null && "text" in part && typeof part.text === "string") {
-    return part.text;
-  }
-
-  return "";
+function createMissingTextAiClipResponseError(technicalDetails?: unknown) {
+  return new AiClippingError(
+    "invalid_response",
+    "AI clipping provider response did not contain assistant text.",
+    technicalDetails,
+  );
 }

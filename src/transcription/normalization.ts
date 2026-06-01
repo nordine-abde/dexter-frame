@@ -1,13 +1,15 @@
 import {
   TranscriptionError,
   type TranscriptDocument,
+  type TranscriptDocumentMetadata,
   type TranscriptDocumentStatus,
+  type TranscriptDocumentProviderId,
+  type TranscriptMetadataValue,
   type TranscriptSegment,
   type TranscriptSourceChunk,
   type TranscriptSpeaker,
   type TranscriptWarning,
   type TranscriptWord,
-  type TranscriptionProviderId,
 } from "./types";
 
 export interface NormalizeTranscriptTimeOptions {
@@ -29,6 +31,7 @@ export function normalizeTranscriptDocument(document: TranscriptDocument): Trans
   const sourceDuration = normalizeSourceDuration(document.sourceDuration);
   const language = normalizeOptionalText(document.language);
   const detectedLanguage = normalizeOptionalText(document.detectedLanguage);
+  const metadata = normalizeTranscriptDocumentMetadata(document.metadata);
 
   return {
     id: normalizeIdentifier(document.id, "Transcript id"),
@@ -47,6 +50,7 @@ export function normalizeTranscriptDocument(document: TranscriptDocument): Trans
     speakers: document.speakers.map(normalizeSpeaker),
     warnings: document.warnings.map(normalizeWarning),
     sourceChunks: document.sourceChunks.map((chunk) => normalizeSourceChunk(chunk, sourceDuration)),
+    ...(metadata === undefined ? {} : { metadata }),
   };
 }
 
@@ -83,6 +87,80 @@ export function normalizeTranscriptText(value: string): string {
 
 export function normalizeTranscriptWordText(value: string): string {
   return normalizeTranscriptText(value).toLocaleLowerCase("en-US");
+}
+
+export function normalizeTranscriptDocumentMetadata(
+  metadata: TranscriptDocumentMetadata | undefined,
+): TranscriptDocumentMetadata | undefined {
+  if (metadata === undefined) {
+    return undefined;
+  }
+
+  const normalizedEntries: Array<[string, TranscriptMetadataValue]> = [];
+
+  for (const [key, value] of Object.entries(metadata)) {
+    if (value === undefined) {
+      continue;
+    }
+
+    const normalizedKey = normalizeTranscriptText(key);
+    if (!normalizedKey) {
+      continue;
+    }
+
+    normalizedEntries.push([normalizedKey, normalizeTranscriptMetadataValue(value)]);
+  }
+
+  if (normalizedEntries.length === 0) {
+    return undefined;
+  }
+
+  const normalized = Object.fromEntries(normalizedEntries) as Record<string, TranscriptMetadataValue>;
+  const passthrough = { ...normalized };
+  const mediaHash = normalizeOptionalTextValue(normalized.mediaHash);
+  const originalSourceAssetId = normalizeOptionalTextValue(normalized.originalSourceAssetId);
+  const originalSourceAssetName = normalizeOptionalTextValue(normalized.originalSourceAssetName);
+  const originalSourceDuration = normalizeOptionalDurationValue(normalized.originalSourceDuration);
+  const sourceFileSize = normalizeOptionalNonNegativeNumberValue(normalized.sourceFileSize, "Transcript source file size");
+  const sourceFileType = normalizeOptionalTextValue(normalized.sourceFileType);
+  const transcriptionProviderId = normalizeOptionalProviderIdValue(normalized.transcriptionProviderId);
+  const transcriptionModelId = normalizeOptionalTextValue(normalized.transcriptionModelId);
+  const transcriptionOptions = normalizeOptionalRecordValue(normalized.transcriptionOptions);
+  const importedFileName = normalizeOptionalTextValue(normalized.importedFileName);
+  const importedFileType = normalizeOptionalTextValue(normalized.importedFileType);
+  const importedAt = normalizeOptionalTextValue(normalized.importedAt);
+  const cachedAt = normalizeOptionalTextValue(normalized.cachedAt);
+
+  delete passthrough.mediaHash;
+  delete passthrough.originalSourceAssetId;
+  delete passthrough.originalSourceAssetName;
+  delete passthrough.originalSourceDuration;
+  delete passthrough.sourceFileSize;
+  delete passthrough.sourceFileType;
+  delete passthrough.transcriptionProviderId;
+  delete passthrough.transcriptionModelId;
+  delete passthrough.transcriptionOptions;
+  delete passthrough.importedFileName;
+  delete passthrough.importedFileType;
+  delete passthrough.importedAt;
+  delete passthrough.cachedAt;
+
+  return {
+    ...passthrough,
+    ...(mediaHash === undefined ? {} : { mediaHash }),
+    ...(originalSourceAssetId === undefined ? {} : { originalSourceAssetId }),
+    ...(originalSourceAssetName === undefined ? {} : { originalSourceAssetName }),
+    ...(originalSourceDuration === undefined ? {} : { originalSourceDuration }),
+    ...(sourceFileSize === undefined ? {} : { sourceFileSize }),
+    ...(sourceFileType === undefined ? {} : { sourceFileType }),
+    ...(transcriptionProviderId === undefined ? {} : { transcriptionProviderId }),
+    ...(transcriptionModelId === undefined ? {} : { transcriptionModelId }),
+    ...(transcriptionOptions === undefined ? {} : { transcriptionOptions }),
+    ...(importedFileName === undefined ? {} : { importedFileName }),
+    ...(importedFileType === undefined ? {} : { importedFileType }),
+    ...(importedAt === undefined ? {} : { importedAt }),
+    ...(cachedAt === undefined ? {} : { cachedAt }),
+  };
 }
 
 export function normalizeTranscriptConfidence(value: number | undefined): number | undefined {
@@ -192,8 +270,8 @@ function normalizeSourceChunk(chunk: TranscriptSourceChunk, sourceDuration: numb
   };
 }
 
-function normalizeProviderId(providerId: TranscriptionProviderId): TranscriptionProviderId {
-  if (providerId === "openai-whisper" || providerId === "assemblyai") {
+function normalizeProviderId(providerId: TranscriptDocumentProviderId): TranscriptDocumentProviderId {
+  if (providerId === "openai-whisper" || providerId === "assemblyai" || providerId === "imported") {
     return providerId;
   }
 
@@ -232,6 +310,96 @@ function normalizeOptionalText(value: string | undefined): string | undefined {
 
   const normalized = normalizeTranscriptText(value);
   return normalized || undefined;
+}
+
+function normalizeOptionalTextValue(value: TranscriptMetadataValue | undefined): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  return normalizeOptionalText(value);
+}
+
+function normalizeOptionalDurationValue(value: TranscriptMetadataValue | undefined): number | undefined {
+  if (typeof value !== "number") {
+    return undefined;
+  }
+
+  return normalizeSourceDuration(value);
+}
+
+function normalizeOptionalNonNegativeNumberValue(
+  value: TranscriptMetadataValue | undefined,
+  label: string,
+): number | undefined {
+  if (typeof value !== "number") {
+    return undefined;
+  }
+
+  const normalized = assertFiniteNumber(value, label);
+  if (normalized < 0) {
+    throw new TranscriptionError("normalization-failed", `${label} cannot be negative.`);
+  }
+
+  return normalized;
+}
+
+function normalizeOptionalProviderIdValue(
+  value: TranscriptMetadataValue | undefined,
+): TranscriptDocumentProviderId | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  return normalizeProviderId(value as TranscriptDocumentProviderId);
+}
+
+function normalizeOptionalRecordValue(
+  value: TranscriptMetadataValue | undefined,
+): Readonly<Record<string, TranscriptMetadataValue>> | undefined {
+  if (!isPlainTranscriptMetadataRecord(value)) {
+    return undefined;
+  }
+
+  return value;
+}
+
+function normalizeTranscriptMetadataValue(value: TranscriptMetadataValue): TranscriptMetadataValue {
+  if (value === null || typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number") {
+    return assertFiniteNumber(value, "Transcript metadata number");
+  }
+
+  if (typeof value === "string") {
+    return value.normalize("NFKC");
+  }
+
+  if (Array.isArray(value)) {
+    return value.map(normalizeTranscriptMetadataValue);
+  }
+
+  if (isPlainTranscriptMetadataRecord(value)) {
+    const normalizedEntries: Array<[string, TranscriptMetadataValue]> = [];
+    for (const [nestedKey, nestedValue] of Object.entries(value)) {
+      const normalizedKey = normalizeTranscriptText(nestedKey);
+      if (normalizedKey) {
+        normalizedEntries.push([normalizedKey, normalizeTranscriptMetadataValue(nestedValue)]);
+      }
+    }
+
+    return Object.fromEntries(normalizedEntries) as Record<string, TranscriptMetadataValue>;
+  }
+
+  throw new TranscriptionError("normalization-failed", "Transcript metadata must be JSON-serializable.");
+}
+
+function isPlainTranscriptMetadataRecord(
+  value: TranscriptMetadataValue | undefined,
+): value is Readonly<Record<string, TranscriptMetadataValue>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function normalizeIsoLikeString(value: string, label: string): string {

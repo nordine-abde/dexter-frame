@@ -1,12 +1,15 @@
 import type { TranscriptDocument } from "../transcription";
+import type { ChatCompletionsProviderId, ChatCompletionsTokenParameterMode } from "../ai/chat-completions-presets";
 
 export interface AiClipCompletionSettings {
+  readonly providerId?: ChatCompletionsProviderId | string;
   readonly apiKey: string;
   readonly baseUrl: string;
   readonly model: string;
   readonly temperature: number;
   readonly maxCompletionTokens: number;
   readonly jsonMode: boolean;
+  readonly tokenParameterMode?: ChatCompletionsTokenParameterMode;
 }
 
 export interface AiClipProposalRequest {

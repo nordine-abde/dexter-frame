@@ -1,4 +1,6 @@
 export type TranscriptionProviderId = "openai-whisper" | "assemblyai";
+export type ImportedTranscriptProviderId = "imported";
+export type TranscriptDocumentProviderId = TranscriptionProviderId | ImportedTranscriptProviderId;
 
 export type TranscriptDocumentId = string;
 export type TranscriptSegmentId = string;
@@ -13,7 +15,7 @@ export interface TranscriptDocument {
   readonly sourceAssetId: string;
   readonly sourceAssetName: string;
   readonly sourceDuration: number;
-  readonly providerId: TranscriptionProviderId;
+  readonly providerId: TranscriptDocumentProviderId;
   readonly modelId: string;
   readonly language?: string;
   readonly detectedLanguage?: string;
@@ -25,6 +27,32 @@ export interface TranscriptDocument {
   readonly speakers: readonly TranscriptSpeaker[];
   readonly warnings: readonly TranscriptWarning[];
   readonly sourceChunks: readonly TranscriptSourceChunk[];
+  readonly metadata?: TranscriptDocumentMetadata;
+}
+
+export type TranscriptMetadataValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly TranscriptMetadataValue[]
+  | { readonly [key: string]: TranscriptMetadataValue };
+
+export interface TranscriptDocumentMetadata {
+  readonly mediaHash?: string;
+  readonly originalSourceAssetId?: string;
+  readonly originalSourceAssetName?: string;
+  readonly originalSourceDuration?: number;
+  readonly sourceFileSize?: number;
+  readonly sourceFileType?: string;
+  readonly transcriptionProviderId?: TranscriptDocumentProviderId;
+  readonly transcriptionModelId?: string;
+  readonly transcriptionOptions?: Readonly<Record<string, TranscriptMetadataValue>>;
+  readonly importedFileName?: string;
+  readonly importedFileType?: string;
+  readonly importedAt?: string;
+  readonly cachedAt?: string;
+  readonly [key: string]: TranscriptMetadataValue | undefined;
 }
 
 export interface TranscriptSegment {

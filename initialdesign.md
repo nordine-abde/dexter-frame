@@ -37,10 +37,17 @@ integrations should not require an application backend.
 - Transcription generation should be a shared workspace section, not repeated
   inside each AI feature. Feature panels consume existing transcripts and guide
   users to the shared transcription panel when a transcript is missing.
+- Completed transcripts should be saved as token-consuming results. When a
+  source file fingerprint already has cached transcripts, the app should offer
+  reuse before starting another remote transcription job. Users can also import
+  compatible external transcript files.
 - Keep the project friendly to open source users, contributors, and reviewers.
 - Avoid an application-owned backend in the initial architecture.
 - Allow optional user-provided API keys for AI providers, while keeping key
   entry, storage, and usage browser-side.
+- Offer an explicit local encrypted API key vault for users who want reusable
+  keys. Session-only key entry remains the default, and saved keys are never
+  included in project data or exports.
 
 ## Core Principles
 
@@ -195,6 +202,10 @@ integrations should not require an application backend.
   Clips workspace should not append candidates directly to the active timeline.
   It should also show the transcript with per-candidate color highlights so
   users can understand which source words feed each proposed short.
+- Chat Completions-compatible LLM workflows expose provider presets for OpenAI,
+  OpenRouter, Groq, Gemini, DeepSeek, and OpenCode Go. The endpoint and model
+  remain editable so the app stays flexible across compatible providers while
+  avoiding the OpenAI Responses API.
 - Transcript-based editing: use granular speech transcription as the main
   semantic index for spoken-word video.
 - Transcript highlighting: let users drag across words like a highlighter,
