@@ -5,7 +5,13 @@ export const DEFAULT_VIDEO_OVERLAY_TRACK_ID = "track-video-2";
 export const DEFAULT_VIDEO_PRIMARY_TRACK_ID = "track-video-1";
 export const DEFAULT_AUDIO_PRIMARY_TRACK_ID = "track-audio-1";
 
-export type ProjectWorkspaceType = "editing" | "ai editing" | "captions" | "clipping" | "fast ai clip maker";
+export type ProjectWorkspaceType =
+  | "editing"
+  | "ai editing"
+  | "captions"
+  | "clipping"
+  | "fast ai clip maker"
+  | "fast ai editor";
 
 export interface CreateDefaultProjectInput extends CreateProjectInput {
   readonly workspaceType?: ProjectWorkspaceType;
@@ -53,6 +59,8 @@ export function workspacePresetForType(workspaceType: ProjectWorkspaceType): str
       return "clips";
     case "fast ai clip maker":
       return "fast-ai-clip-maker";
+    case "fast ai editor":
+      return "fast-ai-editor";
     case "editing":
     default:
       return "editor";

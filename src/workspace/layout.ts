@@ -83,6 +83,8 @@ export function workspacePresetForProjectType(workspaceType: ProjectWorkspaceTyp
       return "captions";
     case "clipping":
       return "clipping";
+    case "fast ai editor":
+      return "ai-editing";
     case "fast ai clip maker":
       return "editing";
     case "editing":
@@ -106,6 +108,8 @@ export function workspacePresetFromMetadata(metadata: Readonly<Record<string, un
       return "clipping";
     case "fast-ai-clip-maker":
       return "editing";
+    case "fast-ai-editor":
+      return "ai-editing";
     case "editor":
     default:
       return "editing";
@@ -113,5 +117,12 @@ export function workspacePresetFromMetadata(metadata: Readonly<Record<string, un
 }
 
 function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return value === "editing" || value === "ai editing" || value === "captions" || value === "clipping" || value === "fast ai clip maker";
+  return (
+    value === "editing" ||
+    value === "ai editing" ||
+    value === "captions" ||
+    value === "clipping" ||
+    value === "fast ai clip maker" ||
+    value === "fast ai editor"
+  );
 }

@@ -391,11 +391,22 @@ function projectWorkspaceTypeFromMetadata(
     return workspaceType;
   }
 
-  return metadata?.workspacePreset === 'fast-ai-clip-maker' ? 'fast ai clip maker' : undefined;
+  if (metadata?.workspacePreset === 'fast-ai-clip-maker') {
+    return 'fast ai clip maker';
+  }
+
+  return metadata?.workspacePreset === 'fast-ai-editor' ? 'fast ai editor' : undefined;
 }
 
 function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping' || value === 'fast ai clip maker';
+  return (
+    value === 'editing' ||
+    value === 'ai editing' ||
+    value === 'captions' ||
+    value === 'clipping' ||
+    value === 'fast ai clip maker' ||
+    value === 'fast ai editor'
+  );
 }
 
 function countTimelineClips(project: EditorProject) {

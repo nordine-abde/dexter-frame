@@ -351,6 +351,24 @@ button:disabled {
   gap: 10px;
 }
 
+.workspace-type-section {
+  display: grid;
+  gap: 10px;
+}
+
+.workspace-type-section + .workspace-type-section {
+  border-top: 1px solid #2e2e2e;
+  padding-top: 16px;
+}
+
+.workspace-type-section-heading span {
+  color: #c5c5d9;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 .workspace-type-card {
   min-width: 0;
   min-height: 150px;
@@ -367,6 +385,11 @@ button:disabled {
 .workspace-type-card:hover {
   border-color: #bdc2ff;
   background: #242426;
+}
+
+.fast-mode-card {
+  border-color: #4d5667;
+  background: #181b1e;
 }
 
 .workspace-type-card svg {
@@ -646,7 +669,8 @@ button:disabled {
 
 .guided-source-panel,
 .guided-preview-panel,
-.guided-fast-controls.fast-ai-clip-panel {
+.guided-fast-controls.fast-ai-clip-panel,
+.guided-fast-controls.fast-ai-editor-panel {
   width: 100%;
   max-width: none;
   min-width: 0;
@@ -656,7 +680,8 @@ button:disabled {
 }
 
 .guided-fast-step-source,
-.guided-fast-step-generation {
+.guided-fast-step-generation,
+.guided-fast-step-edit {
   width: min(860px, 100%);
   margin: 0 auto;
 }
@@ -671,7 +696,8 @@ button:disabled {
   min-height: min(72vh, 720px);
 }
 
-.guided-fast-step-generation .guided-fast-controls.fast-ai-clip-panel {
+.guided-fast-step-generation .guided-fast-controls.fast-ai-clip-panel,
+.guided-fast-step-edit .guided-fast-controls.fast-ai-editor-panel {
   max-width: 860px;
 }
 
@@ -1384,7 +1410,8 @@ button:disabled {
   overflow-y: auto;
 }
 
-.fast-ai-clip-panel {
+.fast-ai-clip-panel,
+.fast-ai-editor-panel {
   overflow-y: auto;
 }
 
@@ -3454,7 +3481,8 @@ button:disabled {
 
   .guided-source-panel,
   .guided-preview-panel,
-  .guided-fast-controls.fast-ai-clip-panel {
+  .guided-fast-controls.fast-ai-clip-panel,
+  .guided-fast-controls.fast-ai-editor-panel {
     min-height: 0;
   }
 

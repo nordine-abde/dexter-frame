@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, type Component } from 'vue';
 import { Bot, Captions, Clapperboard, FolderOpen, Plus, RefreshCw, Scissors, Sparkles, Trash2 } from '@lucide/vue';
 import { useRouter } from 'vue-router';
 
 import {
-  createDefaultEditorProject,
   type ProjectId,
   type ProjectWorkspaceType,
 } from '../engine';
 import {
   deleteProjectFromBrowser,
   listProjectsFromBrowser,
-  saveProjectToBrowser,
   type SavedProjectSummary,
 } from '../storage/project-store';
 import { formatDuration } from '../utils/timecode';
@@ -28,10 +26,10 @@ interface WorkspaceTypeOption {
   readonly id: ProjectWorkspaceType;
   readonly label: string;
   readonly summary: string;
-  readonly icon: typeof Clapperboard;
+  readonly icon: Component;
 }
 
-const workspaceTypeOptions: readonly WorkspaceTypeOption[] = [
+const standardWorkspaceTypeOptions: readonly WorkspaceTypeOption[] = [
   {
     id: 'editing',
     label: 'Editing',
@@ -56,11 +54,20 @@ const workspaceTypeOptions: readonly WorkspaceTypeOption[] = [
     summary: 'Start in clips for short-form candidate generation.',
     icon: Scissors,
   },
+];
+
+const fastWorkspaceTypeOptions: readonly WorkspaceTypeOption[] = [
   {
     id: 'fast ai clip maker',
     label: 'Fast AI Clip Maker',
     summary: 'Guided vertical clip generation, review, and export.',
     icon: Sparkles,
+  },
+  {
+    id: 'fast ai editor',
+    label: 'Fast AI Editor',
+    summary: 'Fast prompt-assisted editing foundation for source-led projects.',
+    icon: Bot,
   },
 ];
 
@@ -85,17 +92,11 @@ async function openProject(savedProject: SavedProjectSummary) {
 }
 
 async function createProject(workspaceType: ProjectWorkspaceType) {
-  const option = workspaceTypeOptions.find((item) => item.id === workspaceType);
   creatingType.value = workspaceType;
   error.value = null;
 
   try {
-    const project = createDefaultEditorProject({
-      name: option ? `${option.label} Project` : 'Untitled Project',
-      workspaceType,
-    });
-    await saveProjectToBrowser(project, new Map<string, File | Blob>());
-    await router.push({ name: routeNameForWorkspaceType(workspaceType), params: { id: project.id } });
+    await router.push({ name: newRouteNameForWorkspaceType(workspaceType), query: { 'workspace-type': workspaceType } });
   } catch (createError) {
     error.value = errorMessage(createError);
   } finally {
@@ -139,7 +140,25 @@ function formatProjectStats(project: SavedProjectSummary) {
 }
 
 function routeNameForWorkspaceType(workspaceType: ProjectWorkspaceType | undefined) {
-  return workspaceType === 'fast ai clip maker' ? 'fast-ai-clip-maker' : 'project';
+  switch (workspaceType) {
+    case 'fast ai clip maker':
+      return 'fast-ai-clip-maker';
+    case 'fast ai editor':
+      return 'fast-ai-editor';
+    default:
+      return 'project';
+  }
+}
+
+function newRouteNameForWorkspaceType(workspaceType: ProjectWorkspaceType) {
+  switch (workspaceType) {
+    case 'fast ai clip maker':
+      return 'fast-ai-clip-maker-new';
+    case 'fast ai editor':
+      return 'fast-ai-editor-new';
+    default:
+      return 'project-new';
+  }
 }
 
 function errorMessage(value: unknown) {
@@ -176,21 +195,49 @@ function errorMessage(value: unknown) {
           <h2>Choose a starting point</h2>
         </div>
 
-        <div class="workspace-type-grid">
-          <button
-            v-for="option in workspaceTypeOptions"
-            :key="option.id"
-            class="workspace-type-card"
-            type="button"
-            :disabled="busy"
-            @click="createProject(option.id)"
-          >
-            <component :is="option.icon" :size="22" />
-            <strong>{{ option.label }}</strong>
-            <span>{{ option.summary }}</span>
-            <small v-if="creatingType === option.id">Creating...</small>
-          </button>
-        </div>
+        <section class="workspace-type-section" aria-label="Full editor presets">
+          <div class="workspace-type-section-heading">
+            <span>Full editor presets</span>
+          </div>
+
+          <div class="workspace-type-grid">
+            <button
+              v-for="option in standardWorkspaceTypeOptions"
+              :key="option.id"
+              class="workspace-type-card"
+              type="button"
+              :disabled="busy"
+              @click="createProject(option.id)"
+            >
+              <component :is="option.icon" :size="22" />
+              <strong>{{ option.label }}</strong>
+              <span>{{ option.summary }}</span>
+              <small v-if="creatingType === option.id">Opening...</small>
+            </button>
+          </div>
+        </section>
+
+        <section class="workspace-type-section" aria-label="Fast modes">
+          <div class="workspace-type-section-heading">
+            <span>Fast modes</span>
+          </div>
+
+          <div class="workspace-type-grid fast-mode-grid">
+            <button
+              v-for="option in fastWorkspaceTypeOptions"
+              :key="option.id"
+              class="workspace-type-card fast-mode-card"
+              type="button"
+              :disabled="busy"
+              @click="createProject(option.id)"
+            >
+              <component :is="option.icon" :size="22" />
+              <strong>{{ option.label }}</strong>
+              <span>{{ option.summary }}</span>
+              <small v-if="creatingType === option.id">Opening...</small>
+            </button>
+          </div>
+        </section>
       </section>
 
       <div v-if="projects.length === 0 && !loading" class="empty-state projects-empty">

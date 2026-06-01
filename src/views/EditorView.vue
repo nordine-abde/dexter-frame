@@ -19,6 +19,7 @@ import ExportDialog from '../components/ExportDialog.vue';
 import ApiKeyVaultDialog from '../components/ApiKeyVaultDialog.vue';
 import ClipsPanel from '../components/ClipsPanel.vue';
 import FastAiClipMakerPanel from '../components/FastAiClipMakerPanel.vue';
+import FastAiEditorPanel from '../components/FastAiEditorPanel.vue';
 import InspectorPanel from '../components/InspectorPanel.vue';
 import MediaPool from '../components/MediaPool.vue';
 import PreviewMonitor from '../components/PreviewMonitor.vue';
@@ -71,6 +72,7 @@ import {
   findActiveClips,
   type MediaAsset,
   type ProjectId,
+  type ProjectWorkspaceType,
   type TimelineClip,
   type TimelineTrack,
   type TranscriptSelectionRange,
@@ -163,7 +165,9 @@ const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
 
 const route = useRoute();
 const router = useRouter();
-const isGuidedFastAiClipMaker = computed(() => route.name === 'fast-ai-clip-maker');
+const isGuidedFastAiClipMaker = computed(() => route.name === 'fast-ai-clip-maker' || route.name === 'fast-ai-clip-maker-new');
+const isGuidedFastAiEditor = computed(() => route.name === 'fast-ai-editor' || route.name === 'fast-ai-editor-new');
+const isGuidedFastMode = computed(() => isGuidedFastAiClipMaker.value || isGuidedFastAiEditor.value);
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -328,9 +332,18 @@ interface FastAiClipMakerExportRequest {
 }
 
 type GuidedFastAiClipMakerStepId = 'transcription' | 'generation' | 'review';
+type GuidedFastAiEditorStepId = 'transcription' | 'edit' | 'review';
 
 interface GuidedFastAiClipMakerStepView {
   readonly id: GuidedFastAiClipMakerStepId;
+  readonly label: string;
+  readonly summary: string;
+  readonly available: boolean;
+  readonly complete: boolean;
+}
+
+interface GuidedFastAiEditorStepView {
+  readonly id: GuidedFastAiEditorStepId;
   readonly label: string;
   readonly summary: string;
   readonly available: boolean;
@@ -451,6 +464,7 @@ const aiEditTemperature = ref(AI_EDIT_DEFAULT_TEMPERATURE);
 const aiEditMaxCompletionTokens = ref(AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS);
 const aiEditJsonMode = ref(true);
 const aiEditProposal = ref<AiEditValidatedProposal | null>(null);
+const aiEditProposalRecordId = ref<string | null>(null);
 const aiEditError = ref<string | null>(null);
 const aiEditController = ref<AbortController | null>(null);
 const aiClipPrompt = ref('Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.');
@@ -480,6 +494,7 @@ const fastAiClipMakerController = ref<AbortController | null>(null);
 const fastAiClipMakerPhase = ref('Ready');
 const fastAiClipMakerError = ref<string | null>(null);
 const guidedFastAiClipMakerStep = ref<GuidedFastAiClipMakerStepId>('transcription');
+const guidedFastAiEditorStep = ref<GuidedFastAiEditorStepId>('transcription');
 const aiClipChunkingConfirmation = ref<AiClipChunkingConfirmationState | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
@@ -490,6 +505,7 @@ const exportSettings = ref<ExportSettings>({
 });
 const projectStatus = ref('Unsaved');
 const hasUnsavedChanges = ref(false);
+const isDraftProject = ref(false);
 const transcriptReuseCandidates = ref<TranscriptDocument[]>([]);
 const transcriptReuseResolver = ref<((choice: TranscriptReuseChoice) => void) | null>(null);
 const transcriptReusePromptMode = ref<TranscriptReusePromptMode>('transcription');
@@ -507,6 +523,7 @@ const timelineAudio = new TimelineAudioPlayback();
 let transportFrameId: number | null = null;
 let aiClipPreviewFrameId: number | null = null;
 let aiClipChunkingConfirmationResolver: ((decision: AiClipChunkingDecision) => void) | null = null;
+let ignoredRouteSyncKey: string | null = null;
 
 const unsubscribe = engine.subscribe((event) => {
   if (event.type === 'snapshot:changed') {
@@ -830,6 +847,9 @@ const fastAiClipMakerCandidateStatuses = computed<Record<string, FastModeCandida
 );
 const hasFastAiClipMakerCandidates = computed(() => (activeFastAiClipMakerRun.value?.candidates.length ?? 0) > 0);
 const guidedFastAiClipMakerContextKey = computed(() => `${project.value.id}:${selectedTranscriptionAsset.value?.id ?? 'none'}`);
+const hasGuidedFastAiEditorReviewContent = computed(() => Boolean(aiEditProposal.value || selectedTranscriptSelections.value.length > 0));
+const guidedFastAiEditorContextKey = computed(() => `${String(route.name)}:${project.value.id}:${selectedTranscriptionAsset.value?.id ?? 'none'}`);
+const guidedFastModeTitle = computed(() => (isGuidedFastAiEditor.value ? 'Fast AI Editor' : 'Fast AI Clip Maker'));
 const guidedFastAiClipMakerSteps = computed<readonly GuidedFastAiClipMakerStepView[]>(() => [
   {
     id: 'transcription',
@@ -861,6 +881,37 @@ const guidedFastAiClipMakerSteps = computed<readonly GuidedFastAiClipMakerStepVi
       : 'Export candidates',
     available: hasFastAiClipMakerCandidates.value,
     complete: acceptedFastAiClipMakerCandidates.value.length > 0,
+  },
+]);
+const guidedFastAiEditorSteps = computed<readonly GuidedFastAiEditorStepView[]>(() => [
+  {
+    id: 'transcription',
+    label: 'Source',
+    summary: hasCompletedSelectedTranscript.value
+      ? `${selectedTranscript.value?.words.length ?? 0} transcript words`
+      : isTranscribing.value
+        ? `${transcriptionProgress.value?.phase ?? 'Transcribing'} ${transcriptionProgressPercent.value}%`
+        : 'Import and transcribe',
+    available: true,
+    complete: hasCompletedSelectedTranscript.value,
+  },
+  {
+    id: 'edit',
+    label: 'Edit',
+    summary: isAiEditing.value ? 'Generating edit proposal' : aiEditProposal.value ? `${aiEditProposal.value.ranges.length} proposed ranges` : 'AI edit settings',
+    available: hasCompletedSelectedTranscript.value,
+    complete: Boolean(aiEditProposal.value),
+  },
+  {
+    id: 'review',
+    label: 'Review',
+    summary: selectedTranscriptSelections.value.length > 0
+      ? `${selectedTranscriptSelections.value.length} highlights`
+      : aiEditProposal.value
+        ? 'Proposal ready'
+        : 'Preview and apply',
+    available: hasGuidedFastAiEditorReviewContent.value,
+    complete: selectedTranscriptSelections.value.length > 0,
   },
 ]);
 
@@ -1028,6 +1079,35 @@ watch(
   { flush: 'post' },
 );
 
+watch(
+  () => guidedFastAiEditorContextKey.value,
+  () => {
+    if (isGuidedFastAiEditor.value) {
+      guidedFastAiEditorStep.value = defaultGuidedFastAiEditorStep();
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [() => guidedFastAiEditorStep.value, () => hasCompletedSelectedTranscript.value, () => hasGuidedFastAiEditorReviewContent.value],
+  () => {
+    if (!isGuidedFastAiEditor.value) {
+      return;
+    }
+
+    if (guidedFastAiEditorStep.value === 'edit' && !hasCompletedSelectedTranscript.value) {
+      guidedFastAiEditorStep.value = 'transcription';
+      return;
+    }
+
+    if (guidedFastAiEditorStep.value === 'review' && !hasGuidedFastAiEditorReviewContent.value) {
+      guidedFastAiEditorStep.value = hasCompletedSelectedTranscript.value ? 'edit' : 'transcription';
+    }
+  },
+  { flush: 'post' },
+);
+
 const activeCaptionCues = computed<PreviewCaption[]>(() => {
   return captionCuesForProject(project.value, playheadTime.value);
 });
@@ -1190,6 +1270,14 @@ function defaultGuidedFastAiClipMakerStep(): GuidedFastAiClipMakerStepId {
   return hasCompletedSelectedTranscript.value ? 'generation' : 'transcription';
 }
 
+function defaultGuidedFastAiEditorStep(): GuidedFastAiEditorStepId {
+  if (hasGuidedFastAiEditorReviewContent.value) {
+    return 'review';
+  }
+
+  return hasCompletedSelectedTranscript.value ? 'edit' : 'transcription';
+}
+
 function goToGuidedFastAiClipMakerStep(stepId: GuidedFastAiClipMakerStepId) {
   if (stepId === 'generation' && !hasCompletedSelectedTranscript.value) {
     projectStatus.value = 'Complete transcription before AI settings';
@@ -1209,16 +1297,40 @@ function goToGuidedFastAiClipMakerStep(stepId: GuidedFastAiClipMakerStepId) {
   }
 }
 
+function goToGuidedFastAiEditorStep(stepId: GuidedFastAiEditorStepId) {
+  if (stepId === 'edit' && !hasCompletedSelectedTranscript.value) {
+    projectStatus.value = 'Complete transcription before AI editing';
+    guidedFastAiEditorStep.value = 'transcription';
+    return;
+  }
+
+  if (stepId === 'review' && !hasGuidedFastAiEditorReviewContent.value) {
+    projectStatus.value = 'Generate or use edit highlights before review';
+    guidedFastAiEditorStep.value = hasCompletedSelectedTranscript.value ? 'edit' : 'transcription';
+    return;
+  }
+
+  guidedFastAiEditorStep.value = stepId;
+}
+
 async function continueGuidedTranscriptionStep() {
   if (hasCompletedSelectedTranscript.value) {
-    goToGuidedFastAiClipMakerStep('generation');
+    if (isGuidedFastAiEditor.value) {
+      goToGuidedFastAiEditorStep('edit');
+    } else {
+      goToGuidedFastAiClipMakerStep('generation');
+    }
     return;
   }
 
   const transcript = await startTranscription();
   await nextTick();
   if (transcript?.status === 'completed' || hasCompletedSelectedTranscript.value) {
-    goToGuidedFastAiClipMakerStep('generation');
+    if (isGuidedFastAiEditor.value) {
+      goToGuidedFastAiEditorStep('edit');
+    } else {
+      goToGuidedFastAiClipMakerStep('generation');
+    }
   }
 }
 
@@ -1232,6 +1344,42 @@ async function generateGuidedFastAiClips() {
   await nextTick();
   if (hasFastAiClipMakerCandidates.value) {
     goToGuidedFastAiClipMakerStep('review');
+  }
+}
+
+async function generateGuidedFastAiEditorProposal() {
+  if (!hasCompletedSelectedTranscript.value) {
+    goToGuidedFastAiEditorStep('transcription');
+    return;
+  }
+
+  await startAiEditProposal();
+  await nextTick();
+  if (aiEditProposal.value) {
+    goToGuidedFastAiEditorStep('review');
+  }
+}
+
+async function useGuidedFastAiEditorProposal() {
+  const highlightedCount = useAiEditProposal();
+  if (highlightedCount > 0) {
+    await persistCurrentProjectToBrowser('AI edit highlights saved');
+    await nextTick();
+    goToGuidedFastAiEditorStep('review');
+  }
+}
+
+async function applyGuidedFastAiEditorEdit() {
+  const timelineChanged = applyTranscriptPreEdit();
+  if (timelineChanged) {
+    await persistCurrentProjectToBrowser('AI edit applied');
+  }
+}
+
+async function clearGuidedFastAiEditorHighlights() {
+  const highlightsCleared = clearSelectedTranscriptSelections();
+  if (highlightsCleared) {
+    await persistCurrentProjectToBrowser('AI edit highlights cleared');
   }
 }
 
@@ -1278,11 +1426,14 @@ async function importFiles(fileList: FileList | File[]) {
     const viewAsset = toViewAsset(asset);
     assetFiles.set(asset.id, file);
     resetTranscriptEditPreview();
-    clearAiEditProposal();
+    clearActiveAiEditProposalState();
     clearActiveAiClipProposalState();
     selectedMediaAssetId.value = asset.id;
     if (viewAsset && (kind === 'video' || kind === 'audio')) {
       addClipForAsset(viewAsset);
+      if (isDraftProject.value) {
+        await persistCurrentProjectToBrowser('Saved in browser');
+      }
       await promptForReusableTranscriptAfterMediaImport(viewAsset, file, mediaHash);
     }
   }
@@ -1628,6 +1779,11 @@ async function newProject() {
 }
 
 async function openFullEditor() {
+  if (isDraftProject.value) {
+    projectStatus.value = 'Import a video or audio source before opening this project in the full editor';
+    return;
+  }
+
   await router.push({ name: 'project', params: { id: project.value.id } });
 }
 
@@ -1635,13 +1791,25 @@ async function saveProject() {
   await persistCurrentProjectToBrowser('Saved in browser');
 }
 
-async function persistCurrentProjectToBrowser(status: string) {
+async function persistCurrentProjectToBrowser(status: string): Promise<boolean> {
+  if (isDraftProject.value && !hasVideoOrAudioSourceAsset(project.value)) {
+    projectStatus.value = 'Import a video or audio source before saving this project';
+    return false;
+  }
+
+  const wasDraftProject = isDraftProject.value;
   try {
     const coverImageDataUrl = await generateCoverForProjectSave(project.value);
     await saveProjectToBrowser(project.value, assetFiles, { coverImageDataUrl });
+    isDraftProject.value = false;
     markProjectClean(status);
+    if (wasDraftProject) {
+      await replaceDraftRouteWithPersistedProject();
+    }
+    return true;
   } catch (error) {
     projectStatus.value = errorMessage(error);
+    return false;
   }
 }
 
@@ -1657,14 +1825,7 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
       return;
     }
 
-    stopTransportClock();
-    timelineAudio.stop();
-    isPlaying.value = false;
-    for (const url of objectUrls) {
-      URL.revokeObjectURL(url);
-    }
-    objectUrls.clear();
-    assetFiles.clear();
+    resetEditorSessionForProjectChange();
 
     const mediaAssets = { ...loadedProject.project.mediaAssets };
     for (const persistedAsset of loadedProject.assets) {
@@ -1698,15 +1859,167 @@ async function loadSavedProject(projectId?: ProjectId, options: { confirmDiscard
     selectedMediaAssetId.value = selectedClip.value?.assetId ?? loadedProject.project.mediaAssetOrder[0] ?? null;
     restoreSavedAiEditProposalForSelection();
     syncAiClipStateForPanelVisibility();
+    isDraftProject.value = false;
     markProjectClean('Loaded from browser');
   } catch (error) {
     projectStatus.value = errorMessage(error);
   }
 }
 
+function createDraftProjectFromRoute(options: { confirmDiscard?: boolean } = {}) {
+  if (options.confirmDiscard !== false && hasUnsavedChanges.value && !window.confirm('Discard unsaved changes and start a new project?')) {
+    return;
+  }
+
+  resetEditorSessionForProjectChange();
+  const workspaceType = draftWorkspaceTypeFromRoute();
+  const draftProject = createDefaultEditorProject({
+    name: `${workspaceTypeLabel(workspaceType)} Project`,
+    workspaceType,
+  });
+
+  engine.replaceProject(draftProject);
+  applyWorkspacePreset(workspacePresetFromMetadata(draftProject.metadata));
+  resetTranscriptEditPreview();
+  clearActiveAiClipProposalState();
+  clearActiveAiEditProposalState();
+  selectedMediaAssetId.value = null;
+  isDraftProject.value = true;
+  markProjectClean('Unsaved');
+}
+
+function resetEditorSessionForProjectChange() {
+  stopTransportClock();
+  stopAiClipPreviewPlayback();
+  timelineAudio.stop();
+  isPlaying.value = false;
+  for (const url of objectUrls) {
+    URL.revokeObjectURL(url);
+  }
+  objectUrls.clear();
+  assetFiles.clear();
+}
+
+async function replaceDraftRouteWithPersistedProject() {
+  const routeName = routeNameForWorkspaceType(projectWorkspaceTypeFromMetadata(project.value.metadata));
+  const routeSyncKeyToIgnore = `${routeName}:${project.value.id}:`;
+  ignoredRouteSyncKey = routeSyncKeyToIgnore;
+  try {
+    await router.replace({ name: routeName, params: { id: project.value.id } });
+  } catch (error) {
+    if (ignoredRouteSyncKey === routeSyncKeyToIgnore) {
+      ignoredRouteSyncKey = null;
+    }
+    throw error;
+  }
+}
+
+function hasVideoOrAudioSourceAsset(sourceProject: EditorProject) {
+  return sourceProject.mediaAssetOrder.some((assetId) => {
+    const asset = sourceProject.mediaAssets[assetId];
+    return asset?.kind === 'video' || asset?.kind === 'audio';
+  });
+}
+
 function routeProjectId(): ProjectId | undefined {
   const id = route.params.id;
   return typeof id === 'string' && id.trim() ? id : undefined;
+}
+
+function isNewProjectRoute() {
+  return route.name === 'project-new' || route.name === 'fast-ai-clip-maker-new' || route.name === 'fast-ai-editor-new';
+}
+
+async function syncProjectFromRoute(options: { confirmDiscard?: boolean } = {}) {
+  if (isNewProjectRoute()) {
+    createDraftProjectFromRoute(options);
+    return;
+  }
+
+  const projectId = routeProjectId();
+  if (projectId) {
+    await loadSavedProject(projectId, options);
+  }
+}
+
+function routeSyncKey() {
+  const workspaceType = route.query['workspace-type'];
+  const workspaceTypeValue = Array.isArray(workspaceType) ? workspaceType.join(',') : workspaceType ?? '';
+  return `${String(route.name)}:${routeProjectId() ?? ''}:${workspaceTypeValue}`;
+}
+
+function draftWorkspaceTypeFromRoute(): ProjectWorkspaceType {
+  if (route.name === 'fast-ai-clip-maker-new') {
+    return 'fast ai clip maker';
+  }
+
+  if (route.name === 'fast-ai-editor-new') {
+    return 'fast ai editor';
+  }
+
+  const workspaceType = route.query['workspace-type'];
+  const workspaceTypeValue = Array.isArray(workspaceType) ? workspaceType[0] : workspaceType;
+  return isStandardProjectWorkspaceType(workspaceTypeValue) ? workspaceTypeValue : 'editing';
+}
+
+function projectWorkspaceTypeFromMetadata(metadata: Readonly<Record<string, unknown>> | undefined): ProjectWorkspaceType | undefined {
+  const workspaceType = metadata?.workspaceType;
+  if (isProjectWorkspaceType(workspaceType)) {
+    return workspaceType;
+  }
+
+  switch (metadata?.workspacePreset) {
+    case 'fast-ai-clip-maker':
+      return 'fast ai clip maker';
+    case 'fast-ai-editor':
+      return 'fast ai editor';
+    default:
+      return undefined;
+  }
+}
+
+function isStandardProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
+  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping';
+}
+
+function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
+  return (
+    value === 'editing' ||
+    value === 'ai editing' ||
+    value === 'captions' ||
+    value === 'clipping' ||
+    value === 'fast ai clip maker' ||
+    value === 'fast ai editor'
+  );
+}
+
+function workspaceTypeLabel(workspaceType: ProjectWorkspaceType) {
+  switch (workspaceType) {
+    case 'ai editing':
+      return 'AI Editing';
+    case 'captions':
+      return 'Captions';
+    case 'clipping':
+      return 'Clipping';
+    case 'fast ai clip maker':
+      return 'Fast AI Clip Maker';
+    case 'fast ai editor':
+      return 'Fast AI Editor';
+    case 'editing':
+    default:
+      return 'Editing';
+  }
+}
+
+function routeNameForWorkspaceType(workspaceType: ProjectWorkspaceType | undefined) {
+  switch (workspaceType) {
+    case 'fast ai clip maker':
+      return 'fast-ai-clip-maker';
+    case 'fast ai editor':
+      return 'fast-ai-editor';
+    default:
+      return 'project';
+  }
 }
 
 function openExportDialog() {
@@ -2068,7 +2381,7 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
       progress: 1,
     };
     transcriptSearchQuery.value = '';
-    clearAiEditProposal();
+    clearActiveAiEditProposalState();
     clearActiveAiClipProposalState();
     return transcript;
   } catch (error) {
@@ -2201,7 +2514,7 @@ async function reuseCachedTranscriptForAsset(
   };
   transcriptionError.value = null;
   transcriptSearchQuery.value = '';
-  clearAiEditProposal();
+  clearActiveAiEditProposalState();
   clearActiveAiClipProposalState();
   return clonedTranscript;
 }
@@ -2309,7 +2622,7 @@ async function importTranscriptFile(file: File) {
     };
     transcriptionError.value = null;
     transcriptSearchQuery.value = '';
-    clearAiEditProposal();
+    clearActiveAiEditProposalState();
     clearActiveAiClipProposalState();
   } catch (error) {
     transcriptionError.value = errorMessage(error);
@@ -2323,7 +2636,7 @@ function deleteSelectedTranscript() {
   }
 
   resetTranscriptEditPreview();
-  clearAiEditProposal();
+  clearActiveAiEditProposalState();
   clearActiveAiClipProposalState();
   engine.removeTranscript(transcript.id);
   transcriptionProgress.value = null;
@@ -2381,14 +2694,17 @@ function removeTranscriptSelection(selectionId: string) {
 function clearSelectedTranscriptSelections() {
   const transcript = selectedTranscript.value;
   if (!transcript) {
-    return;
+    return false;
   }
 
+  const hadSelections = selectedTranscriptSelections.value.length > 0;
   try {
     engine.clearTranscriptSelections({ transcriptId: transcript.id });
     resetTranscriptEditPreview();
+    return hadSelections;
   } catch (error) {
     projectStatus.value = errorMessage(error);
+    return false;
   }
 }
 
@@ -2405,6 +2721,7 @@ async function startAiEditProposal() {
 
   aiEditError.value = null;
   aiEditProposal.value = null;
+  aiEditProposalRecordId.value = null;
   const controller = new AbortController();
   aiEditController.value = controller;
   updatePlaybackState(false);
@@ -2431,6 +2748,9 @@ async function startAiEditProposal() {
     );
     await persistAiEditProposal(proposal);
     projectStatus.value = `AI edit proposed and saved ${proposal.ranges.length} ranges`;
+    if (isGuidedFastAiEditor.value) {
+      goToGuidedFastAiEditorStep('review');
+    }
   } catch (error) {
     aiEditError.value = aiEditingErrorMessage(error);
   } finally {
@@ -2446,7 +2766,7 @@ function useAiEditProposal() {
   const transcript = selectedTranscript.value;
   const proposal = aiEditProposal.value;
   if (!transcript || !proposal || proposal.ranges.length === 0) {
-    return;
+    return 0;
   }
 
   try {
@@ -2471,20 +2791,43 @@ function useAiEditProposal() {
       })),
     });
     projectStatus.value = `AI edit highlighted ${selections.length} ranges`;
+    return selections.length;
+  } catch (error) {
+    aiEditError.value = errorMessage(error);
+    return 0;
+  }
+}
+
+function clearActiveAiEditProposalState() {
+  aiEditProposal.value = null;
+  aiEditProposalRecordId.value = null;
+  aiEditError.value = null;
+}
+
+async function clearAiEditProposal() {
+  const proposalId = aiEditProposalRecordId.value ?? activeSavedAiEditProposalId(project.value);
+  clearActiveAiEditProposalState();
+
+  if (!proposalId) {
+    return;
+  }
+
+  try {
+    replaceProjectWithAiEditProposalRecords(
+      savedAiEditProposalRecords.value.filter((record) => record.id !== proposalId),
+      null,
+    );
+    await persistCurrentProjectToBrowser('AI edit proposal deleted');
+    restoreSavedAiEditProposalForSelection();
   } catch (error) {
     aiEditError.value = errorMessage(error);
   }
 }
 
-function clearAiEditProposal() {
-  aiEditProposal.value = null;
-  aiEditError.value = null;
-}
-
 function restoreSavedAiEditProposalForSelection() {
   const transcript = selectedTranscript.value;
   if (!transcript) {
-    clearAiEditProposal();
+    clearActiveAiEditProposalState();
     return;
   }
 
@@ -2497,6 +2840,7 @@ function restoreSavedAiEditProposalForSelection() {
 
   aiEditError.value = null;
   aiEditProposal.value = selectedRecord?.proposal ?? null;
+  aiEditProposalRecordId.value = selectedRecord?.id ?? null;
 }
 
 function clearActiveAiClipProposalState() {
@@ -3258,7 +3602,7 @@ function applyTranscriptPreEdit() {
   const asset = selectedTranscriptionAsset.value;
   const ranges = mergeTranscriptRanges(selectedTranscriptSelections.value);
   if (!transcript || !asset || asset.kind === 'image' || ranges.length === 0) {
-    return;
+    return false;
   }
 
   updatePlaybackState(false);
@@ -3281,7 +3625,7 @@ function applyTranscriptPreEdit() {
   );
   if (blockingClip) {
     projectStatus.value = 'Transcript edit would overlap another clip';
-    return;
+    return false;
   }
 
   try {
@@ -3316,8 +3660,10 @@ function applyTranscriptPreEdit() {
       engine.setPlayheadTime(baseStart);
     }
     projectStatus.value = `Applied ${ranges.length} transcript ranges`;
+    return true;
   } catch (error) {
     projectStatus.value = errorMessage(error);
+    return false;
   }
 }
 
@@ -3759,6 +4105,7 @@ async function persistAiEditProposal(proposal: AiEditValidatedProposal) {
 
   replaceProjectWithAiEditProposalRecords([...savedAiEditProposalRecords.value, record], record.id);
   aiEditProposal.value = proposal;
+  aiEditProposalRecordId.value = record.id;
   await persistCurrentProjectToBrowser('AI edit proposal saved');
 }
 
@@ -4499,26 +4846,25 @@ defineExpose({
 });
 
 watch(
-  () => route.params.id,
-  (nextProjectId, previousProjectId) => {
-    if (nextProjectId === previousProjectId) {
+  routeSyncKey,
+  (nextRouteKey, previousRouteKey) => {
+    if (nextRouteKey === previousRouteKey) {
       return;
     }
 
-    const projectId = routeProjectId();
-    if (projectId) {
-      void loadSavedProject(projectId);
+    if (ignoredRouteSyncKey === nextRouteKey) {
+      ignoredRouteSyncKey = null;
+      return;
     }
+
+    void syncProjectFromRoute();
   },
 );
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload);
   void refreshApiKeyVaultStatus();
-  const projectId = routeProjectId();
-  if (projectId) {
-    void loadSavedProject(projectId, { confirmDiscard: false });
-  }
+  void syncProjectFromRoute({ confirmDiscard: false });
 });
 
 onBeforeUnmount(() => {
@@ -4545,7 +4891,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="app-frame">
     <TopAppBar
-      v-if="!isGuidedFastAiClipMaker"
+      v-if="!isGuidedFastMode"
       :project-name="project.name"
       :can-export="tracks.some((track) => track.clips.length > 0)"
       :workspace-sections="WORKSPACE_SECTIONS"
@@ -4564,10 +4910,10 @@ onBeforeUnmount(() => {
       @apply-preset="applyWorkspacePreset"
     />
 
-    <header v-if="isGuidedFastAiClipMaker" class="guided-fast-header">
+    <header v-if="isGuidedFastMode" class="guided-fast-header">
       <div class="guided-fast-title">
         <span>Dexter Frame</span>
-        <h1>Fast AI Clip Maker</h1>
+        <h1>{{ guidedFastModeTitle }}</h1>
         <strong>{{ project.name }}</strong>
       </div>
 
@@ -4588,7 +4934,7 @@ onBeforeUnmount(() => {
     </header>
 
     <main
-      v-if="isGuidedFastAiClipMaker"
+      v-if="isGuidedFastMode"
       class="guided-fast-workspace"
       @dragenter.prevent="dragActive = true"
       @dragover.prevent="dragActive = true"
@@ -4602,26 +4948,51 @@ onBeforeUnmount(() => {
         <span>Drop media to import</span>
       </div>
 
-      <section class="guided-fast-shell" aria-label="Fast AI Clip Maker wizard">
-        <nav class="guided-fast-stepper" aria-label="Fast AI Clip Maker steps">
-          <button
-            v-for="(step, index) in guidedFastAiClipMakerSteps"
-            :key="step.id"
-            class="guided-step-tab"
-            :class="{ active: guidedFastAiClipMakerStep === step.id, complete: step.complete }"
-            type="button"
-            :disabled="!step.available"
-            @click="goToGuidedFastAiClipMakerStep(step.id)"
-          >
-            <span class="guided-step-number">{{ index + 1 }}</span>
-            <span class="guided-step-copy">
-              <strong>{{ step.label }}</strong>
-              <small>{{ step.summary }}</small>
-            </span>
-          </button>
+      <section class="guided-fast-shell" :aria-label="`${guidedFastModeTitle} wizard`">
+        <nav class="guided-fast-stepper" :aria-label="`${guidedFastModeTitle} steps`">
+          <template v-if="isGuidedFastAiClipMaker">
+            <button
+              v-for="(step, index) in guidedFastAiClipMakerSteps"
+              :key="step.id"
+              class="guided-step-tab"
+              :class="{ active: guidedFastAiClipMakerStep === step.id, complete: step.complete }"
+              type="button"
+              :disabled="!step.available"
+              @click="goToGuidedFastAiClipMakerStep(step.id)"
+            >
+              <span class="guided-step-number">{{ index + 1 }}</span>
+              <span class="guided-step-copy">
+                <strong>{{ step.label }}</strong>
+                <small>{{ step.summary }}</small>
+              </span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="(step, index) in guidedFastAiEditorSteps"
+              :key="step.id"
+              class="guided-step-tab"
+              :class="{ active: guidedFastAiEditorStep === step.id, complete: step.complete }"
+              type="button"
+              :disabled="!step.available"
+              @click="goToGuidedFastAiEditorStep(step.id)"
+            >
+              <span class="guided-step-number">{{ index + 1 }}</span>
+              <span class="guided-step-copy">
+                <strong>{{ step.label }}</strong>
+                <small>{{ step.summary }}</small>
+              </span>
+            </button>
+          </template>
         </nav>
 
-        <section v-if="guidedFastAiClipMakerStep === 'transcription'" class="guided-fast-step guided-fast-step-source">
+        <section
+          v-if="
+            (isGuidedFastAiClipMaker && guidedFastAiClipMakerStep === 'transcription') ||
+            (isGuidedFastAiEditor && guidedFastAiEditorStep === 'transcription')
+          "
+          class="guided-fast-step guided-fast-step-source"
+        >
           <section class="panel guided-source-panel" aria-label="Source and transcription">
             <header class="panel-header">
               <h2>Step 1: Source and transcription</h2>
@@ -4775,7 +5146,7 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
-        <section v-else-if="guidedFastAiClipMakerStep === 'generation'" class="guided-fast-step guided-fast-step-generation">
+        <section v-else-if="isGuidedFastAiClipMaker && guidedFastAiClipMakerStep === 'generation'" class="guided-fast-step guided-fast-step-generation">
           <FastAiClipMakerPanel
             class="guided-fast-controls"
             mode="guided-generation"
@@ -4840,7 +5211,7 @@ onBeforeUnmount(() => {
           />
         </section>
 
-        <section v-else class="guided-fast-step guided-review-layout">
+        <section v-else-if="isGuidedFastAiClipMaker" class="guided-fast-step guided-review-layout">
           <PreviewMonitor
             class="guided-preview-panel"
             :layers="clipsPreviewModeActive ? aiClipPreviewLayers : activeVisualLayers"
@@ -4917,6 +5288,101 @@ onBeforeUnmount(() => {
             @seek="seekTranscriptSource"
           />
         </section>
+
+        <section v-else-if="isGuidedFastAiEditor && guidedFastAiEditorStep === 'edit'" class="guided-fast-step guided-fast-step-edit">
+          <FastAiEditorPanel
+            class="guided-fast-controls"
+            mode="guided-edit"
+            :asset="selectedTranscriptionAsset"
+            :transcript="selectedTranscript"
+            :selection-ranges="selectedTranscriptSelections"
+            :pre-edit-preview-active="transcriptPreEditPreviewActive"
+            :ai-edit-provider-id="aiEditProviderId"
+            :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
+            :ai-edit-base-url="aiEditBaseUrl"
+            :ai-edit-model="aiEditModel"
+            :ai-edit-api-key="aiEditApiKey"
+            :ai-edit-prompt="aiEditPrompt"
+            :ai-edit-temperature="normalizedAiEditTemperature"
+            :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-json-mode="aiEditJsonMode"
+            :ai-edit-proposal="aiEditProposal"
+            :is-ai-editing="isAiEditing"
+            :ai-edit-error="aiEditError"
+            @request-transcription="goToGuidedFastAiEditorStep('transcription')"
+            @update:ai-edit-provider-id="updateAiEditProvider"
+            @update:ai-edit-base-url="aiEditBaseUrl = $event"
+            @update:ai-edit-model="aiEditModel = $event"
+            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-prompt="aiEditPrompt = $event"
+            @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+            @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-json-mode="aiEditJsonMode = $event"
+            @start-ai-edit="generateGuidedFastAiEditorProposal"
+            @cancel-ai-edit="cancelAiEditProposal"
+            @use-ai-edit-proposal="useGuidedFastAiEditorProposal"
+            @clear-ai-edit-proposal="clearAiEditProposal"
+            @preview-edit="toggleTranscriptPreEditPreview"
+            @apply-edit="applyGuidedFastAiEditorEdit"
+            @clear-selections="clearGuidedFastAiEditorHighlights"
+            @open-api-key-vault="openApiKeyVault('llm')"
+            @seek="seekTranscriptSource"
+          />
+        </section>
+
+        <section v-else-if="isGuidedFastAiEditor && guidedFastAiEditorStep === 'review'" class="guided-fast-step guided-review-layout">
+          <PreviewMonitor
+            class="guided-preview-panel"
+            :layers="activeVisualLayers"
+            :active-captions="activeCaptionCues"
+            :aspect-ratio="timeline.settings.width / timeline.settings.height"
+            :current-timecode="currentTimecode"
+            :total-timecode="totalTimecode"
+            :is-playing="isPlaying"
+            :can-play="canPlayTimeline"
+            @seek-source="updateFromPreview"
+            @playback-change="updatePlaybackState"
+          />
+
+          <FastAiEditorPanel
+            class="guided-fast-controls"
+            mode="guided-review"
+            :asset="selectedTranscriptionAsset"
+            :transcript="selectedTranscript"
+            :selection-ranges="selectedTranscriptSelections"
+            :pre-edit-preview-active="transcriptPreEditPreviewActive"
+            :ai-edit-provider-id="aiEditProviderId"
+            :ai-edit-provider-presets="CHAT_COMPLETIONS_PROVIDER_OPTIONS"
+            :ai-edit-base-url="aiEditBaseUrl"
+            :ai-edit-model="aiEditModel"
+            :ai-edit-api-key="aiEditApiKey"
+            :ai-edit-prompt="aiEditPrompt"
+            :ai-edit-temperature="normalizedAiEditTemperature"
+            :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-json-mode="aiEditJsonMode"
+            :ai-edit-proposal="aiEditProposal"
+            :is-ai-editing="isAiEditing"
+            :ai-edit-error="aiEditError"
+            @request-transcription="goToGuidedFastAiEditorStep('transcription')"
+            @update:ai-edit-provider-id="updateAiEditProvider"
+            @update:ai-edit-base-url="aiEditBaseUrl = $event"
+            @update:ai-edit-model="aiEditModel = $event"
+            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-prompt="aiEditPrompt = $event"
+            @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
+            @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-json-mode="aiEditJsonMode = $event"
+            @start-ai-edit="generateGuidedFastAiEditorProposal"
+            @cancel-ai-edit="cancelAiEditProposal"
+            @use-ai-edit-proposal="useGuidedFastAiEditorProposal"
+            @clear-ai-edit-proposal="clearAiEditProposal"
+            @preview-edit="toggleTranscriptPreEditPreview"
+            @apply-edit="applyGuidedFastAiEditorEdit"
+            @clear-selections="clearGuidedFastAiEditorHighlights"
+            @open-api-key-vault="openApiKeyVault('llm')"
+            @seek="seekTranscriptSource"
+          />
+        </section>
       </section>
 
       <footer class="guided-fast-status">
@@ -4925,7 +5391,7 @@ onBeforeUnmount(() => {
     </main>
 
     <main
-      v-if="!isGuidedFastAiClipMaker"
+      v-if="!isGuidedFastMode"
       class="editor-workspace"
       @dragenter.prevent="dragActive = true"
       @dragover.prevent="dragActive = true"
