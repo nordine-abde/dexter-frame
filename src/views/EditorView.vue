@@ -2741,13 +2741,18 @@ async function startAiEditProposal() {
           jsonMode: aiEditJsonMode.value,
           tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
         },
+        chunking: { enabled: true },
       },
       {
         signal: controller.signal,
       },
     );
     await persistAiEditProposal(proposal);
-    projectStatus.value = `AI edit proposed and saved ${proposal.ranges.length} ranges`;
+    const chunkSummary =
+      proposal.mode === 'chunked' && proposal.preflight
+        ? ` from ${proposal.preflight.chunks.length} chunks`
+        : '';
+    projectStatus.value = `AI edit proposed and saved ${proposal.ranges.length} ranges${chunkSummary}`;
     if (isGuidedFastAiEditor.value) {
       goToGuidedFastAiEditorStep('review');
     }

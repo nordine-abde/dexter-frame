@@ -1,5 +1,5 @@
 import type { TranscriptDocument, TranscriptSegment, TranscriptWord } from "../transcription";
-import type { AiEditKeepRange, AiEditProposal, AiEditResolvedRange } from "./types";
+import type { AiEditKeepRange, AiEditProposal, AiEditResolvedRange, AiEditTranscriptChunkPlan } from "./types";
 import { AiEditingError } from "./types";
 
 const RANGE_TIME_TOLERANCE_SECONDS = 2;
@@ -18,7 +18,15 @@ export const DEFAULT_AI_EDITING_SYSTEM_PROMPT = [
   "Timestamps are advisory only; transcript ids are the canonical edit references.",
 ].join("\n");
 
-export function buildAiEditUserContent(transcript: TranscriptDocument, userPrompt: string): string {
+export interface BuildAiEditUserContentOptions {
+  readonly chunk?: AiEditTranscriptChunkPlan;
+}
+
+export function buildAiEditUserContent(
+  transcript: TranscriptDocument,
+  userPrompt: string,
+  options: BuildAiEditUserContentOptions = {},
+): string {
   return JSON.stringify(
     {
       task: "Create an editable transcript-based video rough cut.",
@@ -52,6 +60,19 @@ export function buildAiEditUserContent(transcript: TranscriptDocument, userPromp
         ],
         warnings: ["Optional uncertainty notes"],
       },
+      ...(options.chunk
+        ? {
+            chunk: {
+              id: options.chunk.id,
+              index: options.chunk.index,
+              total: options.chunk.total,
+              start: options.chunk.start,
+              end: options.chunk.end,
+              instruction:
+                "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
+            },
+          }
+        : {}),
       userPrompt: userPrompt.trim(),
       transcript: serializeTranscriptForAiEdit(transcript),
     },
@@ -146,8 +167,9 @@ export function parseAiEditJson(text: string): unknown {
   }
 }
 
-function serializeTranscriptForAiEdit(transcript: TranscriptDocument) {
+export function serializeTranscriptForAiEdit(transcript: TranscriptDocument) {
   const wordsBySegmentId = new Map<string, TranscriptWord[]>();
+  const segmentIds = new Set(transcript.segments.map((segment) => segment.id));
   for (const word of transcript.words) {
     if (!word.segmentId) {
       continue;
@@ -157,6 +179,7 @@ function serializeTranscriptForAiEdit(transcript: TranscriptDocument) {
     words.push(word);
     wordsBySegmentId.set(word.segmentId, words);
   }
+  const unsegmentedWords = transcript.words.filter((word) => !word.segmentId || !segmentIds.has(word.segmentId));
 
   return {
     transcriptId: transcript.id,
@@ -173,17 +196,22 @@ function serializeTranscriptForAiEdit(transcript: TranscriptDocument) {
       text: segment.text,
       words: segmentWordsForAi(segment, wordsBySegmentId.get(segment.id) ?? transcript.words.filter((word) => segment.wordIds.includes(word.id))),
     })),
+    ...(unsegmentedWords.length > 0 ? { unsegmentedWords: unsegmentedWords.map((word) => wordForAi(word)) } : {}),
   };
 }
 
 function segmentWordsForAi(segment: TranscriptSegment, words: readonly TranscriptWord[]) {
-  return words.map((word) => ({
+  return words.map((word) => wordForAi(word, segment.speakerId));
+}
+
+function wordForAi(word: TranscriptWord, fallbackSpeakerId?: string) {
+  return {
     wordId: word.id,
     start: roundTime(word.start),
     end: roundTime(word.end),
     text: word.text,
-    speakerId: word.speakerId ?? segment.speakerId,
-  }));
+    speakerId: word.speakerId ?? fallbackSpeakerId,
+  };
 }
 
 function normalizeKeepRange(value: unknown): AiEditKeepRange | null {
@@ -217,6 +245,7 @@ function resolveKeepRange(
 
   let start: number | undefined;
   let end: number | undefined;
+  let resolvedFromSegmentOnly = false;
 
   if (wordStart && wordEnd) {
     start = Math.min(wordStart.start, wordEnd.start);
@@ -224,12 +253,14 @@ function resolveKeepRange(
   } else if (segmentStart && segmentEnd) {
     start = Math.min(segmentStart.start, segmentEnd.start);
     end = Math.max(segmentStart.end, segmentEnd.end);
+    resolvedFromSegmentOnly = true;
   } else if (wordStart) {
     start = wordStart.start;
     end = wordStart.end;
   } else if (segmentStart) {
     start = segmentStart.start;
     end = segmentStart.end;
+    resolvedFromSegmentOnly = true;
   }
 
   if ((start === undefined || end === undefined) && hasUsableApproximateRange(range)) {
@@ -241,6 +272,21 @@ function resolveKeepRange(
   if (start === undefined || end === undefined) {
     warnings.push("Dropped one AI range because its transcript references could not be resolved.");
     return null;
+  }
+
+  if (resolvedFromSegmentOnly && hasUsableApproximateRange(range)) {
+    const approximateStart = clampTime(Math.min(range.approximateStart, range.approximateEnd), transcript.sourceDuration);
+    const approximateEnd = clampTime(Math.max(range.approximateStart, range.approximateEnd), transcript.sourceDuration);
+    const referenceStart = Math.min(start, end);
+    const referenceEnd = Math.max(start, end);
+    if (
+      approximateEnd - approximateStart > TIME_EPSILON_SECONDS &&
+      approximateStart >= referenceStart - RANGE_TIME_TOLERANCE_SECONDS &&
+      approximateEnd <= referenceEnd + RANGE_TIME_TOLERANCE_SECONDS
+    ) {
+      start = approximateStart;
+      end = approximateEnd;
+    }
   }
 
   if (hasUsableApproximateRange(range)) {

@@ -3,7 +3,10 @@ import {
   createChatCompletionsRequestBody,
   extractChatCompletionAssistantText,
   readChatCompletionJsonResponse,
+  type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
+import { createAiClipTranscriptSlice } from "../ai-clipping/chunking";
+import { preflightAiEditProposal } from "./chunking";
 import {
   DEFAULT_AI_EDITING_SYSTEM_PROMPT,
   buildAiEditUserContent,
@@ -11,7 +14,17 @@ import {
   parseAiEditJson,
   resolveAiEditProposalRanges,
 } from "./proposal";
-import type { AiEditProposalRequest, AiEditProviderOptions, AiEditValidatedProposal } from "./types";
+import type {
+  AiEditCompletionSettings,
+  AiEditKeepRange,
+  AiEditPreflightResult,
+  AiEditProposal,
+  AiEditProposalRequest,
+  AiEditProviderOptions,
+  AiEditRawCompletionText,
+  AiEditRejectedRange,
+  AiEditValidatedProposal,
+} from "./types";
 import { AiEditingError } from "./types";
 
 export async function createChatCompletionsAiEditProposal(
@@ -38,17 +51,157 @@ export async function createChatCompletionsAiEditProposal(
     throw new AiEditingError("missing_prompt", "Write an edit prompt before running AI editing.");
   }
 
-  const body = createChatCompletionRequestBody(request);
+  const preflight = preflightAiEditProposal(request);
+  if (preflight.requiresChunking) {
+    if (!preflight.chunkingEnabled) {
+      throw new AiEditingError(
+        "context_budget_exceeded",
+        "AI editing transcript exceeds the estimated context budget and chunking is disabled.",
+        preflight,
+      );
+    }
+
+    if (preflight.chunks.length === 0) {
+      throw new AiEditingError(
+        "context_budget_exceeded",
+        "AI editing transcript exceeds the estimated context budget and could not be chunked safely.",
+        preflight,
+      );
+    }
+
+    return createChunkedChatCompletionsAiEditProposal(request, apiKey, preflight, options);
+  }
+
+  const rawText = await fetchChatCompletionText(
+    request.settings,
+    apiKey,
+    [
+      {
+        role: "system",
+        content: DEFAULT_AI_EDITING_SYSTEM_PROMPT,
+      },
+      {
+        role: "user",
+        content: buildAiEditUserContent(request.transcript, userPrompt),
+      },
+    ],
+    options.signal,
+  );
+  const parsed = parseAiEditJson(rawText);
+  const proposal = normalizeAiEditProposal(parsed, request.transcript);
+  const resolved = resolveAiEditProposalRanges(request.transcript, proposal);
+
+  return {
+    proposal,
+    ranges: resolved.ranges,
+    warnings: [...preflight.warnings, ...resolved.warnings],
+    rawText,
+    mode: "single-shot",
+    preflight,
+    rawTexts: [{ kind: "generation", text: rawText }],
+  };
+}
+
+async function createChunkedChatCompletionsAiEditProposal(
+  request: AiEditProposalRequest,
+  apiKey: string,
+  preflight: AiEditPreflightResult,
+  options: AiEditProviderOptions,
+): Promise<AiEditValidatedProposal> {
+  const rawTexts: AiEditRawCompletionText[] = [];
+  const proposalWarnings = [
+    ...preflight.warnings,
+    `AI editing split the transcript into ${preflight.chunks.length} chunks; overlapping keep ranges were merged after validation.`,
+  ];
+  const keepRanges: AiEditKeepRange[] = [];
+  const rejectedRanges: AiEditRejectedRange[] = [];
+
+  for (const chunk of preflight.chunks) {
+    const chunkTranscript = createAiClipTranscriptSlice(request.transcript, chunk);
+    const rawText = await fetchChatCompletionText(
+      request.settings,
+      apiKey,
+      [
+        {
+          role: "system",
+          content: DEFAULT_AI_EDITING_SYSTEM_PROMPT,
+        },
+        {
+          role: "user",
+          content: buildAiEditUserContent(chunkTranscript, request.userPrompt, { chunk }),
+        },
+      ],
+      options.signal,
+    );
+    rawTexts.push({ kind: "generation", chunkId: chunk.id, text: rawText });
+
+    let chunkProposal: AiEditProposal;
+    try {
+      chunkProposal = normalizeAiEditProposal(parseAiEditJson(rawText), request.transcript);
+    } catch (error) {
+      if (error instanceof AiEditingError && error.code === "empty_proposal") {
+        proposalWarnings.push(`AI editing ${chunk.id} returned no usable keep ranges.`);
+        continue;
+      }
+
+      throw error;
+    }
+
+    for (const warning of chunkProposal.warnings ?? []) {
+      proposalWarnings.push(`${chunk.id}: ${warning}`);
+    }
+
+    keepRanges.push(...chunkProposal.keepRanges);
+    rejectedRanges.push(...(chunkProposal.rejectedRanges ?? []));
+  }
+
+  if (keepRanges.length === 0) {
+    throw new AiEditingError("empty_proposal", "AI editing chunks did not return any usable keep ranges.");
+  }
+
+  const combinedProposal: AiEditProposal = {
+    transcriptId: request.transcript.id,
+    sourceAssetId: request.transcript.sourceAssetId,
+    title: "Chunked AI edit proposal",
+    summary: `Generated from ${preflight.chunks.length} transcript chunks.`,
+    keepRanges,
+    rejectedRanges: rejectedRanges.length > 0 ? rejectedRanges : undefined,
+    warnings: proposalWarnings,
+  };
+  const resolved = resolveAiEditProposalRanges(request.transcript, combinedProposal);
+  const finalProposal = {
+    ...combinedProposal,
+    warnings: resolved.warnings,
+  };
+
+  return {
+    proposal: finalProposal,
+    ranges: resolved.ranges,
+    warnings: resolved.warnings,
+    rawText: combineRawCompletionTexts(rawTexts),
+    mode: "chunked",
+    preflight,
+    rawTexts,
+  };
+}
+
+async function fetchChatCompletionText(
+  settings: AiEditCompletionSettings,
+  apiKey: string,
+  messages: readonly ChatCompletionsRequestMessage[],
+  signal?: AbortSignal,
+) {
+  const body = createChatCompletionRequestBody(settings, messages);
   let response: Response;
   try {
-    response = await fetch(chatCompletionsUrl(request.settings.baseUrl), {
+    response = await fetch(chatCompletionsUrl(settings.baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: options.signal,
+      signal,
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -68,33 +221,26 @@ export async function createChatCompletionsAiEditProposal(
     );
   }
 
-  const rawText = extractChatCompletionAssistantText(responseBody, createMissingTextAiEditResponseError);
-  const parsed = parseAiEditJson(rawText);
-  const proposal = normalizeAiEditProposal(parsed, request.transcript);
-  const resolved = resolveAiEditProposalRanges(request.transcript, proposal);
-
-  return {
-    proposal,
-    ranges: resolved.ranges,
-    warnings: resolved.warnings,
-    rawText,
-  };
+  return extractChatCompletionAssistantText(responseBody, createMissingTextAiEditResponseError);
 }
 
-function createChatCompletionRequestBody(request: AiEditProposalRequest) {
+function createChatCompletionRequestBody(
+  settings: AiEditCompletionSettings,
+  messages: readonly ChatCompletionsRequestMessage[],
+) {
   return createChatCompletionsRequestBody({
-    settings: request.settings,
-    messages: [
-      {
-        role: "system",
-        content: DEFAULT_AI_EDITING_SYSTEM_PROMPT,
-      },
-      {
-        role: "user",
-        content: buildAiEditUserContent(request.transcript, request.userPrompt),
-      },
-    ],
+    settings,
+    messages,
   });
+}
+
+function combineRawCompletionTexts(rawTexts: readonly AiEditRawCompletionText[]) {
+  return rawTexts
+    .map((item) => {
+      const label = item.chunkId ? `${item.kind}:${item.chunkId}` : item.kind;
+      return `[${label}]\n${item.text}`;
+    })
+    .join("\n\n");
 }
 
 function createNonJsonAiEditResponseError(technicalDetails?: unknown) {

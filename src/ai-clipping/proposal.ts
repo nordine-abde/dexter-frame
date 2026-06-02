@@ -315,6 +315,7 @@ function resolveSourceRange(
 
   let start: number | undefined;
   let end: number | undefined;
+  let resolvedFromSegmentOnly = false;
 
   if (wordStart && wordEnd) {
     start = Math.min(wordStart.start, wordEnd.start);
@@ -322,6 +323,7 @@ function resolveSourceRange(
   } else if (segmentStart && segmentEnd) {
     start = Math.min(segmentStart.start, segmentEnd.start);
     end = Math.max(segmentStart.end, segmentEnd.end);
+    resolvedFromSegmentOnly = true;
   } else if (wordStart) {
     start = wordStart.start;
     end = wordStart.end;
@@ -331,9 +333,11 @@ function resolveSourceRange(
   } else if (segmentStart) {
     start = segmentStart.start;
     end = segmentStart.end;
+    resolvedFromSegmentOnly = true;
   } else if (segmentEnd) {
     start = segmentEnd.start;
     end = segmentEnd.end;
+    resolvedFromSegmentOnly = true;
   }
 
   if ((start === undefined || end === undefined) && hasUsableApproximateRange(range)) {
@@ -345,6 +349,21 @@ function resolveSourceRange(
   if (start === undefined || end === undefined) {
     warnings.push("Dropped one AI clip range because its transcript references could not be resolved.");
     return null;
+  }
+
+  if (resolvedFromSegmentOnly && hasUsableApproximateRange(range)) {
+    const approximateStart = clampTime(Math.min(range.approximateStart, range.approximateEnd), transcript.sourceDuration);
+    const approximateEnd = clampTime(Math.max(range.approximateStart, range.approximateEnd), transcript.sourceDuration);
+    const referenceStart = Math.min(start, end);
+    const referenceEnd = Math.max(start, end);
+    if (
+      approximateEnd - approximateStart > TIME_EPSILON_SECONDS &&
+      approximateStart >= referenceStart - RANGE_TIME_TOLERANCE_SECONDS &&
+      approximateEnd <= referenceEnd + RANGE_TIME_TOLERANCE_SECONDS
+    ) {
+      start = approximateStart;
+      end = approximateEnd;
+    }
   }
 
   if (hasUsableApproximateRange(range)) {

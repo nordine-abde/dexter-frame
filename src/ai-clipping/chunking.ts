@@ -15,6 +15,8 @@ const MIN_CHUNK_TRANSCRIPT_TOKENS = 256;
 const DEFAULT_MAX_COMPLETION_TOKENS = 1024;
 const TOKEN_ESTIMATE_CHAR_DIVISOR = 4;
 const TOKEN_ESTIMATE_WORD_MULTIPLIER = 1.3;
+const TEXT_UNIT_INITIAL_TARGET_RATIO = 0.45;
+const MIN_TEXT_UNIT_TARGET_TOKENS = 32;
 
 interface ModelContextWindow {
   readonly tokens: number;
@@ -35,6 +37,17 @@ interface TranscriptChunkDraft {
   readonly wordIds: readonly string[];
   readonly estimatedTranscriptTokens: number;
   readonly estimatedInputTokens: number;
+}
+
+export interface PlanAiClipTranscriptChunksOptions {
+  readonly maxChunkTranscriptTokens: number;
+  readonly estimatedSystemPromptTokens: number;
+  readonly estimatedSchemaAndPromptTokens: number;
+  readonly overlapSeconds: number;
+  readonly maxChunks: number;
+  readonly warnings: string[];
+  readonly estimateTranscriptTokens?: (transcript: TranscriptDocument) => number;
+  readonly warningLabel?: string;
 }
 
 export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClipPreflightResult {
@@ -262,20 +275,14 @@ export function createAiClipTranscriptSlice(
   };
 }
 
-function planAiClipTranscriptChunks(
+export function planAiClipTranscriptChunks(
   transcript: TranscriptDocument,
-  options: {
-    readonly maxChunkTranscriptTokens: number;
-    readonly estimatedSystemPromptTokens: number;
-    readonly estimatedSchemaAndPromptTokens: number;
-    readonly overlapSeconds: number;
-    readonly maxChunks: number;
-    readonly warnings: string[];
-  },
+  options: PlanAiClipTranscriptChunksOptions,
 ): readonly AiClipTranscriptChunkPlan[] {
+  const warningLabel = options.warningLabel ?? "AI clipping";
   const initialUnits = createTranscriptChunkUnits(transcript);
   if (initialUnits.length === 0) {
-    options.warnings.push("AI clipping could not chunk this transcript because it has no timed segments or words.");
+    options.warnings.push(`${warningLabel} could not chunk this transcript because it has no timed segments or words.`);
     return [];
   }
   const units = createBudgetedTranscriptChunkUnits(transcript, initialUnits, options);
@@ -289,7 +296,7 @@ function planAiClipTranscriptChunks(
   while (startIndex < units.length) {
     if (drafts.length >= options.maxChunks) {
       options.warnings.push(
-        `AI clipping chunking.maxChunks=${options.maxChunks} prevents full transcript coverage; refusing to send a truncated chunk plan.`,
+        `${warningLabel} chunking.maxChunks=${options.maxChunks} prevents full transcript coverage; refusing to send a truncated chunk plan.`,
       );
       return [];
     }
@@ -303,7 +310,7 @@ function planAiClipTranscriptChunks(
       if (candidateDraft.estimatedTranscriptTokens > options.maxChunkTranscriptTokens) {
         if (bestDraft === null) {
           options.warnings.push(
-            "AI clipping could not create a chunk within the estimated token budget, even after word-level splitting.",
+            `${warningLabel} could not create a chunk within the estimated token budget, even after word-level splitting.`,
           );
           return [];
         }
@@ -315,7 +322,7 @@ function planAiClipTranscriptChunks(
     }
 
     if (!bestDraft) {
-      options.warnings.push("AI clipping could not create a complete chunk plan within the estimated token budget.");
+      options.warnings.push(`${warningLabel} could not create a complete chunk plan within the estimated token budget.`);
       return [];
     }
 
@@ -348,7 +355,7 @@ function planAiClipTranscriptChunks(
   });
 
   if (chunks.some((chunk) => chunk.estimatedTranscriptTokens > options.maxChunkTranscriptTokens)) {
-    options.warnings.push("AI clipping produced an over-budget chunk plan; refusing to send it.");
+    options.warnings.push(`${warningLabel} produced an over-budget chunk plan; refusing to send it.`);
     return [];
   }
 
@@ -413,10 +420,10 @@ function createTranscriptChunkUnits(transcript: TranscriptDocument): readonly Tr
 function createChunkDraft(
   transcript: TranscriptDocument,
   units: readonly TranscriptChunkUnit[],
-  options: {
-    readonly estimatedSystemPromptTokens: number;
-    readonly estimatedSchemaAndPromptTokens: number;
-  },
+  options: Pick<
+    PlanAiClipTranscriptChunksOptions,
+    "estimatedSystemPromptTokens" | "estimatedSchemaAndPromptTokens" | "estimateTranscriptTokens"
+  >,
 ): TranscriptChunkDraft {
   const segmentIds = unique(units.flatMap((unit) => unit.segmentIds));
   const wordIds = unique(units.flatMap((unit) => unit.wordIds));
@@ -428,7 +435,8 @@ function createChunkDraft(
     start,
     end,
   });
-  const estimatedTranscriptTokens = estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(slice)));
+  const estimatedTranscriptTokens =
+    options.estimateTranscriptTokens?.(slice) ?? estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(slice)));
 
   return {
     start,
@@ -444,13 +452,17 @@ function createChunkDraft(
 function createBudgetedTranscriptChunkUnits(
   transcript: TranscriptDocument,
   units: readonly TranscriptChunkUnit[],
-  options: {
-    readonly maxChunkTranscriptTokens: number;
-    readonly estimatedSystemPromptTokens: number;
-    readonly estimatedSchemaAndPromptTokens: number;
-    readonly warnings: string[];
-  },
+  options: Pick<
+    PlanAiClipTranscriptChunksOptions,
+    | "maxChunkTranscriptTokens"
+    | "estimatedSystemPromptTokens"
+    | "estimatedSchemaAndPromptTokens"
+    | "estimateTranscriptTokens"
+    | "warningLabel"
+    | "warnings"
+  >,
 ): readonly TranscriptChunkUnit[] {
+  const warningLabel = options.warningLabel ?? "AI clipping";
   const budgetedUnits: TranscriptChunkUnit[] = [];
 
   for (const unit of units) {
@@ -461,17 +473,125 @@ function createBudgetedTranscriptChunkUnits(
     }
 
     const wordUnits = createWordLevelChunkUnits(transcript, unit);
-    if (wordUnits.length <= 1) {
-      options.warnings.push(
-        "AI clipping could not split an over-budget transcript unit into smaller word-level chunks.",
-      );
-      return [];
+    if (wordUnits.length > 1) {
+      budgetedUnits.push(...wordUnits);
+      continue;
     }
 
-    budgetedUnits.push(...wordUnits);
+    const textUnits = createBudgetedTextLevelChunkUnits(transcript, unit, options);
+    if (textUnits.length > 1) {
+      budgetedUnits.push(...textUnits);
+      continue;
+    }
+
+    options.warnings.push(
+      `${warningLabel} could not split an over-budget transcript unit into smaller word-level or text-level chunks.`,
+    );
+    return [];
   }
 
   return budgetedUnits.sort((first, second) => first.start - second.start || first.end - second.end);
+}
+
+function createBudgetedTextLevelChunkUnits(
+  transcript: TranscriptDocument,
+  unit: TranscriptChunkUnit,
+  options: Pick<
+    PlanAiClipTranscriptChunksOptions,
+    | "maxChunkTranscriptTokens"
+    | "estimatedSystemPromptTokens"
+    | "estimatedSchemaAndPromptTokens"
+    | "estimateTranscriptTokens"
+  >,
+): readonly TranscriptChunkUnit[] {
+  let targetTokens = Math.max(MIN_TEXT_UNIT_TARGET_TOKENS, Math.floor(options.maxChunkTranscriptTokens * TEXT_UNIT_INITIAL_TARGET_RATIO));
+
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const textUnits = createTextLevelChunkUnits(transcript, unit, targetTokens);
+    if (textUnits.length <= 1) {
+      return [];
+    }
+
+    const allWithinBudget = textUnits.every(
+      (textUnit) => createChunkDraft(transcript, [textUnit], options).estimatedTranscriptTokens <= options.maxChunkTranscriptTokens,
+    );
+    if (allWithinBudget) {
+      return textUnits;
+    }
+
+    const nextTargetTokens = Math.max(MIN_TEXT_UNIT_TARGET_TOKENS, Math.floor(targetTokens / 2));
+    if (nextTargetTokens === targetTokens) {
+      break;
+    }
+
+    targetTokens = nextTargetTokens;
+  }
+
+  return [];
+}
+
+function createTextLevelChunkUnits(
+  transcript: TranscriptDocument,
+  unit: TranscriptChunkUnit,
+  targetTokens: number,
+): readonly TranscriptChunkUnit[] {
+  if (unit.wordIds.length > 0 || unit.segmentIds.length !== 1) {
+    return [];
+  }
+
+  const segmentId = unit.segmentIds[0];
+  const segment = transcript.segments.find((item) => item.id === segmentId);
+  if (!segment) {
+    return [];
+  }
+
+  const tokens = splitTextTokens(segment.text);
+  if (tokens.length <= 1) {
+    return [];
+  }
+
+  const units: TranscriptChunkUnit[] = [];
+  let startTokenIndex = 0;
+  let currentTokens: string[] = [];
+
+  for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
+    const token = tokens[tokenIndex] ?? "";
+    const candidateTokens = [...currentTokens, token];
+    if (currentTokens.length > 0 && estimateAiClipTokens(candidateTokens.join(" ")) > targetTokens) {
+      units.push(createTextUnitForTokenRange(segment, tokens.length, startTokenIndex, tokenIndex));
+      startTokenIndex = tokenIndex;
+      currentTokens = [token];
+      continue;
+    }
+
+    currentTokens = candidateTokens;
+  }
+
+  if (currentTokens.length > 0) {
+    units.push(createTextUnitForTokenRange(segment, tokens.length, startTokenIndex, tokens.length));
+  }
+
+  return units.length > 1 ? units : [];
+}
+
+function createTextUnitForTokenRange(
+  segment: TranscriptSegment,
+  tokenCount: number,
+  startTokenIndex: number,
+  endTokenIndex: number,
+): TranscriptChunkUnit {
+  const duration = Math.max(0, segment.end - segment.start);
+  const startRatio = tokenCount > 0 ? startTokenIndex / tokenCount : 0;
+  const endRatio = tokenCount > 0 ? endTokenIndex / tokenCount : 1;
+  const start = roundTime(segment.start + duration * startRatio);
+  const end = endTokenIndex >= tokenCount ? roundTime(segment.end) : roundTime(segment.start + duration * endRatio);
+
+  return {
+    segmentIds: [segment.id],
+    wordIds: [],
+    start,
+    end: Math.max(end, start),
+  };
 }
 
 function createWordLevelChunkUnits(
@@ -561,17 +681,43 @@ function buildChunkSegmentText(
   allSegmentWords: readonly TranscriptWord[],
   chunk: Pick<AiClipTranscriptChunkPlan, "start" | "end">,
 ) {
+  const coversSegmentTime = chunk.start <= roundTime(segment.start) && chunk.end >= roundTime(segment.end);
   if (selectedWords.length === 0) {
+    if (allSegmentWords.length === 0 && !coversSegmentTime) {
+      return sliceSegmentTextByTime(segment, chunk.start, chunk.end) || segment.text;
+    }
+
     return segment.text;
   }
 
   const coversAllKnownWords = allSegmentWords.length > 0 && selectedWords.length === allSegmentWords.length;
-  const coversSegmentTime = chunk.start <= roundTime(segment.start) && chunk.end >= roundTime(segment.end);
   if (coversAllKnownWords && coversSegmentTime) {
     return segment.text;
   }
 
   return selectedWords.map((word) => word.text).join(" ").trim() || segment.text;
+}
+
+function sliceSegmentTextByTime(segment: TranscriptSegment, start: number, end: number) {
+  const tokens = splitTextTokens(segment.text);
+  if (tokens.length <= 1) {
+    return segment.text;
+  }
+
+  const duration = Math.max(0, segment.end - segment.start);
+  if (duration <= 0) {
+    return segment.text;
+  }
+
+  const startRatio = clamp((start - segment.start) / duration, 0, 1);
+  const endRatio = clamp((end - segment.start) / duration, 0, 1);
+  const startIndex = Math.min(tokens.length - 1, Math.max(0, Math.floor(startRatio * tokens.length)));
+  const endIndex = Math.min(tokens.length, Math.max(startIndex + 1, Math.ceil(endRatio * tokens.length)));
+  return tokens.slice(startIndex, endIndex).join(" ").trim();
+}
+
+function splitTextTokens(text: string) {
+  return text.trim().match(/\S+/g) ?? [];
 }
 
 function groupWordsBySegmentId(words: readonly TranscriptWord[]) {
@@ -625,4 +771,8 @@ function unique(values: readonly string[]) {
 
 function roundTime(value: number) {
   return Math.round(value * 1000) / 1000;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
 }
