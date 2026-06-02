@@ -13,6 +13,7 @@ import {
 import {
   TranscriptionError,
   type TranscriptDocument,
+  type TranscriptMetadataValue,
   type TranscriptSegment,
   type TranscriptSourceChunk,
   type TranscriptWarning,
@@ -170,6 +171,7 @@ async function transcribeWithOpenAIWhisper(
       chunkResults.push({
         chunk,
         response: parseOpenAIWhisperResponse(response),
+        rawResponse: toTranscriptMetadataValue(response, "OpenAI Whisper response"),
       });
       emit("uploading", openAIUploadProgress(uploadedBytes, totalBytes), openAIUploadCompleteMessage(index, chunks.length), {
         uploadedBytes,
@@ -188,9 +190,15 @@ async function transcribeWithOpenAIWhisper(
       sourceStart: chunk.sourceStart,
       sourceEnd: chunk.sourceEnd,
     } satisfies TranscriptSourceChunkDraft)) : undefined;
+    const rawProviderResponse = hasChunkMetadata ? undefined : readOnlyOpenAIWhisperChunkResult(chunkResults).rawResponse;
+    const rawProviderResponseChunks = hasChunkMetadata ? createOpenAIWhisperRawResponseChunks(chunkResults) : undefined;
 
     emit("normalizing", 0.9, "Normalizing OpenAI transcript.");
-    const document = buildOpenAIWhisperTranscriptDocument(request, parsedResponse, sourceChunks);
+    const document = buildOpenAIWhisperTranscriptDocument(request, parsedResponse, {
+      rawProviderResponse,
+      rawProviderResponseChunks,
+      sourceChunks,
+    });
 
     emit("completed", 1, "OpenAI transcription completed.");
     return document;
@@ -265,7 +273,7 @@ async function transcribeWithAssemblyAI(
     const completedJob = await pollAssemblyAITranscript(request, options, emit, providerJobId);
 
     emit("normalizing", 0.95, "Normalizing AssemblyAI transcript.", { providerJobId });
-    const document = buildAssemblyAITranscriptDocument(request, completedJob);
+    const document = buildAssemblyAITranscriptDocument(request, completedJob.response, completedJob.rawResponse);
 
     emit("completed", 1, "AssemblyAI transcription completed.", { providerJobId });
     return document;
@@ -512,6 +520,17 @@ function mergeOpenAIWhisperChunkResults(results: readonly OpenAIWhisperChunkResu
   };
 }
 
+function createOpenAIWhisperRawResponseChunks(results: readonly OpenAIWhisperChunkResult[]): readonly TranscriptMetadataValue[] {
+  return results.map((result, index) => ({
+    index,
+    sourceStart: result.chunk.sourceStart,
+    sourceEnd: result.chunk.sourceEnd,
+    transcriptStart: result.chunk.transcriptStart,
+    transcriptEnd: result.chunk.transcriptEnd,
+    response: result.rawResponse,
+  }));
+}
+
 function readOnlyOpenAIWhisperChunkResult(results: readonly OpenAIWhisperChunkResult[]): OpenAIWhisperChunkResult {
   const result = results[0];
   if (result === undefined) {
@@ -586,7 +605,7 @@ async function pollAssemblyAITranscript(
   options: TranscriptionProviderOptions,
   emit: ProgressEmitter,
   providerJobId: string,
-): Promise<ParsedAssemblyAITranscript> {
+): Promise<AssemblyAITranscriptPollResult> {
   let pollCount = 0;
 
   while (true) {
@@ -609,7 +628,10 @@ async function pollAssemblyAITranscript(
     const progress = Math.min(0.9, 0.45 + pollCount * 0.03);
 
     if (parsedResponse.status === "completed") {
-      return parseAssemblyAITranscriptResponse(response, { allowIncomplete: false });
+      return {
+        response: parseAssemblyAITranscriptResponse(response, { allowIncomplete: false }),
+        rawResponse: toTranscriptMetadataValue(response, "AssemblyAI transcript response"),
+      };
     }
 
     if (parsedResponse.status === "error") {
@@ -638,7 +660,7 @@ async function pollAssemblyAITranscript(
 function buildOpenAIWhisperTranscriptDocument(
   request: TranscriptionRequest,
   response: ParsedOpenAIWhisperResponse,
-  sourceChunks?: readonly TranscriptSourceChunkDraft[],
+  options: TranscriptDocumentProviderPayloadOptions = {},
 ): TranscriptDocument {
   const text = response.text || joinText(response.segments.map((segment) => segment.text)) || joinText(response.words.map((word) => word.text));
   const wordDrafts = response.words.map((word) => {
@@ -670,13 +692,16 @@ function buildOpenAIWhisperTranscriptDocument(
     providerDuration: response.duration,
     segmentDrafts,
     wordDrafts,
-    sourceChunks,
+    sourceChunks: options.sourceChunks,
+    rawProviderResponse: options.rawProviderResponse,
+    rawProviderResponseChunks: options.rawProviderResponseChunks,
   });
 }
 
 function buildAssemblyAITranscriptDocument(
   request: TranscriptionRequest,
   response: ParsedAssemblyAITranscript,
+  rawProviderResponse: TranscriptMetadataValue | undefined,
 ): TranscriptDocument {
   const segmentDrafts = response.utterances.map((utterance) => ({
     start: millisecondsToTranscriptSeconds(utterance.start),
@@ -721,6 +746,7 @@ function buildAssemblyAITranscriptDocument(
     providerDuration: response.audioDuration,
     segmentDrafts,
     wordDrafts: topLevelWordDrafts.length > 0 ? topLevelWordDrafts : utteranceWordDrafts,
+    rawProviderResponse,
   });
 }
 
@@ -807,6 +833,10 @@ function buildTranscriptDocument(input: TranscriptDocumentBuildInput): Transcrip
     speakers,
     warnings: input.warnings ?? [],
     sourceChunks,
+    metadata: {
+      ...(input.rawProviderResponse === undefined ? {} : { rawProviderResponse: input.rawProviderResponse }),
+      ...(input.rawProviderResponseChunks === undefined ? {} : { rawProviderResponseChunks: input.rawProviderResponseChunks }),
+    },
   });
 }
 
@@ -1528,6 +1558,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function toTranscriptMetadataValue(value: unknown, label: string): TranscriptMetadataValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TranscriptionError("normalization-failed", `${label} contains a non-finite number.`);
+    }
+
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((entry) => toTranscriptMetadataValue(entry, label));
+  }
+
+  if (isRecord(value)) {
+    const entries = Object.entries(value)
+      .filter(([, entry]) => entry !== undefined)
+      .map(([key, entry]) => [key, toTranscriptMetadataValue(entry, label)] as const);
+
+    return Object.fromEntries(entries);
+  }
+
+  throw new TranscriptionError("normalization-failed", `${label} contains a non-JSON value.`);
+}
+
 function readOptionalArray(record: Record<string, unknown>, key: string): readonly unknown[] {
   const value = record[key];
   if (value === undefined || value === null) {
@@ -1656,7 +1714,15 @@ interface TranscriptDocumentBuildInput {
   readonly segmentDrafts: readonly TranscriptSegmentDraft[];
   readonly wordDrafts: readonly TranscriptWordDraft[];
   readonly sourceChunks?: readonly TranscriptSourceChunkDraft[];
+  readonly rawProviderResponse?: TranscriptMetadataValue;
+  readonly rawProviderResponseChunks?: readonly TranscriptMetadataValue[];
   readonly warnings?: readonly TranscriptWarning[];
+}
+
+interface TranscriptDocumentProviderPayloadOptions {
+  readonly sourceChunks?: readonly TranscriptSourceChunkDraft[];
+  readonly rawProviderResponse?: TranscriptMetadataValue;
+  readonly rawProviderResponseChunks?: readonly TranscriptMetadataValue[];
 }
 
 interface TranscriptSourceChunkDraft {
@@ -1677,6 +1743,7 @@ interface ResolvedOpenAIUploadChunk {
 interface OpenAIWhisperChunkResult {
   readonly chunk: ResolvedOpenAIUploadChunk;
   readonly response: ParsedOpenAIWhisperResponse;
+  readonly rawResponse: TranscriptMetadataValue;
 }
 
 interface TranscriptSegmentDraft {
@@ -1731,6 +1798,11 @@ interface ParsedAssemblyAITranscript {
   readonly speechModel?: string;
   readonly words: readonly ParsedAssemblyAIWord[];
   readonly utterances: readonly ParsedAssemblyAIUtterance[];
+}
+
+interface AssemblyAITranscriptPollResult {
+  readonly response: ParsedAssemblyAITranscript;
+  readonly rawResponse: TranscriptMetadataValue;
 }
 
 interface ParsedAssemblyAIUtterance {

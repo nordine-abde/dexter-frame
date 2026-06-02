@@ -120,6 +120,7 @@ import {
   saveTranscriptToCache,
   transcriptionProviderIds,
   type TranscriptDocument,
+  type TranscriptMetadataValue,
   type TranscriptionProgress,
   type TranscriptionProviderCapabilities,
   type TranscriptionProviderId,
@@ -172,7 +173,7 @@ const isGuidedFastMode = computed(() => isGuidedFastAiClipMaker.value || isGuide
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
 type ExportQuality = 'draft' | 'good' | 'high';
-type CaptionDownloadFormat = 'vtt' | 'srt';
+type CaptionDownloadFormat = 'vtt' | 'srt' | 'json';
 
 interface WorkspaceLayoutRow {
   readonly key: string;
@@ -3745,6 +3746,18 @@ function downloadTranscriptCaptions(format: CaptionDownloadFormat) {
     return;
   }
 
+  if (format === 'json') {
+    const body = transcriptRawProviderJsonString(transcript);
+    if (body === null) {
+      projectStatus.value = 'Provider JSON unavailable for this transcript';
+      return;
+    }
+
+    downloadTextFile(`${safeFileStem(transcript.sourceAssetName)}.json`, 'application/json;charset=utf-8', body);
+    projectStatus.value = 'Provider JSON downloaded';
+    return;
+  }
+
   const track = selectedCaptionTrack.value;
   const body =
     format === 'vtt'
@@ -3758,6 +3771,34 @@ function downloadTranscriptCaptions(format: CaptionDownloadFormat) {
   const stem = safeFileStem(track?.name ?? transcript.sourceAssetName);
   downloadTextFile(`${stem}.${format}`, mimeType, body);
   projectStatus.value = `${format.toUpperCase()} captions downloaded`;
+}
+
+function transcriptRawProviderJsonString(transcript: TranscriptDocument): string | null {
+  const payload = transcriptRawProviderJsonPayload(transcript);
+  return payload === undefined ? null : JSON.stringify(payload, null, 2);
+}
+
+function transcriptRawProviderJsonPayload(transcript: TranscriptDocument): TranscriptMetadataValue | undefined {
+  const metadata = transcript.metadata;
+  if (!metadata) {
+    return undefined;
+  }
+
+  if (metadata.rawProviderResponse !== undefined) {
+    return metadata.rawProviderResponse;
+  }
+
+  if (Array.isArray(metadata.rawProviderResponseChunks) && metadata.rawProviderResponseChunks.length > 0) {
+    return {
+      providerId: transcript.providerId,
+      modelId: transcript.modelId,
+      sourceAssetName: transcript.sourceAssetName,
+      sourceDuration: transcript.sourceDuration,
+      chunks: metadata.rawProviderResponseChunks,
+    };
+  }
+
+  return undefined;
 }
 
 function downloadTextFile(downloadName: string, mimeType: string, body: string) {

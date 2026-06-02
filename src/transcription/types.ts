@@ -43,6 +43,8 @@ export interface TranscriptDocumentMetadata {
   readonly originalSourceAssetId?: string;
   readonly originalSourceAssetName?: string;
   readonly originalSourceDuration?: number;
+  readonly rawProviderResponse?: TranscriptMetadataValue;
+  readonly rawProviderResponseChunks?: readonly TranscriptMetadataValue[];
   readonly sourceFileSize?: number;
   readonly sourceFileType?: string;
   readonly transcriptionProviderId?: TranscriptDocumentProviderId;

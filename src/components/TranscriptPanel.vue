@@ -13,7 +13,7 @@ import type { TranscriptSegment, TranscriptWord } from '../transcription';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
 
-type CaptionDownloadFormat = 'vtt' | 'srt';
+type CaptionDownloadFormat = 'vtt' | 'srt' | 'json';
 
 interface TranscriptSelectionDraft {
   readonly transcriptId: string;
@@ -79,6 +79,13 @@ const highlightLatestWord = ref<TranscriptWord | null>(null);
 const aiEditExpanded = ref(false);
 
 const completedTranscript = computed(() => (props.transcript?.status === 'completed' ? props.transcript : null));
+const canDownloadProviderJson = computed(() => {
+  const metadata = completedTranscript.value?.metadata;
+  return Boolean(
+    metadata?.rawProviderResponse !== undefined ||
+      (Array.isArray(metadata?.rawProviderResponseChunks) && metadata.rawProviderResponseChunks.length > 0),
+  );
+});
 const visibleSegments = computed(() => {
   const transcript = completedTranscript.value;
   if (!transcript) {
@@ -534,6 +541,16 @@ onBeforeUnmount(() => {
               <button class="secondary-action compact" type="button" title="Download SRT captions" @click="emit('downloadCaptions', 'srt')">
                 <Download :size="13" />
                 <span>SRT</span>
+              </button>
+              <button
+                class="secondary-action compact"
+                type="button"
+                :disabled="!canDownloadProviderJson"
+                :title="canDownloadProviderJson ? 'Download provider JSON' : 'Provider JSON unavailable'"
+                @click="emit('downloadCaptions', 'json')"
+              >
+                <Download :size="13" />
+                <span>JSON</span>
               </button>
             </div>
           </div>
