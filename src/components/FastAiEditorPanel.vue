@@ -25,6 +25,7 @@ const props = withDefaults(
     aiEditPrompt: string;
     aiEditTemperature: number;
     aiEditMaxCompletionTokens: number;
+    aiEditContextWindowTokens: number | null;
     aiEditJsonMode: boolean;
     aiEditProposal: AiEditValidatedProposal | null;
     isAiEditing: boolean;
@@ -44,6 +45,7 @@ const emit = defineEmits<{
   'update:aiEditPrompt': [prompt: string];
   'update:aiEditTemperature': [temperature: number];
   'update:aiEditMaxCompletionTokens': [maxCompletionTokens: number];
+  'update:aiEditContextWindowTokens': [contextWindowTokens: number | null];
   'update:aiEditJsonMode': [enabled: boolean];
   startAiEdit: [];
   cancelAiEdit: [];
@@ -103,6 +105,20 @@ function updateAiEditMaxCompletionTokens(value: string) {
   }
 
   emit('update:aiEditMaxCompletionTokens', Math.round(parsed));
+}
+
+function updateAiEditContextWindowTokens(value: string) {
+  if (!value.trim()) {
+    emit('update:aiEditContextWindowTokens', null);
+    return;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return;
+  }
+
+  emit('update:aiEditContextWindowTokens', Math.round(parsed));
 }
 
 function selectionLabel(range: TranscriptSelectionRange) {
@@ -248,6 +264,19 @@ function rangeConfidenceLabel(range: AiEditResolvedRange) {
               :value="aiEditMaxCompletionTokens"
               :disabled="isAiEditing"
               @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label class="export-field compact">
+            <span>Context window</span>
+            <input
+              class="text-control"
+              type="number"
+              min="1"
+              step="1000"
+              :value="aiEditContextWindowTokens ?? ''"
+              :disabled="isAiEditing"
+              @input="updateAiEditContextWindowTokens(($event.target as HTMLInputElement).value)"
             />
           </label>
         </div>

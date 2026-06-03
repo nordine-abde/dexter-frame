@@ -14,6 +14,7 @@ export interface ChatCompletionsProviderPreset {
   readonly baseUrl: string;
   readonly defaultModel: string;
   readonly tokenParameterMode: ChatCompletionsTokenParameterMode;
+  readonly defaultContextWindowTokens?: number;
   readonly notes?: string;
 }
 
@@ -58,6 +59,7 @@ export const CHAT_COMPLETIONS_PROVIDER_PRESETS = [
     baseUrl: "https://api.deepseek.com",
     defaultModel: "deepseek-v4-flash",
     tokenParameterMode: "max_tokens",
+    defaultContextWindowTokens: 1_000_000,
     notes: "OpenAI-compatible endpoint. Thinking/reasoning options are not exposed by Dexter Frame yet.",
   },
   {
@@ -66,6 +68,7 @@ export const CHAT_COMPLETIONS_PROVIDER_PRESETS = [
     baseUrl: "https://opencode.ai/zen/go/v1",
     defaultModel: "deepseek-v4-flash",
     tokenParameterMode: "max_tokens",
+    defaultContextWindowTokens: 1_000_000,
     notes: "Requires an OpenCode Go API key. Browser CORS compatibility should be validated before enabling by default.",
   },
 ] as const satisfies readonly ChatCompletionsProviderPreset[];

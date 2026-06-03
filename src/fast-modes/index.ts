@@ -80,6 +80,7 @@ export interface FastModeRunRecord {
   readonly baseUrl?: string;
   readonly temperature?: number;
   readonly maxCompletionTokens?: number;
+  readonly contextWindowTokens?: number;
   readonly jsonMode?: boolean;
   readonly output?: FastModeOutputMetadata;
   readonly candidates: readonly FastModeCandidateRecord[];
@@ -107,6 +108,7 @@ export interface CreateFastModeRunRecordInput {
   readonly baseUrl?: string;
   readonly temperature?: number;
   readonly maxCompletionTokens?: number;
+  readonly contextWindowTokens?: number;
   readonly jsonMode?: boolean;
   readonly output?: FastModeOutputRequest;
   readonly candidates?: readonly FastModeCandidateRecord[];
@@ -180,6 +182,7 @@ export function createFastModeRunRecord(input: CreateFastModeRunRecordInput): Fa
     baseUrl: input.baseUrl,
     temperature: input.temperature,
     maxCompletionTokens: input.maxCompletionTokens,
+    contextWindowTokens: input.contextWindowTokens,
     jsonMode: input.jsonMode,
     output: input.output === undefined ? undefined : resolveFastModeOutputMetadata(input.output),
     candidates: input.candidates ?? [],
@@ -534,6 +537,7 @@ function normalizeFastModeRunRecord(value: unknown): FastModeRunRecord | null {
     baseUrl: readOptionalString(value.baseUrl),
     temperature: readOptionalFiniteNumber(value.temperature),
     maxCompletionTokens: readOptionalPositiveInteger(value.maxCompletionTokens),
+    contextWindowTokens: readOptionalPositiveInteger(value.contextWindowTokens),
     jsonMode: typeof value.jsonMode === "boolean" ? value.jsonMode : undefined,
     output: output ?? undefined,
     candidates,

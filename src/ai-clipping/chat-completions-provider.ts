@@ -58,7 +58,7 @@ export async function createChatCompletionsAiClipProposal(
     throw new AiClippingError("missing_prompt", "Write a clipping prompt before running AI clipping.");
   }
 
-  const preflight = preflightAiClipProposal(request);
+  const preflight = options.preflight ?? preflightAiClipProposal(request);
   if (preflight.requiresChunking) {
     if (!preflight.chunkingEnabled) {
       throw new AiClippingError(

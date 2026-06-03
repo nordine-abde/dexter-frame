@@ -41,6 +41,7 @@ import {
   preflightAiClipProposal,
   type AiClipChunkingOptions,
   type AiClipCompletionSettings,
+  type AiClipPreflightRequest,
   type AiClipPreflightResult,
   type AiClipResolvedCandidate,
   type AiClipValidatedProposal,
@@ -157,12 +158,16 @@ const OPENAI_WHISPER_WAV_CHUNK_OVERLAP_SECONDS = 1;
 const AI_EDIT_DEFAULT_TEMPERATURE = 0.2;
 const AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 const AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
+const AI_EDIT_CONTEXT_WINDOW_TOKENS_LIMIT = 2_000_000;
 const AI_EDIT_METADATA_VERSION = 1;
 const AI_EDIT_METADATA_PROPOSALS_KEY = 'aiEditProposals';
 const AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiEditProposalId';
 const AI_CLIP_METADATA_VERSION = 1;
 const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
+const FULL_MEDIA_HASH_MAX_BYTES = 250 * 1024 * 1024;
+const MEDIA_FINGERPRINT_SAMPLE_BYTES = 1024 * 1024;
+const MEDIA_FINGERPRINT_SAMPLE_COUNT = 5;
 
 const route = useRoute();
 const router = useRouter();
@@ -253,6 +258,7 @@ interface SavedAiClipProposalRecord {
   readonly baseUrl: string;
   readonly temperature: number;
   readonly maxCompletionTokens: number;
+  readonly contextWindowTokens?: number;
   readonly jsonMode: boolean;
   readonly createdAt: string;
   readonly proposal: AiClipValidatedProposal;
@@ -270,6 +276,7 @@ interface SavedAiEditProposalRecord {
   readonly baseUrl: string;
   readonly temperature: number;
   readonly maxCompletionTokens: number;
+  readonly contextWindowTokens?: number;
   readonly jsonMode: boolean;
   readonly createdAt: string;
   readonly proposal: AiEditValidatedProposal;
@@ -288,12 +295,25 @@ type TranscriptReuseChoice = TranscriptDocument | 'transcribe' | null;
 type TranscriptReusePromptMode = 'import' | 'transcription';
 type AiClipChunkingDecision = 'cancel' | 'without-dedup' | 'with-dedup';
 type AiClipChunkingConfirmationFlow = 'ai-clip' | 'fast-ai-clip-maker';
-type AiClipChunkingResolution = AiClipChunkingOptions | AiClipChunkingBlockedResolution | null;
+type AiClipChunkingResolution = AiClipChunkingAcceptedResolution | AiClipChunkingBlockedResolution | null;
+
+interface AiClipChunkingAcceptedResolution {
+  readonly chunking: AiClipChunkingOptions;
+  readonly preflight: AiClipPreflightResult;
+}
 
 interface AiClipChunkingConfirmationState {
   readonly flow: AiClipChunkingConfirmationFlow;
   readonly preflight: AiClipPreflightResult;
   readonly dedupPreflight: AiClipPreflightResult | null;
+}
+
+interface AiClipPreflightWorkerResponseMessage {
+  readonly id: number;
+  readonly result?: AiClipPreflightResult;
+  readonly error?: {
+    readonly message: string;
+  };
 }
 
 interface AiClipChunkingBlockedResolution {
@@ -463,6 +483,7 @@ const aiEditApiKey = ref('');
 const aiEditPrompt = ref('Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.');
 const aiEditTemperature = ref(AI_EDIT_DEFAULT_TEMPERATURE);
 const aiEditMaxCompletionTokens = ref(AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS);
+const aiEditContextWindowTokens = ref<number | null>(initialAiEditProviderPreset.defaultContextWindowTokens ?? null);
 const aiEditJsonMode = ref(true);
 const aiEditProposal = ref<AiEditValidatedProposal | null>(null);
 const aiEditProposalRecordId = ref<string | null>(null);
@@ -1404,11 +1425,22 @@ function ensureGuidedFastAiClipMakerReviewPreview() {
 async function importFiles(fileList: FileList | File[]) {
   const files = Array.from(fileList);
   for (const file of files) {
-    const kind = file.type.startsWith('audio') ? 'audio' : file.type.startsWith('image') ? 'image' : 'video';
-    const url = URL.createObjectURL(file);
-    objectUrls.add(url);
+    try {
+      await importFile(file);
+    } catch (error) {
+      projectStatus.value = `Could not import ${file.name}: ${mediaImportErrorMessage(error)}`;
+    }
+  }
+}
 
-    const [metadata, mediaHash] = await Promise.all([readMediaMetadata(url, kind), computeBlobSha256(file)]);
+async function importFile(file: File) {
+  const kind = file.type.startsWith('audio') ? 'audio' : file.type.startsWith('image') ? 'image' : 'video';
+  const url = URL.createObjectURL(file);
+  objectUrls.add(url);
+
+  projectStatus.value = `Importing ${file.name}`;
+  try {
+    const [metadata, mediaHash] = await Promise.all([readMediaMetadata(url, kind), computeMediaHash(file)]);
     const asset = engine.addMediaAsset({
       kind,
       name: file.name,
@@ -1437,6 +1469,10 @@ async function importFiles(fileList: FileList | File[]) {
       }
       await promptForReusableTranscriptAfterMediaImport(viewAsset, file, mediaHash);
     }
+  } catch (error) {
+    objectUrls.delete(url);
+    URL.revokeObjectURL(url);
+    throw error;
   }
 }
 
@@ -2155,6 +2191,7 @@ function updateAiEditProvider(providerId: ChatCompletionsProviderId | string) {
   aiEditProviderId.value = preset.id;
   aiEditBaseUrl.value = preset.baseUrl;
   aiEditModel.value = preset.defaultModel;
+  aiEditContextWindowTokens.value = preset.defaultContextWindowTokens ?? null;
   aiEditError.value = null;
   aiClipError.value = null;
   fastAiClipMakerError.value = null;
@@ -2431,7 +2468,7 @@ async function ensureMediaHashForAsset(asset: EditorAsset, file: File | Blob): P
   }
 
   projectStatus.value = 'Fingerprinting media';
-  const mediaHash = await computeBlobSha256(file);
+  const mediaHash = await computeMediaHash(file);
   const sourceAsset = project.value.mediaAssets[asset.id];
   if (!sourceAsset) {
     return mediaHash;
@@ -2742,7 +2779,10 @@ async function startAiEditProposal() {
           jsonMode: aiEditJsonMode.value,
           tokenParameterMode: selectedAiEditProvider.value.tokenParameterMode,
         },
-        chunking: { enabled: true },
+        chunking: {
+          enabled: true,
+          contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
+        },
       },
       {
         signal: controller.signal,
@@ -2913,8 +2953,12 @@ async function resolveAiClipChunkingOptions(input: {
   readonly userPrompt: string;
   readonly settings: AiClipCompletionSettings;
 }): Promise<AiClipChunkingResolution> {
-  const defaultChunking: AiClipChunkingOptions = { enabled: true, dedup: false };
-  const preflight = preflightAiClipProposal({
+  const defaultChunking: AiClipChunkingOptions = {
+    enabled: true,
+    dedup: false,
+    contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
+  };
+  const preflight = await preflightAiClipProposalOffMainThread({
     transcript: input.transcript,
     userPrompt: input.userPrompt,
     settings: input.settings,
@@ -2922,7 +2966,10 @@ async function resolveAiClipChunkingOptions(input: {
   });
 
   if (!preflight.requiresChunking) {
-    return defaultChunking;
+    return {
+      chunking: defaultChunking,
+      preflight,
+    };
   }
 
   if (preflight.chunks.length === 0) {
@@ -2933,14 +2980,7 @@ async function resolveAiClipChunkingOptions(input: {
     };
   }
 
-  const dedupPreflight = preflight.canDedup
-    ? preflightAiClipProposal({
-        transcript: input.transcript,
-        userPrompt: input.userPrompt,
-        settings: input.settings,
-        chunking: { enabled: true, dedup: true },
-      })
-    : null;
+  const dedupPreflight = preflight.canDedup ? withAiClipDedupPreflight(preflight) : null;
   const decision = await requestAiClipChunkingConfirmation({
     flow: input.flow,
     preflight,
@@ -2952,9 +2992,79 @@ async function resolveAiClipChunkingOptions(input: {
   }
 
   return {
-    enabled: true,
-    dedup: decision === 'with-dedup' && preflight.canDedup,
+    chunking: {
+      enabled: true,
+      dedup: decision === 'with-dedup' && preflight.canDedup,
+      contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
+    },
+    preflight: decision === 'with-dedup' && dedupPreflight ? dedupPreflight : preflight,
   };
+}
+
+function withAiClipDedupPreflight(preflight: AiClipPreflightResult): AiClipPreflightResult {
+  return {
+    ...preflight,
+    dedupRequested: true,
+    estimatedDedupCalls: preflight.canDedup ? 1 : 0,
+    estimatedTotalCalls: preflight.estimatedGenerationCalls + (preflight.canDedup ? 1 : 0),
+  };
+}
+
+function preflightAiClipProposalOffMainThread(request: AiClipPreflightRequest): Promise<AiClipPreflightResult> {
+  if (typeof Worker === 'undefined') {
+    return Promise.resolve(preflightAiClipProposal(request));
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let worker: Worker;
+    const requestId = Date.now() + Math.floor(Math.random() * 1_000_000);
+
+    const settle = (callback: () => void) => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      worker.terminate();
+      callback();
+    };
+
+    try {
+      worker = new Worker(new URL('../ai-clipping/preflight-worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      resolve(preflightAiClipProposal(request));
+      return;
+    }
+
+    worker.onmessage = (event: MessageEvent<AiClipPreflightWorkerResponseMessage>) => {
+      const message = event.data;
+      if (message.id !== requestId) {
+        return;
+      }
+
+      settle(() => {
+        if (message.result) {
+          resolve(message.result);
+          return;
+        }
+
+        reject(new Error(message.error?.message || 'AI clipping preflight failed.'));
+      });
+    };
+
+    worker.onerror = () => {
+      settle(() => {
+        try {
+          resolve(preflightAiClipProposal(request));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    };
+
+    worker.postMessage({ id: requestId, request });
+  });
 }
 
 function isBlockedAiClipChunkingResolution(
@@ -3003,17 +3113,17 @@ async function startAiClipProposal() {
   }
 
   aiClipError.value = null;
-  const chunking = await resolveAiClipChunkingOptions({
+  const chunkingResolution = await resolveAiClipChunkingOptions({
     flow: 'ai-clip',
     transcript,
     userPrompt: prompt,
     settings,
   });
-  if (!chunking) {
+  if (!chunkingResolution) {
     return;
   }
-  if (isBlockedAiClipChunkingResolution(chunking)) {
-    aiClipError.value = chunking.error;
+  if (isBlockedAiClipChunkingResolution(chunkingResolution)) {
+    aiClipError.value = chunkingResolution.error;
     return;
   }
 
@@ -3029,10 +3139,11 @@ async function startAiClipProposal() {
         transcript,
         userPrompt: prompt,
         settings,
-        chunking,
+        chunking: chunkingResolution.chunking,
       },
       {
         signal: controller.signal,
+        preflight: chunkingResolution.preflight,
       },
     );
     await persistAiClipProposal(proposal);
@@ -3100,18 +3211,18 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
     }
 
     fastAiClipMakerPhase.value = 'Checking transcript length';
-    const chunking = await resolveAiClipChunkingOptions({
+    const chunkingResolution = await resolveAiClipChunkingOptions({
       flow: 'fast-ai-clip-maker',
       transcript,
       userPrompt: prompt,
       settings,
     });
-    if (!chunking) {
+    if (!chunkingResolution) {
       fastAiClipMakerPhase.value = 'Ready';
       return;
     }
-    if (isBlockedAiClipChunkingResolution(chunking)) {
-      fastAiClipMakerError.value = chunking.error;
+    if (isBlockedAiClipChunkingResolution(chunkingResolution)) {
+      fastAiClipMakerError.value = chunkingResolution.error;
       fastAiClipMakerPhase.value = 'Stopped';
       return;
     }
@@ -3123,10 +3234,11 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
         transcript,
         userPrompt: prompt,
         settings,
-        chunking,
+        chunking: chunkingResolution.chunking,
       },
       {
         signal: controller.signal,
+        preflight: chunkingResolution.preflight,
       },
     );
     throwIfAborted(controller.signal);
@@ -3914,6 +4026,7 @@ function createFastAiClipMakerRunRecordFromProposal(input: {
     baseUrl: aiEditBaseUrl.value.trim(),
     temperature: normalizedAiEditTemperature.value,
     maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
     jsonMode: aiEditJsonMode.value,
     output,
     candidates,
@@ -4114,6 +4227,7 @@ async function persistAiClipProposal(proposal: AiClipValidatedProposal) {
     baseUrl: aiEditBaseUrl.value.trim(),
     temperature: normalizedAiEditTemperature.value,
     maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
     jsonMode: aiEditJsonMode.value,
     createdAt,
     proposal,
@@ -4144,6 +4258,7 @@ async function persistAiEditProposal(proposal: AiEditValidatedProposal) {
     baseUrl: aiEditBaseUrl.value.trim(),
     temperature: normalizedAiEditTemperature.value,
     maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+    contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
     jsonMode: aiEditJsonMode.value,
     createdAt,
     proposal,
@@ -4322,6 +4437,14 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Export failed.';
 }
 
+function mediaImportErrorMessage(error: unknown) {
+  if (error instanceof DOMException && error.name === 'NotReadableError') {
+    return 'the browser could not read the selected file. Keep the file available in its original location and retry.';
+  }
+
+  return error instanceof Error ? error.message : 'Import failed.';
+}
+
 function transcriptionErrorMessage(error: unknown) {
   if (error instanceof TranscriptionError) {
     return error.message;
@@ -4360,6 +4483,7 @@ function aiClippingErrorMessage(error: unknown) {
 
 const normalizedAiEditTemperature = computed(() => normalizeAiEditTemperature(aiEditTemperature.value));
 const normalizedAiEditMaxCompletionTokens = computed(() => normalizeAiEditMaxCompletionTokens(aiEditMaxCompletionTokens.value));
+const normalizedAiEditContextWindowTokens = computed(() => normalizeAiEditContextWindowTokens(aiEditContextWindowTokens.value));
 
 function normalizeAiEditTemperature(value: number) {
   if (!Number.isFinite(value)) {
@@ -4375,6 +4499,18 @@ function normalizeAiEditMaxCompletionTokens(value: number) {
   }
 
   return Math.min(AI_EDIT_MAX_COMPLETION_TOKENS_LIMIT, Math.max(1, Math.round(value)));
+}
+
+function normalizeAiEditContextWindowTokens(value: number | null) {
+  if (value === null) {
+    return null;
+  }
+
+  if (!Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+
+  return Math.min(AI_EDIT_CONTEXT_WINDOW_TOKENS_LIMIT, Math.max(1, Math.round(value)));
 }
 
 function appendStartForTrack(trackId: string) {
@@ -4780,8 +4916,66 @@ async function readMediaMetadata(url: string, kind: EditorAsset['kind']) {
   });
 }
 
-async function computeBlobSha256(blob: Blob) {
-  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+async function computeMediaHash(blob: Blob) {
+  if (blob.size <= FULL_MEDIA_HASH_MAX_BYTES) {
+    return computeArrayBufferSha256(await blob.arrayBuffer());
+  }
+
+  return computeSampledMediaFingerprint(blob);
+}
+
+async function computeSampledMediaFingerprint(blob: Blob) {
+  const sampleRanges = mediaFingerprintSampleRanges(blob.size);
+  const sampleBuffers = await Promise.all(sampleRanges.map((range) => blob.slice(range.start, range.end).arrayBuffer()));
+  const header = new TextEncoder().encode(
+    [
+      'dexter-frame-media-fingerprint-v1',
+      `size=${blob.size}`,
+      `type=${blob.type || 'application/octet-stream'}`,
+      `samples=${sampleRanges.map((range) => `${range.start}-${range.end}`).join(',')}`,
+    ].join('\n'),
+  );
+  const digestInput = concatenateUint8Arrays([
+    header,
+    ...sampleBuffers.map((buffer) => new Uint8Array(buffer)),
+  ]);
+  const digest = await computeArrayBufferSha256(digestInput.buffer);
+
+  return `sampled-sha256-v1:${blob.size}:${digest}`;
+}
+
+function mediaFingerprintSampleRanges(size: number) {
+  const sampleBytes = Math.min(MEDIA_FINGERPRINT_SAMPLE_BYTES, size);
+  const maxStart = Math.max(0, size - sampleBytes);
+  const rangeStarts = new Set<number>();
+  const sampleCount: number = MEDIA_FINGERPRINT_SAMPLE_COUNT;
+  for (let index = 0; index < sampleCount; index += 1) {
+    const fraction = sampleCount <= 1 ? 0 : index / (sampleCount - 1);
+    rangeStarts.add(Math.round(maxStart * fraction));
+  }
+
+  return Array.from(rangeStarts)
+    .sort((left, right) => left - right)
+    .map((start) => ({
+      start,
+      end: Math.min(size, start + sampleBytes),
+    }));
+}
+
+function concatenateUint8Arrays(parts: readonly Uint8Array[]) {
+  const totalLength = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const combined = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const part of parts) {
+    combined.set(part, offset);
+    offset += part.byteLength;
+  }
+
+  return combined;
+}
+
+async function computeArrayBufferSha256(buffer: ArrayBuffer) {
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
@@ -5209,6 +5403,7 @@ onBeforeUnmount(() => {
             :ai-clip-prompt="aiClipPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-clip-proposal="activeFastAiClipMakerProposal"
             :candidate-statuses="fastAiClipMakerCandidateStatuses"
@@ -5237,6 +5432,7 @@ onBeforeUnmount(() => {
             @update:ai-clip-prompt="aiClipPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
             @update:ai-edit-json-mode="aiEditJsonMode = $event"
             @update:export-settings="updateAiClipExportSettings"
             @request-transcription="goToGuidedFastAiClipMakerStep('transcription')"
@@ -5287,6 +5483,7 @@ onBeforeUnmount(() => {
             :ai-clip-prompt="aiClipPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-clip-proposal="activeFastAiClipMakerProposal"
             :candidate-statuses="fastAiClipMakerCandidateStatuses"
@@ -5315,6 +5512,7 @@ onBeforeUnmount(() => {
             @update:ai-clip-prompt="aiClipPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
             @update:ai-edit-json-mode="aiEditJsonMode = $event"
             @update:export-settings="updateAiClipExportSettings"
             @request-transcription="goToGuidedFastAiClipMakerStep('transcription')"
@@ -5351,6 +5549,7 @@ onBeforeUnmount(() => {
             :ai-edit-prompt="aiEditPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-edit-proposal="aiEditProposal"
             :is-ai-editing="isAiEditing"
@@ -5363,6 +5562,7 @@ onBeforeUnmount(() => {
             @update:ai-edit-prompt="aiEditPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
             @update:ai-edit-json-mode="aiEditJsonMode = $event"
             @start-ai-edit="generateGuidedFastAiEditorProposal"
             @cancel-ai-edit="cancelAiEditProposal"
@@ -5405,6 +5605,7 @@ onBeforeUnmount(() => {
             :ai-edit-prompt="aiEditPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+            :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-edit-proposal="aiEditProposal"
             :is-ai-editing="isAiEditing"
@@ -5417,6 +5618,7 @@ onBeforeUnmount(() => {
             @update:ai-edit-prompt="aiEditPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+            @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
             @update:ai-edit-json-mode="aiEditJsonMode = $event"
             @start-ai-edit="generateGuidedFastAiEditorProposal"
             @cancel-ai-edit="cancelAiEditProposal"
@@ -5547,6 +5749,7 @@ onBeforeUnmount(() => {
               :ai-edit-prompt="aiEditPrompt"
               :ai-edit-temperature="normalizedAiEditTemperature"
               :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+              :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
               :ai-edit-json-mode="aiEditJsonMode"
               :ai-edit-proposal="aiEditProposal"
               :is-ai-editing="isAiEditing"
@@ -5568,6 +5771,7 @@ onBeforeUnmount(() => {
               @update:ai-edit-prompt="aiEditPrompt = $event"
               @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
               @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+              @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
               @update:ai-edit-json-mode="aiEditJsonMode = $event"
               @start-ai-edit="startAiEditProposal"
               @cancel-ai-edit="cancelAiEditProposal"
@@ -5591,6 +5795,7 @@ onBeforeUnmount(() => {
               :ai-clip-prompt="aiClipPrompt"
               :ai-edit-temperature="normalizedAiEditTemperature"
               :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
+              :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
               :ai-edit-json-mode="aiEditJsonMode"
               :ai-clip-proposal="aiClipProposal"
               :is-ai-clipping="isAiClipping"
@@ -5618,6 +5823,7 @@ onBeforeUnmount(() => {
               @update:ai-clip-prompt="aiClipPrompt = $event"
               @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
               @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
+              @update:ai-edit-context-window-tokens="aiEditContextWindowTokens = normalizeAiEditContextWindowTokens($event)"
               @update:ai-edit-json-mode="aiEditJsonMode = $event"
               @update:export-settings="updateAiClipExportSettings"
               @start-ai-clip="startAiClipProposal"

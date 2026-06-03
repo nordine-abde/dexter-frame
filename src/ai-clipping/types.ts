@@ -21,6 +21,7 @@ export interface AiClipProposalRequest {
 
 export interface AiClipProviderOptions {
   readonly signal?: AbortSignal;
+  readonly preflight?: AiClipPreflightResult;
 }
 
 export type AiClipProposalMode = "single-shot" | "chunked";

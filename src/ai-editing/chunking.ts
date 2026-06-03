@@ -1,5 +1,6 @@
 import {
   createAiClipTranscriptSlice,
+  createAiClipTranscriptTokenEstimator,
   estimateAiClipTokens,
   planAiClipTranscriptChunks,
   resolveAiClipModelContextWindowTokens,
@@ -131,6 +132,7 @@ export function preflightAiEditProposal(request: AiEditPreflightRequest): AiEdit
     maxChunks: positiveIntegerOrFallback(request.chunking?.maxChunks, Number.MAX_SAFE_INTEGER),
     warnings,
     estimateTranscriptTokens: estimateAiEditTranscriptTokens,
+    estimateTranscriptTokensForChunk: createAiClipTranscriptTokenEstimator(request.transcript),
     warningLabel: "AI editing",
   });
 

@@ -47,8 +47,14 @@ export interface PlanAiClipTranscriptChunksOptions {
   readonly maxChunks: number;
   readonly warnings: string[];
   readonly estimateTranscriptTokens?: (transcript: TranscriptDocument) => number;
+  readonly estimateTranscriptTokensForChunk?: (chunk: AiClipTranscriptTokenEstimateInput) => number;
   readonly warningLabel?: string;
 }
+
+export type AiClipTranscriptTokenEstimateInput = Pick<
+  AiClipTranscriptChunkPlan,
+  "segmentIds" | "wordIds" | "start" | "end"
+>;
 
 export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClipPreflightResult {
   const contextWindow = resolveAiClipModelContextWindowTokens(
@@ -80,7 +86,8 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
     estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt)),
     estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk })),
   );
-  const estimatedTranscriptTokens = estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(request.transcript)));
+  const estimateTranscriptTokensForChunk = createAiClipTranscriptTokenEstimator(request.transcript);
+  const estimatedTranscriptTokens = estimateAiClipTranscriptTokens(request.transcript);
   const estimatedSingleShotInputTokens =
     estimatedSystemPromptTokens + estimateAiClipTokens(buildAiClipUserContent(request.transcript, request.userPrompt));
   const maxChunkTranscriptTokens = Math.max(
@@ -171,6 +178,7 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
     overlapSeconds: normalizeNonNegativeNumber(request.chunking?.overlapSeconds, DEFAULT_OVERLAP_SECONDS),
     maxChunks: positiveIntegerOrFallback(request.chunking?.maxChunks, Number.MAX_SAFE_INTEGER),
     warnings,
+    estimateTranscriptTokensForChunk,
   });
   const canDedup = chunks.length > 1;
   const estimatedDedupCalls = dedupRequested && canDedup ? 1 : 0;
@@ -200,6 +208,133 @@ export function estimateAiClipTokens(text: string): number {
   const words = trimmed.match(/\S+/g)?.length ?? 0;
   const wordEstimate = Math.ceil(words * TOKEN_ESTIMATE_WORD_MULTIPLIER);
   return Math.max(1, charEstimate, wordEstimate);
+}
+
+export function estimateAiClipTranscriptTokens(transcript: TranscriptDocument): number {
+  return estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(transcript)));
+}
+
+export function createAiClipTranscriptTokenEstimator(
+  transcript: TranscriptDocument,
+): (chunk: AiClipTranscriptTokenEstimateInput) => number {
+  const wordsById = new Map(transcript.words.map((word) => [word.id, word]));
+  const wordsBySegmentId = groupWordsBySegmentId(transcript.words);
+  const baseTokens = estimateAiClipTokens(
+    JSON.stringify({
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      sourceAssetName: transcript.sourceAssetName,
+      sourceDuration: transcript.sourceDuration,
+      language: transcript.language ?? transcript.detectedLanguage,
+      text: "",
+      segments: [],
+    }),
+  );
+  const segmentsById = new Map(
+    transcript.segments.map((segment) => {
+      const words = segmentWordsForTokenEstimate(segment, wordsById, wordsBySegmentId);
+      const wordIds = words.map((word) => word.id);
+      const wordTokenById = new Map(
+        words.map((word) => [word.id, estimateSerializedWordTokens(word, segment.speakerId)] as const),
+      );
+      const wordTextTokenById = new Map(words.map((word) => [word.id, estimateAiClipTokens(word.text)] as const));
+
+      return [
+        segment.id,
+        {
+          segment,
+          wordIds,
+          wordTokenById,
+          wordTextTokenById,
+          fullSegmentTokens: estimateSerializedSegmentTokens(segment, segment.text, words),
+          emptySegmentTokens: estimateSerializedSegmentTokens(segment, "", []),
+          textTokens: estimateAiClipTokens(segment.text),
+        },
+      ] as const;
+    }),
+  );
+  const unsegmentedWordTokenById = new Map(
+    transcript.words.map((word) => [word.id, estimateSerializedWordTokens(word)] as const),
+  );
+  const unsegmentedWordTextTokenById = new Map(
+    transcript.words.map((word) => [word.id, estimateAiClipTokens(word.text)] as const),
+  );
+
+  return (chunk) => {
+    const selectedSegmentIds = new Set(chunk.segmentIds);
+    const selectedWordIds = new Set(chunk.wordIds);
+    let segmentTokens = 0;
+    let transcriptTextTokens = 0;
+
+    for (const segmentId of chunk.segmentIds) {
+      const meta = segmentsById.get(segmentId);
+      if (!meta) {
+        continue;
+      }
+
+      const coversSegmentTime =
+        chunk.start <= roundTime(meta.segment.start) && chunk.end >= roundTime(meta.segment.end);
+      let selectedSegmentWordCount = 0;
+      let selectedWordTokens = 0;
+      let selectedWordTextTokens = 0;
+
+      for (const wordId of meta.wordIds) {
+        if (!selectedWordIds.has(wordId)) {
+          continue;
+        }
+
+        selectedSegmentWordCount += 1;
+        selectedWordTokens += meta.wordTokenById.get(wordId) ?? 0;
+        selectedWordTextTokens += meta.wordTextTokenById.get(wordId) ?? 0;
+      }
+
+      if (selectedSegmentWordCount === meta.wordIds.length && coversSegmentTime) {
+        segmentTokens += meta.fullSegmentTokens;
+        transcriptTextTokens += meta.textTokens;
+        continue;
+      }
+
+      if (selectedSegmentWordCount > 0) {
+        segmentTokens += meta.emptySegmentTokens + selectedWordTokens + selectedWordTextTokens;
+        transcriptTextTokens += selectedWordTextTokens;
+        continue;
+      }
+
+      const segmentTextTokens =
+        meta.wordIds.length === 0 && !coversSegmentTime
+          ? estimateAiClipTokens(sliceSegmentTextByTime(meta.segment, chunk.start, chunk.end) || meta.segment.text)
+          : meta.textTokens;
+      segmentTokens += meta.emptySegmentTokens + segmentTextTokens;
+      transcriptTextTokens += segmentTextTokens;
+    }
+
+    let unsegmentedWordTokens = 0;
+    let unsegmentedTextTokens = 0;
+    let unsegmentedWordCount = 0;
+    for (const wordId of chunk.wordIds) {
+      const word = wordsById.get(wordId);
+      if (!word || (word.segmentId && selectedSegmentIds.has(word.segmentId))) {
+        continue;
+      }
+
+      unsegmentedWordTokens += unsegmentedWordTokenById.get(wordId) ?? 0;
+      unsegmentedTextTokens += unsegmentedWordTextTokenById.get(wordId) ?? 0;
+      unsegmentedWordCount += 1;
+    }
+
+    const unsegmentedWordsOverhead = unsegmentedWordCount > 0 ? 8 : 0;
+    const arrayOverhead = chunk.segmentIds.length + unsegmentedWordCount;
+    return Math.max(
+      1,
+      baseTokens +
+        segmentTokens +
+        transcriptTextTokens +
+        unsegmentedWordTokens +
+        unsegmentedTextTokens +
+        unsegmentedWordsOverhead +
+        arrayOverhead,
+    );
+  };
 }
 
 export function resolveAiClipModelContextWindowTokens(
@@ -301,38 +436,46 @@ export function planAiClipTranscriptChunks(
       return [];
     }
 
-    let endIndex = startIndex;
     let bestDraft: TranscriptChunkDraft | null = null;
+    let bestEndIndex = -1;
+    let lowEndIndex = startIndex;
+    let highEndIndex = units.length - 1;
 
-    while (endIndex < units.length) {
+    while (lowEndIndex <= highEndIndex) {
+      const endIndex = Math.floor((lowEndIndex + highEndIndex) / 2);
       const candidateUnits = units.slice(startIndex, endIndex + 1);
       const candidateDraft = createChunkDraft(transcript, candidateUnits, options);
       if (candidateDraft.estimatedTranscriptTokens > options.maxChunkTranscriptTokens) {
-        if (bestDraft === null) {
-          options.warnings.push(
-            `${warningLabel} could not create a chunk within the estimated token budget, even after word-level splitting.`,
-          );
-          return [];
-        }
-        break;
+        highEndIndex = endIndex - 1;
+        continue;
       }
 
       bestDraft = candidateDraft;
-      endIndex += 1;
+      bestEndIndex = endIndex;
+      lowEndIndex = endIndex + 1;
     }
 
     if (!bestDraft) {
-      options.warnings.push(`${warningLabel} could not create a complete chunk plan within the estimated token budget.`);
+      options.warnings.push(
+        `${warningLabel} could not create a chunk within the estimated token budget, even after word-level splitting.`,
+      );
       return [];
     }
 
     drafts.push(bestDraft);
 
-    if (endIndex >= units.length) {
+    const exclusiveEndIndex = bestEndIndex + 1;
+    if (exclusiveEndIndex >= units.length) {
       break;
     }
 
-    const nextStartIndex = findNextChunkStartIndex(units, startIndex, endIndex, bestDraft.end, options.overlapSeconds);
+    const nextStartIndex = findNextChunkStartIndex(
+      units,
+      startIndex,
+      exclusiveEndIndex,
+      bestDraft.end,
+      options.overlapSeconds,
+    );
     startIndex = Math.max(nextStartIndex, startIndex + 1);
   }
 
@@ -422,21 +565,26 @@ function createChunkDraft(
   units: readonly TranscriptChunkUnit[],
   options: Pick<
     PlanAiClipTranscriptChunksOptions,
-    "estimatedSystemPromptTokens" | "estimatedSchemaAndPromptTokens" | "estimateTranscriptTokens"
+    | "estimatedSystemPromptTokens"
+    | "estimatedSchemaAndPromptTokens"
+    | "estimateTranscriptTokens"
+    | "estimateTranscriptTokensForChunk"
   >,
 ): TranscriptChunkDraft {
   const segmentIds = unique(units.flatMap((unit) => unit.segmentIds));
   const wordIds = unique(units.flatMap((unit) => unit.wordIds));
   const start = roundTime(Math.min(...units.map((unit) => unit.start)));
   const end = roundTime(Math.max(...units.map((unit) => unit.end)));
-  const slice = createAiClipTranscriptSlice(transcript, {
+  const tokenEstimateTarget: AiClipTranscriptTokenEstimateInput = {
     segmentIds,
     wordIds,
     start,
     end,
-  });
+  };
   const estimatedTranscriptTokens =
-    options.estimateTranscriptTokens?.(slice) ?? estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(slice)));
+    options.estimateTranscriptTokensForChunk?.(tokenEstimateTarget) ??
+    options.estimateTranscriptTokens?.(createAiClipTranscriptSlice(transcript, tokenEstimateTarget)) ??
+    estimateAiClipTranscriptTokens(createAiClipTranscriptSlice(transcript, tokenEstimateTarget));
 
   return {
     start,
@@ -458,6 +606,7 @@ function createBudgetedTranscriptChunkUnits(
     | "estimatedSystemPromptTokens"
     | "estimatedSchemaAndPromptTokens"
     | "estimateTranscriptTokens"
+    | "estimateTranscriptTokensForChunk"
     | "warningLabel"
     | "warnings"
   >,
@@ -502,6 +651,7 @@ function createBudgetedTextLevelChunkUnits(
     | "estimatedSystemPromptTokens"
     | "estimatedSchemaAndPromptTokens"
     | "estimateTranscriptTokens"
+    | "estimateTranscriptTokensForChunk"
   >,
 ): readonly TranscriptChunkUnit[] {
   let targetTokens = Math.max(MIN_TEXT_UNIT_TARGET_TOKENS, Math.floor(options.maxChunkTranscriptTokens * TEXT_UNIT_INITIAL_TARGET_RATIO));
@@ -552,22 +702,22 @@ function createTextLevelChunkUnits(
 
   const units: TranscriptChunkUnit[] = [];
   let startTokenIndex = 0;
-  let currentTokens: string[] = [];
+  let currentText = "";
 
   for (let tokenIndex = 0; tokenIndex < tokens.length; tokenIndex += 1) {
     const token = tokens[tokenIndex] ?? "";
-    const candidateTokens = [...currentTokens, token];
-    if (currentTokens.length > 0 && estimateAiClipTokens(candidateTokens.join(" ")) > targetTokens) {
+    const candidateText = currentText ? `${currentText} ${token}` : token;
+    if (currentText && estimateAiClipTokens(candidateText) > targetTokens) {
       units.push(createTextUnitForTokenRange(segment, tokens.length, startTokenIndex, tokenIndex));
       startTokenIndex = tokenIndex;
-      currentTokens = [token];
+      currentText = token;
       continue;
     }
 
-    currentTokens = candidateTokens;
+    currentText = candidateText;
   }
 
-  if (currentTokens.length > 0) {
+  if (currentText) {
     units.push(createTextUnitForTokenRange(segment, tokens.length, startTokenIndex, tokens.length));
   }
 
@@ -718,6 +868,48 @@ function sliceSegmentTextByTime(segment: TranscriptSegment, start: number, end: 
 
 function splitTextTokens(text: string) {
   return text.trim().match(/\S+/g) ?? [];
+}
+
+function segmentWordsForTokenEstimate(
+  segment: TranscriptSegment,
+  wordsById: ReadonlyMap<string, TranscriptWord>,
+  wordsBySegmentId: ReadonlyMap<string, readonly TranscriptWord[]>,
+) {
+  const referencedWords = segment.wordIds
+    .map((wordId) => wordsById.get(wordId))
+    .filter((word): word is TranscriptWord => Boolean(word));
+  return referencedWords.length > 0 ? referencedWords : wordsBySegmentId.get(segment.id) ?? [];
+}
+
+function estimateSerializedSegmentTokens(
+  segment: TranscriptSegment,
+  text: string,
+  words: readonly TranscriptWord[],
+) {
+  return estimateAiClipTokens(
+    JSON.stringify({
+      segmentId: segment.id,
+      start: roundTime(segment.start),
+      end: roundTime(segment.end),
+      speakerId: segment.speakerId,
+      text,
+      words: words.map((word) => serializedWordForTokenEstimate(word, segment.speakerId)),
+    }),
+  );
+}
+
+function estimateSerializedWordTokens(word: TranscriptWord, fallbackSpeakerId?: string) {
+  return estimateAiClipTokens(JSON.stringify(serializedWordForTokenEstimate(word, fallbackSpeakerId)));
+}
+
+function serializedWordForTokenEstimate(word: TranscriptWord, fallbackSpeakerId?: string) {
+  return {
+    wordId: word.id,
+    start: roundTime(word.start),
+    end: roundTime(word.end),
+    text: word.text,
+    speakerId: word.speakerId ?? fallbackSpeakerId,
+  };
 }
 
 function groupWordsBySegmentId(words: readonly TranscriptWord[]) {

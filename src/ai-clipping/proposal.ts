@@ -172,6 +172,7 @@ export function parseAiClipJson(text: string): unknown {
 }
 
 export function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
+  const wordsById = new Map(transcript.words.map((word) => [word.id, word]));
   const wordsBySegmentId = new Map<string, TranscriptWord[]>();
   const segmentIds = new Set(transcript.segments.map((segment) => segment.id));
   for (const word of transcript.words) {
@@ -198,10 +199,14 @@ export function serializeTranscriptForAiClip(transcript: TranscriptDocument) {
       end: roundTime(segment.end),
       speakerId: segment.speakerId,
       text: segment.text,
-      words: segmentWordsForAi(segment, wordsBySegmentId.get(segment.id) ?? transcript.words.filter((word) => segment.wordIds.includes(word.id))),
+      words: segmentWordsForAi(segment, wordsBySegmentId.get(segment.id) ?? referencedSegmentWords(segment, wordsById)),
     })),
     ...(unsegmentedWords.length > 0 ? { unsegmentedWords: unsegmentedWords.map((word) => wordForAi(word)) } : {}),
   };
+}
+
+function referencedSegmentWords(segment: TranscriptSegment, wordsById: ReadonlyMap<string, TranscriptWord>) {
+  return segment.wordIds.map((wordId) => wordsById.get(wordId)).filter((word): word is TranscriptWord => Boolean(word));
 }
 
 function segmentWordsForAi(segment: TranscriptSegment, words: readonly TranscriptWord[]) {
