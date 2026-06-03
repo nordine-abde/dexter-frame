@@ -1,6 +1,5 @@
 import {
-  chatCompletionsUrl,
-  createChatCompletionsRequestBody,
+  createProviderCompletionRequest,
   extractChatCompletionAssistantText,
   readChatCompletionJsonResponse,
   type ChatCompletionsRequestMessage,
@@ -191,16 +190,28 @@ async function fetchChatCompletionText(
   messages: readonly ChatCompletionsRequestMessage[],
   signal?: AbortSignal,
 ) {
-  const body = createChatCompletionRequestBody(settings, messages);
+  let providerRequest: ReturnType<typeof createProviderCompletionRequest>;
+  try {
+    providerRequest = createProviderCompletionRequest({
+      apiKey,
+      baseUrl: settings.baseUrl,
+      settings,
+      messages,
+    });
+  } catch (error) {
+    throw new AiEditingError(
+      "provider_error",
+      error instanceof Error ? error.message : "Unsupported AI provider API kind.",
+      error,
+    );
+  }
+
   let response: Response;
   try {
-    response = await fetch(chatCompletionsUrl(settings.baseUrl), {
+    response = await fetch(providerRequest.url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
+      headers: providerRequest.headers,
+      body: JSON.stringify(providerRequest.body),
       signal,
     });
   } catch (error) {
@@ -222,16 +233,6 @@ async function fetchChatCompletionText(
   }
 
   return extractChatCompletionAssistantText(responseBody, createMissingTextAiEditResponseError);
-}
-
-function createChatCompletionRequestBody(
-  settings: AiEditCompletionSettings,
-  messages: readonly ChatCompletionsRequestMessage[],
-) {
-  return createChatCompletionsRequestBody({
-    settings,
-    messages,
-  });
 }
 
 function combineRawCompletionTexts(rawTexts: readonly AiEditRawCompletionText[]) {

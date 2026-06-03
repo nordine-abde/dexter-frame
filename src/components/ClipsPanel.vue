@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Download, Eye, FileText, FolderPlus, KeyRound, Loader2, Scissors, Square, Trash2, X } from '@lucide/vue';
+import { Download, Eye, FileText, FolderPlus, Loader2, Scissors, Square, Trash2, X } from '@lucide/vue';
 
 import type { TranscriptDocument } from '../engine';
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
+import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -120,9 +121,13 @@ const props = withDefaults(defineProps<{
   exportCandidateId: string | null;
   previewCandidateId?: string | null;
   savedProposalCount?: number;
+  isAiEditVaultUnlocked?: boolean;
+  canSaveAiEditApiKeyToVault?: boolean;
 }>(), {
   previewCandidateId: null,
   savedProposalCount: 0,
+  isAiEditVaultUnlocked: false,
+  canSaveAiEditApiKeyToVault: false,
 });
 
 const emit = defineEmits<{
@@ -147,6 +152,7 @@ const emit = defineEmits<{
   clearAiClipExportResults: [];
   requestTranscription: [];
   openApiKeyVault: [];
+  saveAiEditApiKeyToVault: [];
   seek: [payload: { assetId: string; sourceTime: number }];
 }>();
 
@@ -365,60 +371,22 @@ function formatSize(value: number) {
           <span class="selection-count">Chat Completions</span>
         </div>
 
-        <label class="export-field compact">
-          <span>Provider</span>
-          <select
-            :value="aiEditProviderId"
-            :disabled="isAiClipping || isExporting"
-            @change="emit('update:aiEditProviderId', ($event.target as HTMLSelectElement).value)"
-          >
-            <option v-for="provider in aiEditProviderPresets" :key="provider.id" :value="provider.id">
-              {{ provider.label }}
-            </option>
-          </select>
-        </label>
-
-        <label class="export-field compact">
-          <span>Model</span>
-          <input
-            class="text-control"
-            type="text"
-            spellcheck="false"
-            :value="aiEditModel"
-            :disabled="isAiClipping || isExporting"
-            @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
-          />
-        </label>
-
-        <label class="export-field compact full">
-          <span>Endpoint</span>
-          <input
-            class="text-control"
-            type="url"
-            spellcheck="false"
-            :value="aiEditBaseUrl"
-            :disabled="isAiClipping || isExporting"
-            @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
-          />
-        </label>
-
-        <label class="export-field compact">
-          <span>API key</span>
-          <input
-            class="text-control"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            :value="aiEditApiKey"
-            :disabled="isAiClipping || isExporting"
-            @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
-          />
-        </label>
-
-        <button class="secondary-action compact transcription-vault-action" type="button" :disabled="isAiClipping || isExporting" @click="emit('openApiKeyVault')">
-          <KeyRound :size="14" />
-          <span>Vault</span>
-        </button>
+        <AiLlmSettingsFields
+          :ai-edit-provider-id="aiEditProviderId"
+          :ai-edit-provider-presets="aiEditProviderPresets"
+          :ai-edit-base-url="aiEditBaseUrl"
+          :ai-edit-model="aiEditModel"
+          :ai-edit-api-key="aiEditApiKey"
+          :disabled="isAiClipping || isExporting"
+          :is-ai-edit-vault-unlocked="isAiEditVaultUnlocked"
+          :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
+          @update:ai-edit-provider-id="emit('update:aiEditProviderId', $event)"
+          @update:ai-edit-base-url="emit('update:aiEditBaseUrl', $event)"
+          @update:ai-edit-model="emit('update:aiEditModel', $event)"
+          @update:ai-edit-api-key="emit('update:aiEditApiKey', $event)"
+          @open-api-key-vault="emit('openApiKeyVault')"
+          @save-ai-edit-api-key-to-vault="emit('saveAiEditApiKeyToVault')"
+        />
 
         <label class="export-field compact full">
           <span>Clip prompt</span>

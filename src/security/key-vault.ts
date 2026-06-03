@@ -20,6 +20,7 @@ const AES_GCM_IV_BYTES = 12;
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 const activeVaultSessions = new Set<{ lock: () => void }>();
+let sharedApiKeyVaultSession: ApiKeyVaultSession | null = null;
 
 export type ApiKeyVaultCredentialScope = string;
 export type ApiKeyVaultCredentialId = `${ApiKeyVaultCredentialScope}:${string}` | string;
@@ -262,6 +263,11 @@ export function createApiKeyVaultSession(): ApiKeyVaultSession {
 
   activeVaultSessions.add(session);
   return session;
+}
+
+export function getSharedApiKeyVaultSession(): ApiKeyVaultSession {
+  sharedApiKeyVaultSession ??= createApiKeyVaultSession();
+  return sharedApiKeyVaultSession;
 }
 
 export async function createApiKeyVault(password: string, session = createApiKeyVaultSession()): Promise<ApiKeyVaultSession> {

@@ -57,6 +57,7 @@ const normalizedCurrentId = computed(() => props.currentCredentialId.trim());
 const normalizedCurrentScope = computed(() =>
   (props.currentCredentialScope?.trim() || inferApiKeyCredentialScope(normalizedCurrentId.value)) as string,
 );
+const saveTargetLabel = computed(() => props.currentCredentialProviderId?.trim() || normalizedCurrentId.value);
 const canCreateVault = computed(() => password.value.length >= 12 && password.value === confirmPassword.value && !props.busy);
 const canUnlockVault = computed(() => password.value.length > 0 && !props.busy);
 const canSaveCurrentKey = computed(() => props.isUnlocked && normalizedCurrentId.value.length > 0 && props.currentApiKey.trim().length > 0 && !props.busy);
@@ -205,7 +206,11 @@ function formatCredentialDate(value: string) {
           </label>
           <dl class="api-key-vault-target">
             <div>
-              <dt>Credential</dt>
+              <dt>Save target</dt>
+              <dd>{{ saveTargetLabel }}</dd>
+            </div>
+            <div>
+              <dt>Credential id</dt>
               <dd>{{ normalizedCurrentId }}</dd>
             </div>
             <div>
@@ -213,6 +218,7 @@ function formatCredentialDate(value: string) {
               <dd>{{ normalizedCurrentScope }}</dd>
             </div>
           </dl>
+          <p class="api-key-vault-help">This saves the current field value for the selected provider target.</p>
           <button class="primary-action" type="button" :disabled="!canSaveCurrentKey" @click="saveCurrentKey">
             <Save :size="16" />
             Save current key

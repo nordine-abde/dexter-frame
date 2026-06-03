@@ -45,14 +45,19 @@ export function preflightAiEditProposal(request: AiEditPreflightRequest): AiEdit
     overlapNextSeconds: 0,
   };
   const emptyTranscript = createAiClipTranscriptSlice(request.transcript, emptyChunk);
-  const estimatedSystemPromptTokens = estimateAiEditTokens(DEFAULT_AI_EDITING_SYSTEM_PROMPT);
+  const tokenEstimateModel = request.settings.model;
+  const estimatedSystemPromptTokens = estimateAiEditTokens(DEFAULT_AI_EDITING_SYSTEM_PROMPT, tokenEstimateModel);
   const estimatedSchemaAndPromptTokens = Math.max(
-    estimateAiEditTokens(buildAiEditUserContent(emptyTranscript, request.userPrompt)),
-    estimateAiEditTokens(buildAiEditUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk })),
+    estimateAiEditTokens(buildAiEditUserContent(emptyTranscript, request.userPrompt), tokenEstimateModel),
+    estimateAiEditTokens(
+      buildAiEditUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk }),
+      tokenEstimateModel,
+    ),
   );
-  const estimatedTranscriptTokens = estimateAiEditTranscriptTokens(request.transcript);
+  const estimatedTranscriptTokens = estimateAiEditTranscriptTokens(request.transcript, tokenEstimateModel);
   const estimatedSingleShotInputTokens =
-    estimatedSystemPromptTokens + estimateAiEditTokens(buildAiEditUserContent(request.transcript, request.userPrompt));
+    estimatedSystemPromptTokens +
+    estimateAiEditTokens(buildAiEditUserContent(request.transcript, request.userPrompt), tokenEstimateModel);
   const maxChunkTranscriptTokens = Math.max(
     0,
     availableInputTokens - estimatedSystemPromptTokens - estimatedSchemaAndPromptTokens,
@@ -131,8 +136,8 @@ export function preflightAiEditProposal(request: AiEditPreflightRequest): AiEdit
     overlapSeconds: normalizeNonNegativeNumber(request.chunking?.overlapSeconds, DEFAULT_OVERLAP_SECONDS),
     maxChunks: positiveIntegerOrFallback(request.chunking?.maxChunks, Number.MAX_SAFE_INTEGER),
     warnings,
-    estimateTranscriptTokens: estimateAiEditTranscriptTokens,
-    estimateTranscriptTokensForChunk: createAiClipTranscriptTokenEstimator(request.transcript),
+    estimateTranscriptTokens: (transcript) => estimateAiEditTranscriptTokens(transcript, tokenEstimateModel),
+    estimateTranscriptTokensForChunk: createAiClipTranscriptTokenEstimator(request.transcript, tokenEstimateModel),
     warningLabel: "AI editing",
   });
 
@@ -148,12 +153,12 @@ export function preflightAiEditProposal(request: AiEditPreflightRequest): AiEdit
   };
 }
 
-export function estimateAiEditTokens(text: string): number {
-  return estimateAiClipTokens(text);
+export function estimateAiEditTokens(text: string, model?: string): number {
+  return estimateAiClipTokens(text, model);
 }
 
-function estimateAiEditTranscriptTokens(transcript: TranscriptDocument) {
-  return estimateAiEditTokens(JSON.stringify(serializeTranscriptForAiEdit(transcript)));
+function estimateAiEditTranscriptTokens(transcript: TranscriptDocument, model?: string) {
+  return estimateAiEditTokens(JSON.stringify(serializeTranscriptForAiEdit(transcript)), model);
 }
 
 function resolveSafetyMarginTokens(

@@ -1,4 +1,5 @@
 import type { TranscriptDocument, TranscriptSegment, TranscriptWord } from "../transcription";
+import { estimateTextTokensWithTiktoken } from "../ai/token-estimation";
 import { buildAiClipUserContent, DEFAULT_AI_CLIPPING_SYSTEM_PROMPT, serializeTranscriptForAiClip } from "./proposal";
 import type {
   AiClipContextBudget,
@@ -13,8 +14,6 @@ const DEFAULT_OVERLAP_SECONDS = 20;
 const MIN_AVAILABLE_INPUT_TOKENS = 512;
 const MIN_CHUNK_TRANSCRIPT_TOKENS = 256;
 const DEFAULT_MAX_COMPLETION_TOKENS = 1024;
-const TOKEN_ESTIMATE_CHAR_DIVISOR = 4;
-const TOKEN_ESTIMATE_WORD_MULTIPLIER = 1.3;
 const TEXT_UNIT_INITIAL_TARGET_RATIO = 0.45;
 const MIN_TEXT_UNIT_TARGET_TOKENS = 32;
 
@@ -81,15 +80,23 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
     overlapNextSeconds: 0,
   };
   const emptyTranscript = createAiClipTranscriptSlice(request.transcript, emptyChunk);
-  const estimatedSystemPromptTokens = estimateAiClipTokens(DEFAULT_AI_CLIPPING_SYSTEM_PROMPT);
+  const tokenEstimateModel = request.settings.model;
+  const estimatedSystemPromptTokens = estimateAiClipTokens(DEFAULT_AI_CLIPPING_SYSTEM_PROMPT, tokenEstimateModel);
   const estimatedSchemaAndPromptTokens = Math.max(
-    estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt)),
-    estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk })),
+    estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt), tokenEstimateModel),
+    estimateAiClipTokens(
+      buildAiClipUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk }),
+      tokenEstimateModel,
+    ),
   );
-  const estimateTranscriptTokensForChunk = createAiClipTranscriptTokenEstimator(request.transcript);
-  const estimatedTranscriptTokens = estimateAiClipTranscriptTokens(request.transcript);
+  const estimateTranscriptTokensForChunk = createAiClipTranscriptTokenEstimator(
+    request.transcript,
+    tokenEstimateModel,
+  );
+  const estimatedTranscriptTokens = estimateAiClipTranscriptTokens(request.transcript, tokenEstimateModel);
   const estimatedSingleShotInputTokens =
-    estimatedSystemPromptTokens + estimateAiClipTokens(buildAiClipUserContent(request.transcript, request.userPrompt));
+    estimatedSystemPromptTokens +
+    estimateAiClipTokens(buildAiClipUserContent(request.transcript, request.userPrompt), tokenEstimateModel);
   const maxChunkTranscriptTokens = Math.max(
     0,
     availableInputTokens - estimatedSystemPromptTokens - estimatedSchemaAndPromptTokens,
@@ -198,24 +205,17 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
   };
 }
 
-export function estimateAiClipTokens(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return 0;
-  }
-
-  const charEstimate = Math.ceil(trimmed.length / TOKEN_ESTIMATE_CHAR_DIVISOR);
-  const words = trimmed.match(/\S+/g)?.length ?? 0;
-  const wordEstimate = Math.ceil(words * TOKEN_ESTIMATE_WORD_MULTIPLIER);
-  return Math.max(1, charEstimate, wordEstimate);
+export function estimateAiClipTokens(text: string, model?: string): number {
+  return estimateTextTokensWithTiktoken(text, model);
 }
 
-export function estimateAiClipTranscriptTokens(transcript: TranscriptDocument): number {
-  return estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(transcript)));
+export function estimateAiClipTranscriptTokens(transcript: TranscriptDocument, model?: string): number {
+  return estimateAiClipTokens(JSON.stringify(serializeTranscriptForAiClip(transcript)), model);
 }
 
 export function createAiClipTranscriptTokenEstimator(
   transcript: TranscriptDocument,
+  model?: string,
 ): (chunk: AiClipTranscriptTokenEstimateInput) => number {
   const wordsById = new Map(transcript.words.map((word) => [word.id, word]));
   const wordsBySegmentId = groupWordsBySegmentId(transcript.words);
@@ -229,15 +229,18 @@ export function createAiClipTranscriptTokenEstimator(
       text: "",
       segments: [],
     }),
+    model,
   );
   const segmentsById = new Map(
     transcript.segments.map((segment) => {
       const words = segmentWordsForTokenEstimate(segment, wordsById, wordsBySegmentId);
       const wordIds = words.map((word) => word.id);
       const wordTokenById = new Map(
-        words.map((word) => [word.id, estimateSerializedWordTokens(word, segment.speakerId)] as const),
+        words.map((word) => [word.id, estimateSerializedWordTokens(word, segment.speakerId, model)] as const),
       );
-      const wordTextTokenById = new Map(words.map((word) => [word.id, estimateAiClipTokens(word.text)] as const));
+      const wordTextTokenById = new Map(
+        words.map((word) => [word.id, estimateAiClipTokens(word.text, model)] as const),
+      );
 
       return [
         segment.id,
@@ -246,18 +249,18 @@ export function createAiClipTranscriptTokenEstimator(
           wordIds,
           wordTokenById,
           wordTextTokenById,
-          fullSegmentTokens: estimateSerializedSegmentTokens(segment, segment.text, words),
-          emptySegmentTokens: estimateSerializedSegmentTokens(segment, "", []),
-          textTokens: estimateAiClipTokens(segment.text),
+          fullSegmentTokens: estimateSerializedSegmentTokens(segment, segment.text, words, model),
+          emptySegmentTokens: estimateSerializedSegmentTokens(segment, "", [], model),
+          textTokens: estimateAiClipTokens(segment.text, model),
         },
       ] as const;
     }),
   );
   const unsegmentedWordTokenById = new Map(
-    transcript.words.map((word) => [word.id, estimateSerializedWordTokens(word)] as const),
+    transcript.words.map((word) => [word.id, estimateSerializedWordTokens(word, undefined, model)] as const),
   );
   const unsegmentedWordTextTokenById = new Map(
-    transcript.words.map((word) => [word.id, estimateAiClipTokens(word.text)] as const),
+    transcript.words.map((word) => [word.id, estimateAiClipTokens(word.text, model)] as const),
   );
 
   return (chunk) => {
@@ -302,7 +305,7 @@ export function createAiClipTranscriptTokenEstimator(
 
       const segmentTextTokens =
         meta.wordIds.length === 0 && !coversSegmentTime
-          ? estimateAiClipTokens(sliceSegmentTextByTime(meta.segment, chunk.start, chunk.end) || meta.segment.text)
+          ? estimateAiClipTokens(sliceSegmentTextByTime(meta.segment, chunk.start, chunk.end) || meta.segment.text, model)
           : meta.textTokens;
       segmentTokens += meta.emptySegmentTokens + segmentTextTokens;
       transcriptTextTokens += segmentTextTokens;
@@ -885,6 +888,7 @@ function estimateSerializedSegmentTokens(
   segment: TranscriptSegment,
   text: string,
   words: readonly TranscriptWord[],
+  model?: string,
 ) {
   return estimateAiClipTokens(
     JSON.stringify({
@@ -895,11 +899,12 @@ function estimateSerializedSegmentTokens(
       text,
       words: words.map((word) => serializedWordForTokenEstimate(word, segment.speakerId)),
     }),
+    model,
   );
 }
 
-function estimateSerializedWordTokens(word: TranscriptWord, fallbackSpeakerId?: string) {
-  return estimateAiClipTokens(JSON.stringify(serializedWordForTokenEstimate(word, fallbackSpeakerId)));
+function estimateSerializedWordTokens(word: TranscriptWord, fallbackSpeakerId?: string, model?: string) {
+  return estimateAiClipTokens(JSON.stringify(serializedWordForTokenEstimate(word, fallbackSpeakerId)), model);
 }
 
 function serializedWordForTokenEstimate(word: TranscriptWord, fallbackSpeakerId?: string) {

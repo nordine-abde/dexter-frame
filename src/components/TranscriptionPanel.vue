@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { FileText, KeyRound, Loader2, Square, Trash2, Upload } from '@lucide/vue';
+import { FileText, KeyRound, Loader2, Save, Square, Trash2, Upload } from '@lucide/vue';
 
 import type { TranscriptDocument } from '../engine';
 import type {
@@ -24,6 +24,9 @@ const props = defineProps<{
   progress: TranscriptionProgress | null;
   isTranscribing: boolean;
   error: string | null;
+  isVaultUnlocked?: boolean;
+  canSaveApiKeyToVault?: boolean;
+  apiKeyVaultSaveStatus?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -38,6 +41,7 @@ const emit = defineEmits<{
   delete: [];
   importTranscript: [file: File];
   openApiKeyVault: [];
+  saveApiKeyToVault: [];
 }>();
 
 const selectedProvider = computed(
@@ -119,6 +123,17 @@ function importTranscript(event: Event) {
           <KeyRound :size="14" />
           <span>Vault</span>
         </button>
+        <button
+          v-if="isVaultUnlocked"
+          class="secondary-action compact transcription-vault-action"
+          type="button"
+          title="Save current transcription key to vault"
+          :disabled="isTranscribing || !canSaveApiKeyToVault"
+          @click="emit('saveApiKeyToVault')"
+        >
+          <Save :size="14" />
+          <span>Save</span>
+        </button>
 
         <label class="export-field compact">
           <span>Language</span>
@@ -169,6 +184,7 @@ function importTranscript(event: Event) {
 
         <p class="transcription-disclosure">
           Remote transcription sends this media to {{ selectedProvider?.label ?? 'the selected provider' }}. Keys stay session-only unless you save them to the local vault.
+          <span v-if="apiKeyVaultSaveStatus"> {{ apiKeyVaultSaveStatus }}</span>
         </p>
 
         <div class="transcription-actions">

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import { Captions, Check, Download, Eye, EyeOff, FileText, KeyRound, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
+import { Captions, Check, Download, Eye, EyeOff, FileText, Loader2, Play, Plus, Search, Sparkles, Square, Trash2, X } from '@lucide/vue';
 
 import type {
   CaptionTrack,
   TranscriptDocument,
   TranscriptSelectionRange,
 } from '../engine';
+import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
 import type { AiEditValidatedProposal } from '../ai-editing';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { TranscriptSegment, TranscriptWord } from '../transcription';
@@ -43,6 +44,8 @@ const props = defineProps<{
   aiEditJsonMode: boolean;
   aiEditProposal: AiEditValidatedProposal | null;
   isAiEditing: boolean;
+  isAiEditVaultUnlocked: boolean;
+  canSaveAiEditApiKeyToVault: boolean;
   aiEditError: string | null;
 }>();
 
@@ -71,6 +74,7 @@ const emit = defineEmits<{
   useAiEditProposal: [];
   clearAiEditProposal: [];
   openApiKeyVault: [];
+  saveAiEditApiKeyToVault: [];
   generateCaptions: [];
   removeCaptions: [captionTrackId: string];
   downloadCaptions: [format: CaptionDownloadFormat];
@@ -377,60 +381,22 @@ onBeforeUnmount(() => {
             <span class="selection-count">{{ aiEditProposal ? `${aiEditProposal.ranges.length} ranges` : 'Chat Completions' }}</span>
           </div>
 
-          <label class="export-field compact">
-            <span>Provider</span>
-            <select
-              :value="aiEditProviderId"
-              :disabled="isAiEditing"
-              @change="emit('update:aiEditProviderId', ($event.target as HTMLSelectElement).value)"
-            >
-              <option v-for="provider in aiEditProviderPresets" :key="provider.id" :value="provider.id">
-                {{ provider.label }}
-              </option>
-            </select>
-          </label>
-
-          <label class="export-field compact">
-            <span>Model</span>
-            <input
-              class="text-control"
-              type="text"
-              spellcheck="false"
-              :value="aiEditModel"
-              :disabled="isAiEditing"
-              @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
-            />
-          </label>
-
-          <label class="export-field compact full">
-            <span>Endpoint</span>
-            <input
-              class="text-control"
-              type="url"
-              spellcheck="false"
-              :value="aiEditBaseUrl"
-              :disabled="isAiEditing"
-              @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
-            />
-          </label>
-
-          <label class="export-field compact">
-            <span>API key</span>
-            <input
-              class="text-control"
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              :value="aiEditApiKey"
-              :disabled="isAiEditing"
-              @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
-            />
-          </label>
-
-          <button class="secondary-action compact transcription-vault-action" type="button" :disabled="isAiEditing" @click="emit('openApiKeyVault')">
-            <KeyRound :size="14" />
-            <span>Vault</span>
-          </button>
+          <AiLlmSettingsFields
+            :ai-edit-provider-id="aiEditProviderId"
+            :ai-edit-provider-presets="aiEditProviderPresets"
+            :ai-edit-base-url="aiEditBaseUrl"
+            :ai-edit-model="aiEditModel"
+            :ai-edit-api-key="aiEditApiKey"
+            :disabled="isAiEditing"
+            :is-ai-edit-vault-unlocked="isAiEditVaultUnlocked"
+            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
+            @update:ai-edit-provider-id="emit('update:aiEditProviderId', $event)"
+            @update:ai-edit-base-url="emit('update:aiEditBaseUrl', $event)"
+            @update:ai-edit-model="emit('update:aiEditModel', $event)"
+            @update:ai-edit-api-key="emit('update:aiEditApiKey', $event)"
+            @open-api-key-vault="emit('openApiKeyVault')"
+            @save-ai-edit-api-key-to-vault="emit('saveAiEditApiKeyToVault')"
+          />
 
           <label class="export-field compact full">
             <span>Edit prompt</span>

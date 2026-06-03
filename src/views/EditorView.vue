@@ -47,8 +47,10 @@ import {
 import { preflightAiClipProposalOffMainThread } from '../ai/preflight-worker-client';
 import {
   DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID,
+  findChatCompletionsModelPreset,
   getChatCompletionsProviderPreset,
   listChatCompletionsProviderPresets,
+  type ChatCompletionsModelPreset,
   type ChatCompletionsProviderId,
 } from '../ai/chat-completions-presets';
 import {
@@ -102,7 +104,7 @@ import { computeMediaHashOffMainThread } from '../media';
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
-  createApiKeyVaultSession,
+  getSharedApiKeyVaultSession,
   type ApiKeyVaultCredentialId,
   type ApiKeyVaultCredentialMetadata,
   type ApiKeyVaultCredentialTarget,
@@ -167,6 +169,8 @@ const AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiEditProposalId';
 const AI_CLIP_METADATA_VERSION = 1;
 const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
+const AI_LLM_SESSION_STORAGE_KEY = 'dexter-frame:llm-session:v1';
+const API_KEY_VAULT_AUTOSAVE_DELAY_MS = 700;
 
 const route = useRoute();
 const router = useRouter();
@@ -316,6 +320,19 @@ interface ApiKeyVaultContext {
   readonly kind: 'transcription' | 'llm';
 }
 
+interface AiLlmSessionSettings {
+  readonly providerId?: string;
+  readonly baseUrl?: string;
+  readonly model?: string;
+  readonly apiKeys?: Record<string, string>;
+  readonly prompt?: string;
+  readonly clipPrompt?: string;
+  readonly temperature?: number;
+  readonly maxCompletionTokens?: number;
+  readonly contextWindowTokens?: number | null;
+  readonly jsonMode?: boolean;
+}
+
 interface StartTranscriptionOptions {
   readonly signal?: AbortSignal;
 }
@@ -432,6 +449,59 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'clip:mute',
 ]);
 
+function readAiLlmSessionSettings(): AiLlmSessionSettings {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(AI_LLM_SESSION_STORAGE_KEY);
+    if (!raw) {
+      return {};
+    }
+
+    const parsed = JSON.parse(raw) as Partial<AiLlmSessionSettings>;
+    return {
+      providerId: typeof parsed.providerId === 'string' ? parsed.providerId : undefined,
+      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : undefined,
+      model: typeof parsed.model === 'string' ? parsed.model : undefined,
+      apiKeys: isStringRecord(parsed.apiKeys) ? parsed.apiKeys : undefined,
+      prompt: typeof parsed.prompt === 'string' ? parsed.prompt : undefined,
+      clipPrompt: typeof parsed.clipPrompt === 'string' ? parsed.clipPrompt : undefined,
+      temperature: typeof parsed.temperature === 'number' ? parsed.temperature : undefined,
+      maxCompletionTokens: typeof parsed.maxCompletionTokens === 'number' ? parsed.maxCompletionTokens : undefined,
+      contextWindowTokens:
+        typeof parsed.contextWindowTokens === 'number' || parsed.contextWindowTokens === null
+          ? parsed.contextWindowTokens
+          : undefined,
+      jsonMode: typeof parsed.jsonMode === 'boolean' ? parsed.jsonMode : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeAiLlmSessionSettings(settings: AiLlmSessionSettings) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    window.sessionStorage.setItem(AI_LLM_SESSION_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Session persistence is opportunistic; blocked storage should not break editing.
+  }
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.values(value as Record<string, unknown>).every((entry) => typeof entry === 'string')
+  );
+}
+
 const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Project' }));
 
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
@@ -466,21 +536,40 @@ const transcriptionController = ref<AbortController | null>(null);
 const transcriptSearchQuery = ref('');
 const transcriptDraftSelection = ref<TranscriptSelectionDraft | null>(null);
 const transcriptPreEditPreviewActive = ref(false);
-const initialAiEditProviderPreset = getChatCompletionsProviderPreset(DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID);
-const aiEditProviderId = ref<ChatCompletionsProviderId>(DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID);
-const aiEditBaseUrl = ref(initialAiEditProviderPreset.baseUrl);
-const aiEditModel = ref(initialAiEditProviderPreset.defaultModel);
-const aiEditApiKey = ref('');
-const aiEditPrompt = ref('Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.');
-const aiEditTemperature = ref(AI_EDIT_DEFAULT_TEMPERATURE);
-const aiEditMaxCompletionTokens = ref(AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS);
-const aiEditContextWindowTokens = ref<number | null>(initialAiEditProviderPreset.defaultContextWindowTokens ?? null);
-const aiEditJsonMode = ref(true);
+const initialAiLlmSessionSettings = readAiLlmSessionSettings();
+const initialAiEditProviderPreset = getChatCompletionsProviderPreset(
+  initialAiLlmSessionSettings.providerId ?? DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID,
+);
+const initialAiEditModel = initialAiLlmSessionSettings.model?.trim() || initialAiEditProviderPreset.defaultModel;
+const initialAiEditModelPreset = findChatCompletionsModelPreset(initialAiEditProviderPreset.id, initialAiEditModel);
+const aiEditProviderId = ref<ChatCompletionsProviderId>(initialAiEditProviderPreset.id);
+const aiEditBaseUrl = ref(initialAiLlmSessionSettings.baseUrl?.trim() || initialAiEditProviderPreset.baseUrl);
+const aiEditModel = ref(initialAiEditModel);
+const aiEditApiKeys = ref<Record<string, string>>({ ...(initialAiLlmSessionSettings.apiKeys ?? {}) });
+const aiEditPrompt = ref(
+  initialAiLlmSessionSettings.prompt ??
+    'Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.',
+);
+const aiEditTemperature = ref(initialAiLlmSessionSettings.temperature ?? AI_EDIT_DEFAULT_TEMPERATURE);
+const aiEditMaxCompletionTokens = ref(
+  initialAiLlmSessionSettings.maxCompletionTokens ??
+    defaultAiEditMaxCompletionTokens(initialAiEditProviderPreset, initialAiEditModelPreset),
+);
+const aiEditContextWindowTokens = ref<number | null>(
+  initialAiLlmSessionSettings.contextWindowTokens ??
+    initialAiEditModelPreset?.contextWindowTokens ??
+    initialAiEditProviderPreset.defaultContextWindowTokens ??
+    null,
+);
+const aiEditJsonMode = ref(initialAiLlmSessionSettings.jsonMode ?? true);
 const aiEditProposal = ref<AiEditValidatedProposal | null>(null);
 const aiEditProposalRecordId = ref<string | null>(null);
 const aiEditError = ref<string | null>(null);
 const aiEditController = ref<AbortController | null>(null);
-const aiClipPrompt = ref('Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.');
+const aiClipPrompt = ref(
+  initialAiLlmSessionSettings.clipPrompt ??
+    'Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.',
+);
 const aiClipProposal = ref<AiClipValidatedProposal | null>(null);
 const aiClipProposalRecordId = ref<string | null>(null);
 const aiClipError = ref<string | null>(null);
@@ -522,7 +611,7 @@ const isDraftProject = ref(false);
 const transcriptReuseCandidates = ref<TranscriptDocument[]>([]);
 const transcriptReuseResolver = ref<((choice: TranscriptReuseChoice) => void) | null>(null);
 const transcriptReusePromptMode = ref<TranscriptReusePromptMode>('transcription');
-const apiKeyVaultSession = createApiKeyVaultSession();
+const apiKeyVaultSession = getSharedApiKeyVaultSession();
 const apiKeyVaultOpen = ref(false);
 const apiKeyVaultBusy = ref(false);
 const apiKeyVaultError = ref<string | null>(null);
@@ -530,6 +619,7 @@ const apiKeyVaultContext = ref<ApiKeyVaultContext>({ kind: 'llm' });
 const apiKeyVaultHasVault = ref(false);
 const apiKeyVaultUnlocked = ref(false);
 const apiKeyVaultCredentials = ref<readonly ApiKeyVaultCredentialMetadata[]>([]);
+const transcriptionApiKeyVaultSaveStatus = ref<string | null>(null);
 const objectUrls = new Set<string>();
 const assetFiles = new Map<string, File | Blob>();
 const timelineAudio = new TimelineAudioPlayback();
@@ -537,6 +627,8 @@ let transportFrameId: number | null = null;
 let aiClipPreviewFrameId: number | null = null;
 let aiClipChunkingConfirmationResolver: ((decision: AiClipChunkingDecision) => void) | null = null;
 let ignoredRouteSyncKey: string | null = null;
+let transcriptionApiKeyVaultAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSavedTranscriptionApiKeyVaultFingerprint = '';
 
 const unsubscribe = engine.subscribe((event) => {
   if (event.type === 'snapshot:changed') {
@@ -676,7 +768,10 @@ const transcriptionProviderOptions = computed<TranscriptionProviderCapabilities[
 );
 const selectedTranscriptionProvider = computed(() => getTranscriptionProvider(transcriptionProviderId.value));
 const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcriptionProviderId.value]);
+const aiEditApiKey = computed(() => aiEditApiKeys.value[aiEditProviderId.value] ?? '');
 const selectedAiEditProvider = computed(() => getChatCompletionsProviderPreset(aiEditProviderId.value));
+const canSaveTranscriptionApiKeyToVault = computed(() => apiKeyVaultUnlocked.value && transcriptionApiKey.value.trim().length > 0);
+const canSaveAiEditApiKeyToVault = computed(() => apiKeyVaultUnlocked.value && aiEditApiKey.value.trim().length > 0);
 const transcriptionProgressPercent = computed(() => Math.round((transcriptionProgress.value?.progress ?? 0) * 100));
 const canStartGuidedTranscription = computed(() =>
   Boolean(selectedTranscriptionAsset.value && selectedTranscriptionAsset.value.kind !== 'image' && transcriptionController.value === null),
@@ -1117,6 +1212,44 @@ watch(
     if (guidedFastAiEditorStep.value === 'review' && !hasGuidedFastAiEditorReviewContent.value) {
       guidedFastAiEditorStep.value = hasCompletedSelectedTranscript.value ? 'edit' : 'transcription';
     }
+  },
+  { flush: 'post' },
+);
+
+watch(
+  [
+    () => aiEditProviderId.value,
+    () => aiEditBaseUrl.value,
+    () => aiEditModel.value,
+    () => aiEditApiKeys.value,
+    () => aiEditPrompt.value,
+    () => aiClipPrompt.value,
+    () => aiEditTemperature.value,
+    () => aiEditMaxCompletionTokens.value,
+    () => aiEditContextWindowTokens.value,
+    () => aiEditJsonMode.value,
+  ],
+  () => {
+    writeAiLlmSessionSettings({
+      providerId: aiEditProviderId.value,
+      baseUrl: aiEditBaseUrl.value,
+      model: aiEditModel.value,
+      apiKeys: aiEditApiKeys.value,
+      prompt: aiEditPrompt.value,
+      clipPrompt: aiClipPrompt.value,
+      temperature: normalizeAiEditTemperature(aiEditTemperature.value),
+      maxCompletionTokens: normalizeAiEditMaxCompletionTokens(aiEditMaxCompletionTokens.value),
+      contextWindowTokens: normalizeAiEditContextWindowTokens(aiEditContextWindowTokens.value),
+      jsonMode: aiEditJsonMode.value,
+    });
+  },
+  { deep: true, immediate: true },
+);
+
+watch(
+  [() => transcriptionProviderId.value, () => transcriptionApiKey.value, () => apiKeyVaultUnlocked.value],
+  () => {
+    scheduleTranscriptionApiKeyVaultAutosave();
   },
   { flush: 'post' },
 );
@@ -2168,6 +2301,10 @@ function updateTranscriptionProvider(providerId: TranscriptionProviderId) {
   if (!provider.supportsPrompt) {
     transcriptionPrompt.value = '';
   }
+
+  if (apiKeyVaultSession.isUnlocked()) {
+    void loadTranscriptionApiKeyFromVault(providerId);
+  }
 }
 
 function updateTranscriptionApiKey(apiKey: string) {
@@ -2179,13 +2316,47 @@ function updateTranscriptionApiKey(apiKey: string) {
 
 function updateAiEditProvider(providerId: ChatCompletionsProviderId | string) {
   const preset = getChatCompletionsProviderPreset(providerId);
+  const modelPreset = findChatCompletionsModelPreset(preset.id, preset.defaultModel);
   aiEditProviderId.value = preset.id;
   aiEditBaseUrl.value = preset.baseUrl;
   aiEditModel.value = preset.defaultModel;
-  aiEditContextWindowTokens.value = preset.defaultContextWindowTokens ?? null;
+  aiEditContextWindowTokens.value = modelPreset?.contextWindowTokens ?? preset.defaultContextWindowTokens ?? null;
+  aiEditMaxCompletionTokens.value = defaultAiEditMaxCompletionTokens(preset, modelPreset);
   aiEditError.value = null;
   aiClipError.value = null;
   fastAiClipMakerError.value = null;
+  if (apiKeyVaultSession.isUnlocked()) {
+    void loadAiEditApiKeyFromVault(preset.id);
+  }
+}
+
+function updateAiEditModel(model: string) {
+  aiEditModel.value = model;
+  const modelPreset = findChatCompletionsModelPreset(aiEditProviderId.value, model);
+  if (!modelPreset) {
+    return;
+  }
+
+  aiEditBaseUrl.value = selectedAiEditProvider.value.baseUrl;
+  aiEditContextWindowTokens.value = modelPreset.contextWindowTokens ?? selectedAiEditProvider.value.defaultContextWindowTokens ?? null;
+  aiEditMaxCompletionTokens.value = defaultAiEditMaxCompletionTokens(selectedAiEditProvider.value, modelPreset);
+}
+
+function updateAiEditApiKey(apiKey: string) {
+  aiEditApiKeys.value = {
+    ...aiEditApiKeys.value,
+    [aiEditProviderId.value]: apiKey,
+  };
+}
+
+function defaultAiEditMaxCompletionTokens(
+  provider: ReturnType<typeof getChatCompletionsProviderPreset>,
+  modelPreset?: ChatCompletionsModelPreset,
+) {
+  const defaultMaxCompletionTokens =
+    modelPreset?.defaultMaxCompletionTokens ?? provider.defaultMaxCompletionTokens ?? AI_EDIT_DEFAULT_MAX_COMPLETION_TOKENS;
+  const normalized = normalizeAiEditMaxCompletionTokens(defaultMaxCompletionTokens);
+  return modelPreset?.maxOutputTokens ? Math.min(normalized, modelPreset.maxOutputTokens) : normalized;
 }
 
 async function refreshApiKeyVaultStatus() {
@@ -2215,6 +2386,8 @@ async function createVault(password: string) {
 async function unlockVault(password: string) {
   await runApiKeyVaultAction(async () => {
     await apiKeyVaultSession.unlock(password);
+    await loadAiEditApiKeyFromVault(aiEditProviderId.value);
+    await loadTranscriptionApiKeyFromVault(transcriptionProviderId.value);
   });
 }
 
@@ -2235,12 +2408,152 @@ async function clearVault() {
 
 async function saveCurrentApiKeyToVault(credential: ApiKeyVaultCredentialTarget) {
   await runApiKeyVaultAction(async () => {
+    const apiKey = apiKeyVaultCurrentApiKey.value;
     await apiKeyVaultSession.saveCredential({
       ...credential,
-      apiKey: apiKeyVaultCurrentApiKey.value,
+      apiKey,
     });
+    if (credential.scope === 'transcription') {
+      const providerId =
+        credential.providerId === 'openai-whisper' || credential.providerId === 'assemblyai'
+          ? credential.providerId
+          : transcriptionProviderId.value;
+      lastSavedTranscriptionApiKeyVaultFingerprint = transcriptionApiKeyVaultFingerprint(providerId, apiKey);
+      transcriptionApiKeyVaultSaveStatus.value = 'Saved to vault.';
+    }
     projectStatus.value = 'API key saved to local vault';
   });
+}
+
+async function saveCurrentAiEditApiKeyToVault() {
+  apiKeyVaultContext.value = { kind: 'llm' };
+  await saveCurrentApiKeyToVault(currentAiEditVaultCredentialTarget());
+}
+
+async function saveCurrentTranscriptionApiKeyToVault() {
+  apiKeyVaultContext.value = { kind: 'transcription' };
+  await saveCurrentApiKeyToVault(currentTranscriptionVaultCredentialTarget());
+  lastSavedTranscriptionApiKeyVaultFingerprint = transcriptionApiKeyVaultFingerprint();
+  transcriptionApiKeyVaultSaveStatus.value = 'Saved to vault.';
+}
+
+async function loadAiEditApiKeyFromVault(providerId: ChatCompletionsProviderId | string) {
+  if (!apiKeyVaultSession.isUnlocked()) {
+    return;
+  }
+
+  try {
+    const credential = await apiKeyVaultSession.loadCredential(`llm:${providerId}`);
+    if (credential.scope !== 'llm') {
+      return;
+    }
+    aiEditApiKeys.value = {
+      ...aiEditApiKeys.value,
+      [providerId]: credential.apiKey,
+    };
+  } catch {
+    // Missing provider keys are normal; do not surface a vault error for auto-load.
+  }
+}
+
+async function loadTranscriptionApiKeyFromVault(providerId: TranscriptionProviderId) {
+  if (!apiKeyVaultSession.isUnlocked()) {
+    return;
+  }
+
+  try {
+    const credential = await apiKeyVaultSession.loadCredential(`transcription:${providerId}`);
+    if (credential.scope !== 'transcription') {
+      return;
+    }
+    transcriptionApiKeys.value = {
+      ...transcriptionApiKeys.value,
+      [providerId]: credential.apiKey,
+    };
+    lastSavedTranscriptionApiKeyVaultFingerprint = transcriptionApiKeyVaultFingerprint(providerId, credential.apiKey);
+    transcriptionApiKeyVaultSaveStatus.value = 'Loaded from vault.';
+  } catch {
+    // Missing provider keys are normal; do not surface a vault error for auto-load.
+  }
+}
+
+function currentAiEditVaultCredentialTarget(): ApiKeyVaultCredentialTarget {
+  return {
+    id: `llm:${aiEditProviderId.value}`,
+    label: `${selectedAiEditProvider.value.label} API key`,
+    scope: 'llm',
+    providerId: aiEditProviderId.value,
+    metadata: {
+      providerLabel: selectedAiEditProvider.value.label,
+      baseUrl: aiEditBaseUrl.value,
+      model: aiEditModel.value,
+    },
+  };
+}
+
+function currentTranscriptionVaultCredentialTarget(): ApiKeyVaultCredentialTarget {
+  return {
+    id: `transcription:${transcriptionProviderId.value}`,
+    label: `${selectedTranscriptionProvider.value.capabilities.label} API key`,
+    scope: 'transcription',
+    providerId: transcriptionProviderId.value,
+    metadata: {
+      providerLabel: selectedTranscriptionProvider.value.capabilities.label,
+    },
+  };
+}
+
+function transcriptionApiKeyVaultFingerprint(providerId = transcriptionProviderId.value, apiKey = transcriptionApiKey.value) {
+  return `${providerId}\n${apiKey.trim()}`;
+}
+
+function scheduleTranscriptionApiKeyVaultAutosave() {
+  if (transcriptionApiKeyVaultAutosaveTimer !== null) {
+    clearTimeout(transcriptionApiKeyVaultAutosaveTimer);
+    transcriptionApiKeyVaultAutosaveTimer = null;
+  }
+
+  if (!apiKeyVaultSession.isUnlocked() || !transcriptionApiKey.value.trim()) {
+    transcriptionApiKeyVaultSaveStatus.value = null;
+    return;
+  }
+
+  const fingerprint = transcriptionApiKeyVaultFingerprint();
+  if (fingerprint === lastSavedTranscriptionApiKeyVaultFingerprint) {
+    transcriptionApiKeyVaultSaveStatus.value = 'Saved to vault.';
+    return;
+  }
+
+  transcriptionApiKeyVaultSaveStatus.value = 'Autosaving to vault...';
+  transcriptionApiKeyVaultAutosaveTimer = setTimeout(() => {
+    transcriptionApiKeyVaultAutosaveTimer = null;
+    void saveTranscriptionApiKeyToVaultSilently(fingerprint);
+  }, API_KEY_VAULT_AUTOSAVE_DELAY_MS);
+}
+
+async function saveTranscriptionApiKeyToVaultSilently(expectedFingerprint: string) {
+  if (!apiKeyVaultSession.isUnlocked() || !transcriptionApiKey.value.trim()) {
+    transcriptionApiKeyVaultSaveStatus.value = null;
+    return;
+  }
+  if (transcriptionApiKeyVaultFingerprint() !== expectedFingerprint) {
+    scheduleTranscriptionApiKeyVaultAutosave();
+    return;
+  }
+
+  try {
+    await apiKeyVaultSession.saveCredential({
+      ...currentTranscriptionVaultCredentialTarget(),
+      apiKey: transcriptionApiKey.value,
+    });
+    lastSavedTranscriptionApiKeyVaultFingerprint = expectedFingerprint;
+    transcriptionApiKeyVaultSaveStatus.value = 'Saved to vault.';
+    projectStatus.value = 'Transcription API key saved to local vault';
+    await refreshApiKeyVaultStatus();
+  } catch (error) {
+    transcriptionApiKeyVaultSaveStatus.value = 'Vault autosave failed.';
+    apiKeyVaultError.value = errorMessage(error);
+  }
 }
 
 async function useSavedApiKey(id: ApiKeyVaultCredentialId) {
@@ -2251,21 +2564,25 @@ async function useSavedApiKey(id: ApiKeyVaultCredentialId) {
         updateTranscriptionProvider(credential.providerId);
       }
       updateTranscriptionApiKey(credential.apiKey);
+      lastSavedTranscriptionApiKeyVaultFingerprint = transcriptionApiKeyVaultFingerprint(transcriptionProviderId.value, credential.apiKey);
+      transcriptionApiKeyVaultSaveStatus.value = 'Loaded from vault.';
     } else if (credential.scope === 'llm') {
       updateAiEditProvider(credential.providerId ?? aiEditProviderId.value);
-      aiEditApiKey.value = credential.apiKey;
+      updateAiEditApiKey(credential.apiKey);
       const baseUrl = typeof credential.metadata?.baseUrl === 'string' ? credential.metadata.baseUrl : '';
       const model = typeof credential.metadata?.model === 'string' ? credential.metadata.model : '';
       if (baseUrl) {
         aiEditBaseUrl.value = baseUrl;
       }
       if (model) {
-        aiEditModel.value = model;
+        updateAiEditModel(model);
       }
     } else if (apiKeyVaultContext.value.kind === 'transcription') {
       updateTranscriptionApiKey(credential.apiKey);
+      lastSavedTranscriptionApiKeyVaultFingerprint = transcriptionApiKeyVaultFingerprint(transcriptionProviderId.value, credential.apiKey);
+      transcriptionApiKeyVaultSaveStatus.value = 'Loaded from vault.';
     } else {
-      aiEditApiKey.value = credential.apiKey;
+      updateAiEditApiKey(credential.apiKey);
     }
     projectStatus.value = 'API key loaded from local vault';
   });
@@ -4976,7 +5293,12 @@ watch(
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload);
-  void refreshApiKeyVaultStatus();
+  void refreshApiKeyVaultStatus().then(() => {
+    if (apiKeyVaultSession.isUnlocked()) {
+      void loadAiEditApiKeyFromVault(aiEditProviderId.value);
+      void loadTranscriptionApiKeyFromVault(transcriptionProviderId.value);
+    }
+  });
   void syncProjectFromRoute({ confirmDiscard: false });
 });
 
@@ -4991,10 +5313,12 @@ onBeforeUnmount(() => {
   resolveAiClipChunkingConfirmation('cancel');
   cancelAiClipExport();
   resolveTranscriptReuse(null);
-  apiKeyVaultSession.lock();
   revokeExportUrl();
   revokeAiClipExportUrls();
   timelineAudio.destroy();
+  if (transcriptionApiKeyVaultAutosaveTimer !== null) {
+    clearTimeout(transcriptionApiKeyVaultAutosaveTimer);
+  }
   for (const url of objectUrls) {
     URL.revokeObjectURL(url);
   }
@@ -5199,6 +5523,18 @@ onBeforeUnmount(() => {
                     <span>Vault</span>
                   </button>
 
+                  <button
+                    v-if="apiKeyVaultUnlocked"
+                    class="secondary-action compact transcription-vault-action"
+                    type="button"
+                    title="Save current transcription key to vault"
+                    :disabled="isTranscribing || !canSaveTranscriptionApiKeyToVault"
+                    @click="saveCurrentTranscriptionApiKeyToVault"
+                  >
+                    <Save :size="14" />
+                    <span>Save</span>
+                  </button>
+
                   <label class="export-field compact">
                     <span>Language</span>
                     <input
@@ -5226,6 +5562,7 @@ onBeforeUnmount(() => {
 
                 <p class="transcription-disclosure">
                   Remote transcription sends this media to {{ selectedTranscriptionProvider.capabilities.label }}. Keys stay session-only unless you save them to the local vault.
+                  <span v-if="transcriptionApiKeyVaultSaveStatus"> {{ transcriptionApiKeyVaultSaveStatus }}</span>
                 </p>
 
                 <div class="guided-transcription-actions">
@@ -5273,6 +5610,8 @@ onBeforeUnmount(() => {
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
+            :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
             :ai-clip-prompt="aiClipPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5300,8 +5639,8 @@ onBeforeUnmount(() => {
             :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
             @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
-            @update:ai-edit-model="aiEditModel = $event"
-            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-model="updateAiEditModel"
+            @update:ai-edit-api-key="updateAiEditApiKey"
             @update:ai-clip-prompt="aiClipPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5322,6 +5661,7 @@ onBeforeUnmount(() => {
             @cancel-ai-clip-export="cancelAiClipExport"
             @clear-ai-clip-export-results="clearAiClipExportResults"
             @open-api-key-vault="openApiKeyVault('llm')"
+            @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -5353,6 +5693,8 @@ onBeforeUnmount(() => {
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
+            :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
             :ai-clip-prompt="aiClipPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5380,8 +5722,8 @@ onBeforeUnmount(() => {
             :preview-candidate-id="aiClipPreviewSource === 'fast-ai-clip-maker' ? aiClipPreviewCandidateId : null"
             @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
-            @update:ai-edit-model="aiEditModel = $event"
-            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-model="updateAiEditModel"
+            @update:ai-edit-api-key="updateAiEditApiKey"
             @update:ai-clip-prompt="aiClipPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5402,6 +5744,7 @@ onBeforeUnmount(() => {
             @cancel-ai-clip-export="cancelAiClipExport"
             @clear-ai-clip-export-results="clearAiClipExportResults"
             @open-api-key-vault="openApiKeyVault('llm')"
+            @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -5419,6 +5762,8 @@ onBeforeUnmount(() => {
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
+            :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
             :ai-edit-prompt="aiEditPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5430,8 +5775,8 @@ onBeforeUnmount(() => {
             @request-transcription="goToGuidedFastAiEditorStep('transcription')"
             @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
-            @update:ai-edit-model="aiEditModel = $event"
-            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-model="updateAiEditModel"
+            @update:ai-edit-api-key="updateAiEditApiKey"
             @update:ai-edit-prompt="aiEditPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5445,6 +5790,7 @@ onBeforeUnmount(() => {
             @apply-edit="applyGuidedFastAiEditorEdit"
             @clear-selections="clearGuidedFastAiEditorHighlights"
             @open-api-key-vault="openApiKeyVault('llm')"
+            @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -5475,6 +5821,8 @@ onBeforeUnmount(() => {
             :ai-edit-base-url="aiEditBaseUrl"
             :ai-edit-model="aiEditModel"
             :ai-edit-api-key="aiEditApiKey"
+            :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
             :ai-edit-prompt="aiEditPrompt"
             :ai-edit-temperature="normalizedAiEditTemperature"
             :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5486,8 +5834,8 @@ onBeforeUnmount(() => {
             @request-transcription="goToGuidedFastAiEditorStep('transcription')"
             @update:ai-edit-provider-id="updateAiEditProvider"
             @update:ai-edit-base-url="aiEditBaseUrl = $event"
-            @update:ai-edit-model="aiEditModel = $event"
-            @update:ai-edit-api-key="aiEditApiKey = $event"
+            @update:ai-edit-model="updateAiEditModel"
+            @update:ai-edit-api-key="updateAiEditApiKey"
             @update:ai-edit-prompt="aiEditPrompt = $event"
             @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
             @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5501,6 +5849,7 @@ onBeforeUnmount(() => {
             @apply-edit="applyGuidedFastAiEditorEdit"
             @clear-selections="clearGuidedFastAiEditorHighlights"
             @open-api-key-vault="openApiKeyVault('llm')"
+            @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
             @seek="seekTranscriptSource"
           />
         </section>
@@ -5592,6 +5941,9 @@ onBeforeUnmount(() => {
               :progress="transcriptionProgress"
               :is-transcribing="isTranscribing"
               :error="transcriptionError"
+              :is-vault-unlocked="apiKeyVaultUnlocked"
+              :can-save-api-key-to-vault="canSaveTranscriptionApiKeyToVault"
+              :api-key-vault-save-status="transcriptionApiKeyVaultSaveStatus"
               @update:provider-id="updateTranscriptionProvider"
               @update:api-key="updateTranscriptionApiKey"
               @update:language="transcriptionLanguage = $event"
@@ -5603,6 +5955,7 @@ onBeforeUnmount(() => {
               @delete="deleteSelectedTranscript"
               @import-transcript="importTranscriptFile"
               @open-api-key-vault="openApiKeyVault('transcription')"
+              @save-api-key-to-vault="saveCurrentTranscriptionApiKeyToVault"
             />
 
             <TranscriptPanel
@@ -5619,6 +5972,8 @@ onBeforeUnmount(() => {
               :ai-edit-base-url="aiEditBaseUrl"
               :ai-edit-model="aiEditModel"
               :ai-edit-api-key="aiEditApiKey"
+              :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+              :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
               :ai-edit-prompt="aiEditPrompt"
               :ai-edit-temperature="normalizedAiEditTemperature"
               :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5639,8 +5994,8 @@ onBeforeUnmount(() => {
               @apply-edit="applyTranscriptPreEdit"
               @update:ai-edit-provider-id="updateAiEditProvider"
               @update:ai-edit-base-url="aiEditBaseUrl = $event"
-              @update:ai-edit-model="aiEditModel = $event"
-              @update:ai-edit-api-key="aiEditApiKey = $event"
+              @update:ai-edit-model="updateAiEditModel"
+              @update:ai-edit-api-key="updateAiEditApiKey"
               @update:ai-edit-prompt="aiEditPrompt = $event"
               @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
               @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5651,6 +6006,7 @@ onBeforeUnmount(() => {
               @use-ai-edit-proposal="useAiEditProposal"
               @clear-ai-edit-proposal="clearAiEditProposal"
               @open-api-key-vault="openApiKeyVault('llm')"
+              @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
               @generate-captions="generateSelectedCaptionTrack"
               @remove-captions="removeSelectedCaptionTrack"
               @download-captions="downloadTranscriptCaptions"
@@ -5665,6 +6021,8 @@ onBeforeUnmount(() => {
               :ai-edit-base-url="aiEditBaseUrl"
               :ai-edit-model="aiEditModel"
               :ai-edit-api-key="aiEditApiKey"
+              :is-ai-edit-vault-unlocked="apiKeyVaultUnlocked"
+              :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
               :ai-clip-prompt="aiClipPrompt"
               :ai-edit-temperature="normalizedAiEditTemperature"
               :ai-edit-max-completion-tokens="normalizedAiEditMaxCompletionTokens"
@@ -5691,8 +6049,8 @@ onBeforeUnmount(() => {
               :saved-proposal-count="savedAiClipProposalCount"
               @update:ai-edit-provider-id="updateAiEditProvider"
               @update:ai-edit-base-url="aiEditBaseUrl = $event"
-              @update:ai-edit-model="aiEditModel = $event"
-              @update:ai-edit-api-key="aiEditApiKey = $event"
+              @update:ai-edit-model="updateAiEditModel"
+              @update:ai-edit-api-key="updateAiEditApiKey"
               @update:ai-clip-prompt="aiClipPrompt = $event"
               @update:ai-edit-temperature="aiEditTemperature = normalizeAiEditTemperature($event)"
               @update:ai-edit-max-completion-tokens="aiEditMaxCompletionTokens = normalizeAiEditMaxCompletionTokens($event)"
@@ -5710,6 +6068,7 @@ onBeforeUnmount(() => {
               @clear-ai-clip-export-results="clearAiClipExportResults"
               @request-transcription="revealWorkspaceSection('transcription')"
               @open-api-key-vault="openApiKeyVault('llm')"
+              @save-ai-edit-api-key-to-vault="saveCurrentAiEditApiKeyToVault"
               @seek="seekTranscriptSource"
             />
 
