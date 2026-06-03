@@ -34,6 +34,9 @@ interface WebMOutputPipeline {
   readonly audioSource: AudioBufferSource | null;
 }
 
+type ExportCanvas = HTMLCanvasElement | OffscreenCanvas;
+type ExportCanvasRenderingContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 interface EncodableTimelineAudio {
   readonly buffer: AudioBuffer;
   readonly codec: AudioCodec;
@@ -65,10 +68,26 @@ export const webCodecsWebMExporter: ProjectExporter = {
 export async function exportProjectWithWebCodecsWebM(
   options: WebCodecsWebMExportOptions,
 ): Promise<WebCodecsWebMExportResult> {
+  const { project, ...settings } = options;
+  const { exportProjectWithWebCodecsWorkerFallback } = await import('./export-worker-client');
+  return exportProjectWithWebCodecsWorkerFallback(
+    'webm',
+    project,
+    settings,
+    exportProjectWithWebCodecsWebMOnCurrentThread,
+  );
+}
+
+export async function exportProjectWithWebCodecsWebMOnCurrentThread(
+  options: WebCodecsWebMExportOptions,
+): Promise<WebCodecsWebMExportResult> {
   try {
     return await exportProjectWithWebCodecsWebMOnly(options);
   } catch (error) {
     if (!shouldFallbackToMediaRecorder(error)) {
+      throw error;
+    }
+    if (typeof document === 'undefined') {
       throw error;
     }
 
@@ -106,11 +125,8 @@ async function exportProjectWithWebCodecsWebMOnly(
     throw new WebCodecsWebMExportError('No browser-supported WebM video encoder is available.', true);
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-
-  const context = canvas.getContext('2d', { alpha: false });
+  const canvas = createExportCanvas(width, height);
+  const context = canvas.getContext('2d', { alpha: false }) as ExportCanvasRenderingContext2D | null;
   if (!context) {
     throw new WebCodecsWebMExportError('Canvas 2D rendering is not available.');
   }
@@ -286,7 +302,7 @@ async function getPreferredAudioCodec(
 }
 
 function createWebMOutputPipeline(options: {
-  readonly canvas: HTMLCanvasElement;
+  readonly canvas: ExportCanvas;
   readonly fps: number;
   readonly totalFrames: number;
   readonly videoCodec: VideoCodec;
@@ -330,4 +346,19 @@ function shouldFallbackToMediaRecorder(error: unknown) {
 
 function throwIfAborted(signal?: AbortSignal) {
   signal?.throwIfAborted();
+}
+
+function createExportCanvas(width: number, height: number): ExportCanvas {
+  if (typeof OffscreenCanvas !== 'undefined' && typeof document === 'undefined') {
+    return new OffscreenCanvas(width, height);
+  }
+
+  if (typeof document === 'undefined') {
+    throw new WebCodecsWebMExportError('Canvas 2D rendering is not available in this worker.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }

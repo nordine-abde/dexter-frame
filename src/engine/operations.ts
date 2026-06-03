@@ -609,7 +609,7 @@ export function generateCaptionTrackFromTranscript(
   const track: CaptionTrack = {
     id,
     name: normalizeName(input.name, existingTrack?.name ?? `${asset.name} Captions`),
-    cues: generateCaptionCuesForTranscript(project, transcript),
+    cues: input.cues ?? createTimelineCaptionCuesFromTranscript(project, transcript),
     editable: false,
     hidden: input.hidden ?? existingTrack?.hidden ?? false,
     source: {
@@ -1311,7 +1311,7 @@ function findGeneratedCaptionTrackIdForTranscript(
   );
 }
 
-function generateCaptionCuesForTranscript(project: EditorProject, transcript: TranscriptDocument): readonly CaptionCue[] {
+export function createTimelineCaptionCuesFromTranscript(project: EditorProject, transcript: TranscriptDocument): readonly CaptionCue[] {
   const cues: CaptionCue[] = [];
   const sourceCues = createSourceCaptionCuesFromTranscript(transcript);
   const wordsById = new Map(transcript.words.map((word) => [word.id, word]));

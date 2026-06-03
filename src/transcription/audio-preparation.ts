@@ -2,6 +2,7 @@ import type {
   InputAudioTrack,
   WrappedAudioBuffer,
 } from "./mediabunny-audio-extraction";
+import * as mediabunnyAudioExtraction from "./mediabunny-audio-extraction";
 
 import { TranscriptionError, type TranscriptionProgress } from "./types";
 
@@ -17,10 +18,7 @@ const PCM_ACCUMULATOR_CHUNK_SAMPLES = 1_048_576;
 const RESAMPLE_TIME_EPSILON_SECONDS = 1e-9;
 
 type TranscriptionAudioSourceKind = "audio" | "video";
-type MediabunnyAudioExtractionModule = Pick<
-  typeof import("./mediabunny-audio-extraction"),
-  "ALL_FORMATS" | "AudioBufferSink" | "BlobSource" | "Input"
->;
+type MediabunnyAudioExtractionModule = typeof mediabunnyAudioExtraction;
 
 export interface PrepareTranscriptionAudioUploadInput {
   readonly jobId: string;
@@ -399,7 +397,7 @@ async function extractVideoAudioToSpeechPcm16(
 }
 
 async function loadMediabunnyAudioExtractionModule(): Promise<MediabunnyAudioExtractionModule> {
-  return await import("./mediabunny-audio-extraction");
+  return mediabunnyAudioExtraction;
 }
 
 async function assertMediabunnyAudioTrackCanDecode(audioTrack: InputAudioTrack): Promise<void> {

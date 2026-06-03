@@ -248,6 +248,7 @@ export interface GenerateCaptionTrackFromTranscriptInput {
   readonly transcriptId: TranscriptDocumentId;
   readonly id?: CaptionTrackId;
   readonly existingCaptionTrackId?: CaptionTrackId;
+  readonly cues?: readonly CaptionCue[];
   readonly name?: string;
   readonly language?: string;
   readonly hidden?: boolean;

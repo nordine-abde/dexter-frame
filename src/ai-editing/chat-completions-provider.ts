@@ -5,14 +5,16 @@ import {
   readChatCompletionJsonResponse,
   type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
-import { createAiClipTranscriptSlice } from "../ai-clipping/chunking";
+import {
+  createAiEditTranscriptSliceLocal,
+  normalizeAiEditProposalLocal,
+  postProcessAiEditProposalLocal,
+  resolveAiEditProposalLocal,
+} from "../ai/ai-local-compute-client";
 import { preflightAiEditProposal } from "./chunking";
 import {
   DEFAULT_AI_EDITING_SYSTEM_PROMPT,
   buildAiEditUserContent,
-  normalizeAiEditProposal,
-  parseAiEditJson,
-  resolveAiEditProposalRanges,
 } from "./proposal";
 import type {
   AiEditCompletionSettings,
@@ -87,14 +89,12 @@ export async function createChatCompletionsAiEditProposal(
     ],
     options.signal,
   );
-  const parsed = parseAiEditJson(rawText);
-  const proposal = normalizeAiEditProposal(parsed, request.transcript);
-  const resolved = resolveAiEditProposalRanges(request.transcript, proposal);
+  const processed = await postProcessAiEditProposalLocal(rawText, request.transcript, { signal: options.signal });
 
   return {
-    proposal,
-    ranges: resolved.ranges,
-    warnings: [...preflight.warnings, ...resolved.warnings],
+    proposal: processed.proposal,
+    ranges: processed.ranges,
+    warnings: [...preflight.warnings, ...processed.warnings],
     rawText,
     mode: "single-shot",
     preflight,
@@ -117,7 +117,7 @@ async function createChunkedChatCompletionsAiEditProposal(
   const rejectedRanges: AiEditRejectedRange[] = [];
 
   for (const chunk of preflight.chunks) {
-    const chunkTranscript = createAiClipTranscriptSlice(request.transcript, chunk);
+    const chunkTranscript = await createAiEditTranscriptSliceLocal(request.transcript, chunk, { signal: options.signal });
     const rawText = await fetchChatCompletionText(
       request.settings,
       apiKey,
@@ -137,7 +137,7 @@ async function createChunkedChatCompletionsAiEditProposal(
 
     let chunkProposal: AiEditProposal;
     try {
-      chunkProposal = normalizeAiEditProposal(parseAiEditJson(rawText), request.transcript);
+      chunkProposal = await normalizeAiEditProposalLocal(rawText, request.transcript, { signal: options.signal });
     } catch (error) {
       if (error instanceof AiEditingError && error.code === "empty_proposal") {
         proposalWarnings.push(`AI editing ${chunk.id} returned no usable keep ranges.`);
@@ -168,7 +168,7 @@ async function createChunkedChatCompletionsAiEditProposal(
     rejectedRanges: rejectedRanges.length > 0 ? rejectedRanges : undefined,
     warnings: proposalWarnings,
   };
-  const resolved = resolveAiEditProposalRanges(request.transcript, combinedProposal);
+  const resolved = await resolveAiEditProposalLocal(combinedProposal, request.transcript, { signal: options.signal });
   const finalProposal = {
     ...combinedProposal,
     warnings: resolved.warnings,

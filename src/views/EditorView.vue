@@ -38,14 +38,13 @@ import {
   AiClippingError,
   buildAiClipExportProject,
   createChatCompletionsAiClipProposal,
-  preflightAiClipProposal,
   type AiClipChunkingOptions,
   type AiClipCompletionSettings,
-  type AiClipPreflightRequest,
   type AiClipPreflightResult,
   type AiClipResolvedCandidate,
   type AiClipValidatedProposal,
 } from '../ai-clipping';
+import { preflightAiClipProposalOffMainThread } from '../ai/preflight-worker-client';
 import {
   DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID,
   getChatCompletionsProviderPreset,
@@ -99,6 +98,7 @@ import {
   type FastModeOutputRequest,
   type FastModeRunRecord,
 } from '../fast-modes';
+import { computeMediaHashOffMainThread } from '../media';
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
 import {
@@ -113,12 +113,14 @@ import {
 } from '../storage/project-store';
 import {
   TranscriptionError,
-  cloneTranscriptForAsset,
+  cloneCachedTranscriptOffMain,
+  createTimelineCaptionCuesOffMain,
   getTranscriptionProvider,
   listTranscriptCacheCandidates,
-  parseTranscriptImportFile,
+  parseTranscriptImportFileOffMain,
   prepareTranscriptionAudioUpload,
   saveTranscriptToCache,
+  transcribeWithProviderOffMain,
   transcriptionProviderIds,
   type TranscriptDocument,
   type TranscriptMetadataValue,
@@ -165,9 +167,6 @@ const AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiEditProposalId';
 const AI_CLIP_METADATA_VERSION = 1;
 const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
-const FULL_MEDIA_HASH_MAX_BYTES = 250 * 1024 * 1024;
-const MEDIA_FINGERPRINT_SAMPLE_BYTES = 1024 * 1024;
-const MEDIA_FINGERPRINT_SAMPLE_COUNT = 5;
 
 const route = useRoute();
 const router = useRouter();
@@ -306,14 +305,6 @@ interface AiClipChunkingConfirmationState {
   readonly flow: AiClipChunkingConfirmationFlow;
   readonly preflight: AiClipPreflightResult;
   readonly dedupPreflight: AiClipPreflightResult | null;
-}
-
-interface AiClipPreflightWorkerResponseMessage {
-  readonly id: number;
-  readonly result?: AiClipPreflightResult;
-  readonly error?: {
-    readonly message: string;
-  };
 }
 
 interface AiClipChunkingBlockedResolution {
@@ -1440,7 +1431,7 @@ async function importFile(file: File) {
 
   projectStatus.value = `Importing ${file.name}`;
   try {
-    const [metadata, mediaHash] = await Promise.all([readMediaMetadata(url, kind), computeMediaHash(file)]);
+    const [metadata, mediaHash] = await Promise.all([readMediaMetadata(url, kind), computeMediaHashOffMainThread(file)]);
     const asset = engine.addMediaAsset({
       kind,
       name: file.name,
@@ -2389,7 +2380,8 @@ async function startTranscription(options: StartTranscriptionOptions = {}): Prom
         onProgress: updateTranscriptionProgress,
       },
     );
-    const providerTranscript = await selectedTranscriptionProvider.value.transcribe(
+    const providerTranscript = await transcribeWithProviderOffMain(
+      selectedTranscriptionProvider.value.capabilities.id,
       {
         jobId,
         sourceAssetId: asset.id,
@@ -2468,7 +2460,7 @@ async function ensureMediaHashForAsset(asset: EditorAsset, file: File | Blob): P
   }
 
   projectStatus.value = 'Fingerprinting media';
-  const mediaHash = await computeMediaHash(file);
+  const mediaHash = await computeMediaHashOffMainThread(file);
   const sourceAsset = project.value.mediaAssets[asset.id];
   if (!sourceAsset) {
     return mediaHash;
@@ -2536,7 +2528,7 @@ async function reuseCachedTranscriptForAsset(
   mediaHash: string,
   status: string,
 ): Promise<TranscriptDocument> {
-  const clonedTranscript = cloneTranscriptForAsset(sourceTranscript, {
+  const clonedTranscript = await cloneCachedTranscriptOffMain(sourceTranscript, {
     sourceAssetId: asset.id,
     sourceAssetName: asset.name,
     sourceDuration: asset.duration,
@@ -2644,7 +2636,7 @@ async function importTranscriptFile(file: File) {
   const sourceFile = assetFiles.get(asset.id);
   const mediaHash = sourceFile ? await ensureMediaHashForAsset(asset, sourceFile) : readAssetMediaHash(asset);
   try {
-    const transcript = await parseTranscriptImportFile(file, {
+    const transcript = await parseTranscriptImportFileOffMain(file, {
       sourceAssetId: asset.id,
       sourceAssetName: asset.name,
       sourceDuration: asset.duration,
@@ -3010,63 +3002,6 @@ function withAiClipDedupPreflight(preflight: AiClipPreflightResult): AiClipPrefl
   };
 }
 
-function preflightAiClipProposalOffMainThread(request: AiClipPreflightRequest): Promise<AiClipPreflightResult> {
-  if (typeof Worker === 'undefined') {
-    return Promise.resolve(preflightAiClipProposal(request));
-  }
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let worker: Worker;
-    const requestId = Date.now() + Math.floor(Math.random() * 1_000_000);
-
-    const settle = (callback: () => void) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      worker.terminate();
-      callback();
-    };
-
-    try {
-      worker = new Worker(new URL('../ai-clipping/preflight-worker.ts', import.meta.url), { type: 'module' });
-    } catch {
-      resolve(preflightAiClipProposal(request));
-      return;
-    }
-
-    worker.onmessage = (event: MessageEvent<AiClipPreflightWorkerResponseMessage>) => {
-      const message = event.data;
-      if (message.id !== requestId) {
-        return;
-      }
-
-      settle(() => {
-        if (message.result) {
-          resolve(message.result);
-          return;
-        }
-
-        reject(new Error(message.error?.message || 'AI clipping preflight failed.'));
-      });
-    };
-
-    worker.onerror = () => {
-      settle(() => {
-        try {
-          resolve(preflightAiClipProposal(request));
-        } catch (error) {
-          reject(error);
-        }
-      });
-    };
-
-    worker.postMessage({ id: requestId, request });
-  });
-}
-
 function isBlockedAiClipChunkingResolution(
   resolution: AiClipChunkingResolution,
 ): resolution is AiClipChunkingBlockedResolution {
@@ -3257,7 +3192,7 @@ async function startFastAiClipMakerRun(request: FastAiClipMakerGenerateRequest =
     throwIfAborted(controller.signal);
 
     fastAiClipMakerPhase.value = 'Generating captions';
-    ensureFastAiClipMakerCaptionTrack(transcript, run);
+    await ensureFastAiClipMakerCaptionTrack(transcript, run);
     await persistCurrentProjectToBrowser('Fast AI Clip Maker captions saved');
     fastAiClipMakerPhase.value = 'Review';
     projectStatus.value = `Fast AI Clip Maker generated ${run.candidates.length} candidates`;
@@ -3823,7 +3758,7 @@ function addTranscriptRangeToTimeline(payload: { assetId: string; start: number;
   selectedMediaAssetId.value = asset.id;
 }
 
-function generateSelectedCaptionTrack() {
+async function generateSelectedCaptionTrack() {
   const transcript = selectedTranscript.value;
   if (!transcript) {
     return;
@@ -3831,7 +3766,8 @@ function generateSelectedCaptionTrack() {
 
   const replacing = selectedCaptionTrack.value !== null;
   try {
-    const track = engine.generateCaptionTrackFromTranscript({ transcriptId: transcript.id });
+    const cues = await createTimelineCaptionCuesOffMain({ project: project.value, transcript });
+    const track = engine.generateCaptionTrackFromTranscript({ transcriptId: transcript.id, cues });
     projectStatus.value = `${replacing ? 'Replaced' : 'Generated'} ${track.cues.length} caption cues`;
   } catch (error) {
     projectStatus.value = errorMessage(error);
@@ -4045,14 +3981,16 @@ function replaceProjectWithFastModeRun(run: FastModeRunRecord) {
   );
 }
 
-function ensureFastAiClipMakerCaptionTrack(transcript: TranscriptDocument, run: FastModeRunRecord) {
+async function ensureFastAiClipMakerCaptionTrack(transcript: TranscriptDocument, run: FastModeRunRecord) {
   const existingTrack = selectedCaptionTrack.value;
   if (existingTrack?.source?.transcriptId === transcript.id && existingTrack.source.sourceAssetId === transcript.sourceAssetId) {
     return existingTrack;
   }
 
+  const cues = await createTimelineCaptionCuesOffMain({ project: project.value, transcript });
   return engine.generateCaptionTrackFromTranscript({
     transcriptId: transcript.id,
+    cues,
     name: `${transcript.sourceAssetName} Captions`,
     metadata: {
       source: 'fast-ai-clip-maker',
@@ -4914,71 +4852,6 @@ async function readMediaMetadata(url: string, kind: EditorAsset['kind']) {
     media.src = url;
     media.load();
   });
-}
-
-async function computeMediaHash(blob: Blob) {
-  if (blob.size <= FULL_MEDIA_HASH_MAX_BYTES) {
-    return computeArrayBufferSha256(await blob.arrayBuffer());
-  }
-
-  return computeSampledMediaFingerprint(blob);
-}
-
-async function computeSampledMediaFingerprint(blob: Blob) {
-  const sampleRanges = mediaFingerprintSampleRanges(blob.size);
-  const sampleBuffers = await Promise.all(sampleRanges.map((range) => blob.slice(range.start, range.end).arrayBuffer()));
-  const header = new TextEncoder().encode(
-    [
-      'dexter-frame-media-fingerprint-v1',
-      `size=${blob.size}`,
-      `type=${blob.type || 'application/octet-stream'}`,
-      `samples=${sampleRanges.map((range) => `${range.start}-${range.end}`).join(',')}`,
-    ].join('\n'),
-  );
-  const digestInput = concatenateUint8Arrays([
-    header,
-    ...sampleBuffers.map((buffer) => new Uint8Array(buffer)),
-  ]);
-  const digest = await computeArrayBufferSha256(digestInput.buffer);
-
-  return `sampled-sha256-v1:${blob.size}:${digest}`;
-}
-
-function mediaFingerprintSampleRanges(size: number) {
-  const sampleBytes = Math.min(MEDIA_FINGERPRINT_SAMPLE_BYTES, size);
-  const maxStart = Math.max(0, size - sampleBytes);
-  const rangeStarts = new Set<number>();
-  const sampleCount: number = MEDIA_FINGERPRINT_SAMPLE_COUNT;
-  for (let index = 0; index < sampleCount; index += 1) {
-    const fraction = sampleCount <= 1 ? 0 : index / (sampleCount - 1);
-    rangeStarts.add(Math.round(maxStart * fraction));
-  }
-
-  return Array.from(rangeStarts)
-    .sort((left, right) => left - right)
-    .map((start) => ({
-      start,
-      end: Math.min(size, start + sampleBytes),
-    }));
-}
-
-function concatenateUint8Arrays(parts: readonly Uint8Array[]) {
-  const totalLength = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  const combined = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const part of parts) {
-    combined.set(part, offset);
-    offset += part.byteLength;
-  }
-
-  return combined;
-}
-
-async function computeArrayBufferSha256(buffer: ArrayBuffer) {
-  const digest = await crypto.subtle.digest('SHA-256', buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 function videoLayerForTrack(trackId: string) {

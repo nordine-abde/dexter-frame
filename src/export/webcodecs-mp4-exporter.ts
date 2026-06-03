@@ -30,6 +30,9 @@ interface Mp4OutputPipeline {
   readonly audioSource: AudioBufferSource | null;
 }
 
+type ExportCanvas = HTMLCanvasElement | OffscreenCanvas;
+type ExportCanvasRenderingContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 const MP4_MIME_TYPE = 'video/mp4';
 const PREFERRED_MP4_VIDEO_CODECS: VideoCodec[] = ['avc', 'hevc', 'vp9', 'av1'];
 const PREFERRED_MP4_AUDIO_CODECS: AudioCodec[] = ['aac'];
@@ -51,6 +54,19 @@ export const webCodecsMp4Exporter: ProjectExporter = {
 };
 
 export async function exportProjectWithWebCodecsMp4(options: WebCodecsMp4ExportOptions): Promise<WebCodecsMp4ExportResult> {
+  const { project, ...settings } = options;
+  const { exportProjectWithWebCodecsWorkerFallback } = await import('./export-worker-client');
+  return exportProjectWithWebCodecsWorkerFallback(
+    'mp4',
+    project,
+    settings,
+    exportProjectWithWebCodecsMp4OnCurrentThread,
+  );
+}
+
+export async function exportProjectWithWebCodecsMp4OnCurrentThread(
+  options: WebCodecsMp4ExportOptions,
+): Promise<WebCodecsMp4ExportResult> {
   const duration = computeTimelineDuration(options.project);
   if (duration <= 0) {
     throw new WebCodecsMp4ExportError('Timeline has no renderable duration.');
@@ -73,11 +89,8 @@ export async function exportProjectWithWebCodecsMp4(options: WebCodecsMp4ExportO
     throw new WebCodecsMp4ExportError('No browser-supported MP4 video encoder is available.');
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-
-  const context = canvas.getContext('2d', { alpha: false });
+  const canvas = createExportCanvas(width, height);
+  const context = canvas.getContext('2d', { alpha: false }) as ExportCanvasRenderingContext2D | null;
   if (!context) {
     throw new WebCodecsMp4ExportError('Canvas 2D rendering is not available.');
   }
@@ -243,7 +256,7 @@ async function getEncodableTimelineAudio(
 }
 
 function createMp4OutputPipeline(options: {
-  readonly canvas: HTMLCanvasElement;
+  readonly canvas: ExportCanvas;
   readonly fps: number;
   readonly totalFrames: number;
   readonly videoCodec: VideoCodec;
@@ -283,4 +296,19 @@ function createMp4OutputPipeline(options: {
 
 function throwIfAborted(signal?: AbortSignal) {
   signal?.throwIfAborted();
+}
+
+function createExportCanvas(width: number, height: number): ExportCanvas {
+  if (typeof OffscreenCanvas !== 'undefined' && typeof document === 'undefined') {
+    return new OffscreenCanvas(width, height);
+  }
+
+  if (typeof document === 'undefined') {
+    throw new WebCodecsMp4ExportError('Canvas 2D rendering is not available in this worker.');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }

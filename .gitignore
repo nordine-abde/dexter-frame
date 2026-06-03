@@ -10,6 +10,13 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 /dexter-frame-*.png
-/video-test.mp4
+
+# Local test media
+/*.mp4
+/*.mov
+/*.mkv
+/*.webm
+/*.avi
+/*.m4v
 /vite.config.d.ts
 /vite.config.js

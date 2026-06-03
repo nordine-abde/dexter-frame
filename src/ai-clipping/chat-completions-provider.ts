@@ -5,19 +5,22 @@ import {
   readChatCompletionJsonResponse,
   type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
-import { createAiClipTranscriptSlice, estimateAiClipTokens, preflightAiClipProposal } from "./chunking";
 import {
-  buildAiClipDedupUserContent,
+  buildAiClipDedupUserContentLocal,
+  createAiClipTranscriptSliceLocal,
+  findAiClipDedupGroupsLocal,
+  normalizeAiClipProposalLocal,
+  normalizeAiClipDedupDecisionLocal,
+  postProcessAiClipProposalLocal,
+  resolveAiClipProposalLocal,
+} from "../ai/ai-local-compute-client";
+import { estimateAiClipTokens, preflightAiClipProposal } from "./chunking";
+import {
   DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT,
-  findAiClipDedupGroups,
-  normalizeAiClipDedupDecision,
 } from "./dedup";
 import {
   DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
   buildAiClipUserContent,
-  normalizeAiClipProposal,
-  parseAiClipJson,
-  resolveAiClipProposalClips,
 } from "./proposal";
 import type {
   AiClipCandidate,
@@ -94,14 +97,12 @@ export async function createChatCompletionsAiClipProposal(
     ],
     options.signal,
   );
-  const parsed = parseAiClipJson(rawText);
-  const proposal = normalizeAiClipProposal(parsed, request.transcript);
-  const resolved = resolveAiClipProposalClips(request.transcript, proposal);
+  const processed = await postProcessAiClipProposalLocal(rawText, request.transcript, { signal: options.signal });
 
   return {
-    proposal,
-    clips: resolved.clips,
-    warnings: [...preflight.warnings, ...resolved.warnings],
+    proposal: processed.proposal,
+    clips: processed.clips,
+    warnings: [...preflight.warnings, ...processed.warnings],
     rawText,
     mode: "single-shot",
     preflight,
@@ -122,7 +123,7 @@ async function createChunkedChatCompletionsAiClipProposal(
   let candidateOrder = 0;
 
   for (const chunk of preflight.chunks) {
-    const chunkTranscript = createAiClipTranscriptSlice(request.transcript, chunk);
+    const chunkTranscript = await createAiClipTranscriptSliceLocal(request.transcript, chunk, { signal: options.signal });
     const rawText = await fetchChatCompletionText(
       request.settings,
       apiKey,
@@ -142,7 +143,7 @@ async function createChunkedChatCompletionsAiClipProposal(
 
     let chunkProposal: AiClipProposal;
     try {
-      chunkProposal = normalizeAiClipProposal(parseAiClipJson(rawText), request.transcript);
+      chunkProposal = await normalizeAiClipProposalLocal(rawText, request.transcript, { signal: options.signal });
     } catch (error) {
       if (error instanceof AiClippingError && error.code === "empty_proposal") {
         proposalWarnings.push(`AI clipping ${chunk.id} returned no usable candidates.`);
@@ -172,7 +173,9 @@ async function createChunkedChatCompletionsAiClipProposal(
     clips: candidates,
     warnings: proposalWarnings,
   };
-  const resolved = resolveAiClipProposalClips(request.transcript, combinedProposal);
+  const resolved = await resolveAiClipProposalLocal(combinedProposal, request.transcript, {
+    signal: options.signal,
+  });
   let finalProposal: AiClipProposal = combinedProposal;
   let finalClips = resolved.clips;
   let finalWarnings = [...resolved.warnings];
@@ -228,9 +231,10 @@ async function deduplicateChunkedCandidates(input: {
   readonly clips: readonly AiClipResolvedCandidate[];
   readonly dedup: AiClipDedupResult;
 }> {
-  const groups = findAiClipDedupGroups(input.clips, {
+  const groups = await findAiClipDedupGroupsLocal(input.clips, {
     overlapRatio: input.request.chunking?.dedupOverlapRatio,
     overlapSeconds: input.request.chunking?.dedupOverlapSeconds,
+    signal: input.signal,
   });
 
   if (groups.length === 0) {
@@ -248,7 +252,7 @@ async function deduplicateChunkedCandidates(input: {
     };
   }
 
-  const userContent = buildAiClipDedupUserContent(input.clips, groups);
+  const userContent = await buildAiClipDedupUserContentLocal(input.clips, groups, { signal: input.signal });
   const estimatedDedupInputTokens =
     estimateAiClipTokens(DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT) + estimateAiClipTokens(userContent);
   if (estimatedDedupInputTokens > input.preflight.budget.availableInputTokens) {
@@ -275,7 +279,7 @@ async function deduplicateChunkedCandidates(input: {
     );
     input.rawTexts.push({ kind: "dedup", text: rawText });
 
-    const decision = normalizeAiClipDedupDecision(parseAiClipJson(rawText), groups);
+    const decision = await normalizeAiClipDedupDecisionLocal(rawText, groups, { signal: input.signal });
     if (!decision) {
       return createDedupFallback(input.proposal, input.clips, groups, [
         "AI clipping dedup response was invalid; kept all chunk candidates.",
@@ -315,7 +319,7 @@ async function deduplicateChunkedCandidates(input: {
 function createDedupFallback(
   proposal: AiClipProposal,
   clips: readonly AiClipResolvedCandidate[],
-  groups: readonly ReturnType<typeof findAiClipDedupGroups>[number][],
+  groups: readonly AiClipDedupResult["groups"][number][],
   warnings: readonly string[],
 ) {
   return {

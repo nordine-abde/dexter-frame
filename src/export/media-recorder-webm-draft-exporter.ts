@@ -10,7 +10,8 @@ export interface MediaRecorderWebMDraftExportOptions extends ProjectExportSettin
 export type MediaRecorderWebMDraftExportProgress = ProjectExportProgress;
 export type MediaRecorderWebMDraftExportResult = ProjectExportResult;
 
-type RenderableSource = HTMLVideoElement | HTMLImageElement;
+type ExportCanvasRenderingContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+type RenderableSource = HTMLVideoElement | HTMLImageElement | ImageBitmap;
 
 interface SourceCacheEntry {
   readonly asset: MediaAsset;
@@ -33,7 +34,7 @@ export class MediaRecorderWebMDraftExportError extends Error {
 
 export interface TimelineCanvasRendererOptions {
   readonly project: EditorProject;
-  readonly context: CanvasRenderingContext2D;
+  readonly context: ExportCanvasRenderingContext2D;
   readonly width: number;
   readonly height: number;
   readonly signal?: AbortSignal;
@@ -41,7 +42,7 @@ export interface TimelineCanvasRendererOptions {
 
 export class TimelineCanvasRenderer {
   readonly project: EditorProject;
-  readonly context: CanvasRenderingContext2D;
+  readonly context: ExportCanvasRenderingContext2D;
   readonly width: number;
   readonly height: number;
   readonly signal?: AbortSignal;
@@ -270,7 +271,7 @@ async function loadRenderableSources(project: EditorProject, signal?: AbortSigna
       continue;
     }
 
-    const element = asset.kind === 'image' ? await loadImage(asset.src, signal) : await loadVideo(asset.src, signal);
+    const element = asset.kind === 'image' ? await loadImageSource(asset.src, signal) : await loadVideo(asset.src, signal);
     entries.set(assetId, { asset, element });
   }
 
@@ -320,7 +321,7 @@ async function createAudioMix(project: EditorProject, duration: number, signal?:
 async function drawTimelineFrame(input: {
   project: EditorProject;
   sources: Map<string, SourceCacheEntry>;
-  context: CanvasRenderingContext2D;
+  context: ExportCanvasRenderingContext2D;
   width: number;
   height: number;
   time: number;
@@ -362,7 +363,7 @@ async function drawTimelineFrame(input: {
 
   drawCaptionBurnIn({
     project: input.project,
-    context,
+    context: context as CanvasRenderingContext2D,
     width,
     height,
     time: input.time,
@@ -374,14 +375,14 @@ function compareCompositeOrder(a: ActiveTimelineClip, b: ActiveTimelineClip) {
 }
 
 function drawRenderable(
-  context: CanvasRenderingContext2D,
+  context: ExportCanvasRenderingContext2D,
   source: RenderableSource,
   active: ActiveTimelineClip,
   canvasWidth: number,
   canvasHeight: number,
 ) {
-  const mediaWidth = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
-  const mediaHeight = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
+  const mediaWidth = isVideoElement(source) ? source.videoWidth : isImageBitmap(source) ? source.width : source.naturalWidth;
+  const mediaHeight = isVideoElement(source) ? source.videoHeight : isImageBitmap(source) ? source.height : source.naturalHeight;
   if (mediaWidth <= 0 || mediaHeight <= 0) {
     return;
   }
@@ -413,6 +414,11 @@ function containRect(sourceWidth: number, sourceHeight: number, targetWidth: num
 
 function loadVideo(src: string, signal?: AbortSignal) {
   return new Promise<HTMLVideoElement>((resolve, reject) => {
+    if (typeof document === 'undefined') {
+      reject(new MediaRecorderWebMDraftExportError('Video sources cannot be loaded in this worker.'));
+      return;
+    }
+
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
     video.muted = true;
@@ -458,7 +464,19 @@ function loadVideo(src: string, signal?: AbortSignal) {
   });
 }
 
-function loadImage(src: string, signal?: AbortSignal) {
+function loadImageSource(src: string, signal?: AbortSignal): Promise<HTMLImageElement | ImageBitmap> {
+  if (typeof Image !== 'undefined') {
+    return loadImageElement(src, signal);
+  }
+
+  if (typeof createImageBitmap === 'function') {
+    return loadImageBitmap(src, signal);
+  }
+
+  return Promise.reject(new MediaRecorderWebMDraftExportError('Image rendering is not available in this worker.'));
+}
+
+function loadImageElement(src: string, signal?: AbortSignal) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = 'anonymous';
@@ -486,6 +504,20 @@ function loadImage(src: string, signal?: AbortSignal) {
     signal?.addEventListener('abort', onAbort, { once: true });
     image.src = src;
   });
+}
+
+async function loadImageBitmap(src: string, signal?: AbortSignal) {
+  try {
+    const response = await fetch(src, { signal });
+    const blob = await response.blob();
+    return await createImageBitmap(blob);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+
+    throw new MediaRecorderWebMDraftExportError(`Could not load image source: ${src}`);
+  }
 }
 
 async function seekVideo(video: HTMLVideoElement, time: number, signal?: AbortSignal) {
@@ -693,10 +725,12 @@ function delayUntil(deadline: number, signal?: AbortSignal) {
 
 function cleanupSources(sources: Map<string, SourceCacheEntry>) {
   for (const source of sources.values()) {
-    if (source.element instanceof HTMLVideoElement) {
+    if (isVideoElement(source.element)) {
       source.element.pause();
       source.element.removeAttribute('src');
       source.element.load();
+    } else if (isImageBitmap(source.element)) {
+      source.element.close();
     }
   }
 }
@@ -709,4 +743,12 @@ function stopStream(stream: MediaStream) {
 
 function throwIfAborted(signal?: AbortSignal) {
   signal?.throwIfAborted();
+}
+
+function isVideoElement(source: RenderableSource): source is HTMLVideoElement {
+  return typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement;
+}
+
+function isImageBitmap(source: RenderableSource): source is ImageBitmap {
+  return typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap;
 }
