@@ -440,6 +440,7 @@ const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
 };
 const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'media:add',
+  'project:metadata:update',
   'transcript:add',
   'transcript:remove',
   'transcript:replace',
@@ -3573,7 +3574,7 @@ function cancelFastAiClipMakerRun() {
 
 async function setActiveFastAiClipMakerRun(runId: string | null) {
   try {
-    engine.replaceProject(setActiveFastModeRunId(project.value, runId));
+    updateProjectMetadataFromProject(setActiveFastModeRunId(project.value, runId));
     clearAiClipPreview();
     await persistCurrentProjectToBrowser(runId ? 'Fast AI Clip Maker run selected' : 'Fast AI Clip Maker run cleared');
   } catch (error) {
@@ -3589,7 +3590,7 @@ async function clearFastAiClipMakerRun(runId?: string) {
 
   try {
     const remainingRuns = fastAiClipMakerRunRecords.value.filter((item) => item.id !== run.id);
-    engine.replaceProject(
+    updateProjectMetadataFromProject(
       replaceFastModeRuns(project.value, remainingRuns, {
         activeRunId: remainingRuns[0]?.id ?? null,
       }),
@@ -3609,7 +3610,7 @@ async function updateFastAiClipMakerCandidateReviewState(payload: FastAiClipMake
   }
 
   try {
-    engine.replaceProject(updateFastModeCandidateReviewState(project.value, run.id, payload.candidateId, payload.reviewState));
+    updateProjectMetadataFromProject(updateFastModeCandidateReviewState(project.value, run.id, payload.candidateId, payload.reviewState));
     if (payload.reviewState === 'deleted' && aiClipPreviewCandidateId.value === payload.candidateId) {
       clearAiClipPreview();
     }
@@ -4327,7 +4328,7 @@ function createFastAiClipMakerRunRecordFromProposal(input: {
 }
 
 function replaceProjectWithFastModeRun(run: FastModeRunRecord) {
-  engine.replaceProject(
+  updateProjectMetadataFromProject(
     upsertFastModeRun(project.value, run, {
       setActive: true,
       updatedAt: run.updatedAt,
@@ -4573,11 +4574,7 @@ function replaceProjectWithAiEditProposalRecords(records: readonly SavedAiEditPr
     metadata[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
   }
 
-  engine.replaceProject({
-    ...project.value,
-    metadata,
-    updatedAt: new Date().toISOString(),
-  });
+  engine.updateProjectMetadata({ metadata });
 }
 
 function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipProposalRecord[], activeProposalId: string | null) {
@@ -4591,11 +4588,11 @@ function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipPr
     metadata[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
   }
 
-  engine.replaceProject({
-    ...project.value,
-    metadata,
-    updatedAt: new Date().toISOString(),
-  });
+  engine.updateProjectMetadata({ metadata });
+}
+
+function updateProjectMetadataFromProject(nextProject: EditorProject) {
+  engine.updateProjectMetadata({ metadata: nextProject.metadata });
 }
 
 function savedAiEditProposalsForProject(sourceProject: EditorProject): readonly SavedAiEditProposalRecord[] {

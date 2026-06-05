@@ -86,7 +86,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: la pagina progetti paga il costo iniziale dell'editor completo, inclusi moduli AI, trascrizione, export, worker client e librerie pesanti. Il problema deriva anche da F-001: una view monolitica rende difficile separare startup path e feature path.
 - Raccomandazione: usare route-level lazy loading (`component: () => import('./views/EditorView.vue')`) e poi spezzare ulteriormente i pannelli/feature pesanti con dynamic import. Aggiungere una soglia `chunkSizeWarningLimit` solo dopo aver ridotto il bundle, non per silenziare il warning.
 
-### F-011 - Le modifiche metadata bypassano dirty tracking e versionamento del progetto
+### F-011 - [FIXED] Le modifiche metadata bypassano dirty tracking e versionamento del progetto
 
 - Severita: media-alta
 - File: `src/views/EditorView.vue`, `src/engine/editor-engine.ts`, `src/engine/operations.ts`, `src/fast-modes/index.ts`

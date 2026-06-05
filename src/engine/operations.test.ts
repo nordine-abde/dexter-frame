@@ -6,6 +6,7 @@ import {
   computeTimelineDuration,
   createDefaultEditorProject,
   splitClip,
+  updateProjectMetadata,
 } from './index';
 
 function projectWithVideoAsset() {
@@ -61,5 +62,21 @@ describe('engine operations', () => {
     expect(result.value[0]).toMatchObject({ id: 'clip-a', start: 1, sourceStart: 2, duration: 3 });
     expect(result.value[1]).toMatchObject({ id: 'clip-b', start: 4, sourceStart: 5, duration: 3 });
     expect(computeTimelineDuration(result.project)).toBe(7);
+  });
+
+  it('updates project metadata through a versioned operation', () => {
+    const project = createDefaultEditorProject({ id: 'project-1', name: 'Test project' });
+    const result = updateProjectMetadata(project, {
+      metadata: {
+        workspaceType: 'fast ai clip maker',
+        activeRunId: 'run-1',
+      },
+    });
+
+    expect(result.project.metadata).toEqual({
+      workspaceType: 'fast ai clip maker',
+      activeRunId: 'run-1',
+    });
+    expect(result.project.version).toBe(project.version + 1);
   });
 });

@@ -170,6 +170,10 @@ export interface CreateProjectInput {
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
+export interface UpdateProjectMetadataInput {
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
 export interface AddMediaAssetInput {
   readonly id?: MediaAssetId;
   readonly kind: MediaKind;
@@ -309,6 +313,7 @@ export interface EditorSnapshot {
 
 export type EditorOperationName =
   | "project:loaded"
+  | "project:metadata:update"
   | "media:add"
   | "transcript:add"
   | "transcript:remove"

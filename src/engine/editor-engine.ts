@@ -24,6 +24,7 @@ import {
   setClipVolume,
   splitClip,
   trimClip,
+  updateProjectMetadata,
 } from "./operations";
 import type {
   AddClipInput,
@@ -58,6 +59,7 @@ import type {
   TranscriptSelectionRange,
   TrimClipInput,
   Unsubscribe,
+  UpdateProjectMetadataInput,
 } from "./types";
 import type { TranscriptDocument, TranscriptDocumentId } from "../transcription/types";
 
@@ -103,6 +105,10 @@ export class EditorEngine {
     this.project = project;
     this.playheadTime = Math.min(this.playheadTime, computeTimelineDuration(project));
     this.emitSnapshotChanged("project:loaded");
+  }
+
+  updateProjectMetadata(input: UpdateProjectMetadataInput): Readonly<Record<string, unknown>> | undefined {
+    return this.commit("project:metadata:update", updateProjectMetadata(this.project, input));
   }
 
   addMediaAsset(input: AddMediaAssetInput): MediaAsset {

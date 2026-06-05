@@ -34,6 +34,7 @@ import type {
   TranscriptSelectionRange,
   TrackKind,
   TrimClipInput,
+  UpdateProjectMetadataInput,
 } from "./types";
 import { createCaptionStableId } from "../captions/ids";
 import { createSourceCaptionCuesFromTranscript } from "../captions/transcript";
@@ -135,6 +136,16 @@ export function createProject(input: CreateProjectInput = {}): EditorProject {
     createdAt: now,
     updatedAt: now,
     version: 1,
+  };
+}
+
+export function updateProjectMetadata(
+  project: EditorProject,
+  input: UpdateProjectMetadataInput,
+): ProjectOperationResult<Readonly<Record<string, unknown>> | undefined> {
+  return {
+    project: touchProject(project, { metadata: input.metadata }),
+    value: input.metadata,
   };
 }
 
