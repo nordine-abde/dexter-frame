@@ -14,13 +14,8 @@ import {
   resolveAiClipProposalLocal,
 } from "../ai/ai-local-compute-client";
 import { estimateAiClipTokens, preflightAiClipProposal } from "./chunking";
-import {
-  DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT,
-} from "./dedup";
-import {
-  DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
-  buildAiClipUserContent,
-} from "./proposal";
+import { DEFAULT_AI_CLIPPING_DEDUP_SYSTEM_PROMPT } from "./dedup";
+import { buildAiClipUserContent } from "./proposal";
 import type {
   AiClipCandidate,
   AiClipCompletionSettings,
@@ -87,11 +82,11 @@ export async function createChatCompletionsAiClipProposal(
     [
       {
         role: "system",
-        content: DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
+        content: userPrompt,
       },
       {
         role: "user",
-        content: buildAiClipUserContent(request.transcript, userPrompt),
+        content: buildAiClipUserContent(request.transcript),
       },
     ],
     options.signal,
@@ -129,11 +124,11 @@ async function createChunkedChatCompletionsAiClipProposal(
       [
         {
           role: "system",
-          content: DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
+          content: request.userPrompt.trim(),
         },
         {
           role: "user",
-          content: buildAiClipUserContent(chunkTranscript, request.userPrompt, { chunk }),
+          content: buildAiClipUserContent(chunkTranscript, { chunk }),
         },
       ],
       options.signal,

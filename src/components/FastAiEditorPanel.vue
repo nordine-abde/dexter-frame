@@ -195,10 +195,10 @@ function rangeConfidenceLabel(range: AiEditResolvedRange) {
         />
 
         <label class="export-field compact full">
-          <span>Edit prompt</span>
+          <span>Prompt</span>
           <textarea
             class="text-control textarea-control ai-edit-prompt"
-            rows="5"
+            rows="8"
             :value="aiEditPrompt"
             :disabled="isAiEditing"
             @input="emit('update:aiEditPrompt', ($event.target as HTMLTextAreaElement).value)"

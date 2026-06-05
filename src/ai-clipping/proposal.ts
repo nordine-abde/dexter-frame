@@ -33,59 +33,55 @@ export interface BuildAiClipUserContentOptions {
 
 export function buildAiClipUserContent(
   transcript: TranscriptDocument,
-  userPrompt: string,
   options: BuildAiClipUserContentOptions = {},
 ): string {
-  return JSON.stringify(
-    {
-      task: "Create transcript-based short-form clip candidates.",
-      outputSchema: {
-        transcriptId: transcript.id,
-        sourceAssetId: transcript.sourceAssetId,
-        clips: [
-          {
-            id: "clip-1",
-            title: "Short clip title",
-            summary: "What this clip contains",
-            reason: "Why this is a strong standalone clip",
-            platform: "optional target platform such as YouTube Shorts, TikTok, Reels, or general",
-            aspectRatio: "optional target aspect ratio such as 9:16, 1:1, or 16:9",
-            durationSeconds: 45,
-            sourceRanges: [
-              {
-                startWordId: "preferred when words are available",
-                endWordId: "preferred when words are available",
-                startSegmentId: "fallback",
-                endSegmentId: "fallback",
-                approximateStart: 0,
-                approximateEnd: 0,
-                reason: "Why this source range belongs in the candidate",
-                confidence: 0.85,
-              },
-            ],
-          },
-        ],
-        warnings: ["Optional uncertainty notes"],
-      },
-      ...(options.chunk
-        ? {
-            chunk: {
-              id: options.chunk.id,
-              index: options.chunk.index,
-              total: options.chunk.total,
-              start: options.chunk.start,
-              end: options.chunk.end,
-              instruction:
-                "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
+  const payload = {
+    task: "Create transcript-based short-form clip candidates.",
+    outputSchema: {
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      clips: [
+        {
+          id: "clip-1",
+          title: "Short clip title",
+          summary: "What this clip contains",
+          reason: "Why this is a strong standalone clip",
+          platform: "optional target platform such as YouTube Shorts, TikTok, Reels, or general",
+          aspectRatio: "optional target aspect ratio such as 9:16, 1:1, or 16:9",
+          durationSeconds: 45,
+          sourceRanges: [
+            {
+              startWordId: "preferred when words are available",
+              endWordId: "preferred when words are available",
+              startSegmentId: "fallback",
+              endSegmentId: "fallback",
+              approximateStart: 0,
+              approximateEnd: 0,
+              reason: "Why this source range belongs in the candidate",
+              confidence: 0.85,
             },
-          }
-        : {}),
-      userPrompt: userPrompt.trim(),
-      transcript: serializeTranscriptForAiClip(transcript),
+          ],
+        },
+      ],
+      warnings: ["Optional uncertainty notes"],
     },
-    null,
-    2,
-  );
+    ...(options.chunk
+      ? {
+          chunk: {
+            id: options.chunk.id,
+            index: options.chunk.index,
+            total: options.chunk.total,
+            start: options.chunk.start,
+            end: options.chunk.end,
+            instruction:
+              "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
+          },
+        }
+      : {}),
+    transcript: serializeTranscriptForAiClip(transcript),
+  };
+
+  return JSON.stringify(payload, null, 2);
 }
 
 export function normalizeAiClipProposal(value: unknown, transcript: TranscriptDocument): AiClipProposal {

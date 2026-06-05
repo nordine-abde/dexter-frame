@@ -6,7 +6,7 @@ import {
   resolveAiClipModelContextWindowTokens,
 } from "../ai-clipping/chunking";
 import type { TranscriptDocument } from "../transcription";
-import { buildAiEditUserContent, DEFAULT_AI_EDITING_SYSTEM_PROMPT, serializeTranscriptForAiEdit } from "./proposal";
+import { buildAiEditUserContent, serializeTranscriptForAiEdit } from "./proposal";
 import type {
   AiEditContextBudget,
   AiEditPreflightRequest,
@@ -46,18 +46,18 @@ export function preflightAiEditProposal(request: AiEditPreflightRequest): AiEdit
   };
   const emptyTranscript = createAiClipTranscriptSlice(request.transcript, emptyChunk);
   const tokenEstimateModel = request.settings.model;
-  const estimatedSystemPromptTokens = estimateAiEditTokens(DEFAULT_AI_EDITING_SYSTEM_PROMPT, tokenEstimateModel);
+  const estimatedSystemPromptTokens = estimateAiEditTokens(request.userPrompt, tokenEstimateModel);
   const estimatedSchemaAndPromptTokens = Math.max(
-    estimateAiEditTokens(buildAiEditUserContent(emptyTranscript, request.userPrompt), tokenEstimateModel),
+    estimateAiEditTokens(buildAiEditUserContent(emptyTranscript), tokenEstimateModel),
     estimateAiEditTokens(
-      buildAiEditUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk }),
+      buildAiEditUserContent(emptyTranscript, { chunk: emptyChunk }),
       tokenEstimateModel,
     ),
   );
   const estimatedTranscriptTokens = estimateAiEditTranscriptTokens(request.transcript, tokenEstimateModel);
   const estimatedSingleShotInputTokens =
     estimatedSystemPromptTokens +
-    estimateAiEditTokens(buildAiEditUserContent(request.transcript, request.userPrompt), tokenEstimateModel);
+    estimateAiEditTokens(buildAiEditUserContent(request.transcript), tokenEstimateModel);
   const maxChunkTranscriptTokens = Math.max(
     0,
     availableInputTokens - estimatedSystemPromptTokens - estimatedSchemaAndPromptTokens,

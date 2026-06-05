@@ -1,6 +1,6 @@
 import type { TranscriptDocument, TranscriptSegment, TranscriptWord } from "../transcription";
 import { estimateTextTokensWithTiktoken } from "../ai/token-estimation";
-import { buildAiClipUserContent, DEFAULT_AI_CLIPPING_SYSTEM_PROMPT, serializeTranscriptForAiClip } from "./proposal";
+import { buildAiClipUserContent, serializeTranscriptForAiClip } from "./proposal";
 import type {
   AiClipContextBudget,
   AiClipPreflightRequest,
@@ -81,11 +81,11 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
   };
   const emptyTranscript = createAiClipTranscriptSlice(request.transcript, emptyChunk);
   const tokenEstimateModel = request.settings.model;
-  const estimatedSystemPromptTokens = estimateAiClipTokens(DEFAULT_AI_CLIPPING_SYSTEM_PROMPT, tokenEstimateModel);
+  const estimatedSystemPromptTokens = estimateAiClipTokens(request.userPrompt, tokenEstimateModel);
   const estimatedSchemaAndPromptTokens = Math.max(
-    estimateAiClipTokens(buildAiClipUserContent(emptyTranscript, request.userPrompt), tokenEstimateModel),
+    estimateAiClipTokens(buildAiClipUserContent(emptyTranscript), tokenEstimateModel),
     estimateAiClipTokens(
-      buildAiClipUserContent(emptyTranscript, request.userPrompt, { chunk: emptyChunk }),
+      buildAiClipUserContent(emptyTranscript, { chunk: emptyChunk }),
       tokenEstimateModel,
     ),
   );
@@ -96,7 +96,7 @@ export function preflightAiClipProposal(request: AiClipPreflightRequest): AiClip
   const estimatedTranscriptTokens = estimateAiClipTranscriptTokens(request.transcript, tokenEstimateModel);
   const estimatedSingleShotInputTokens =
     estimatedSystemPromptTokens +
-    estimateAiClipTokens(buildAiClipUserContent(request.transcript, request.userPrompt), tokenEstimateModel);
+    estimateAiClipTokens(buildAiClipUserContent(request.transcript), tokenEstimateModel);
   const maxChunkTranscriptTokens = Math.max(
     0,
     availableInputTokens - estimatedSystemPromptTokens - estimatedSchemaAndPromptTokens,

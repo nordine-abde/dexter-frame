@@ -32,12 +32,14 @@ import WorkspacePanel from '../components/WorkspacePanel.vue';
 import {
   AiEditingError,
   createChatCompletionsAiEditProposal,
+  DEFAULT_AI_EDITING_SYSTEM_PROMPT,
   type AiEditValidatedProposal,
 } from '../ai-editing';
 import {
   AiClippingError,
   buildAiClipExportProject,
   createChatCompletionsAiClipProposal,
+  DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
   type AiClipChunkingOptions,
   type AiClipCompletionSettings,
   type AiClipPreflightResult,
@@ -428,6 +430,10 @@ const EXPORT_BITRATE_OPTIONS: readonly ExportBitrateOption[] = [
   { value: 16_000_000, label: '16 Mbps' },
 ];
 const CHAT_COMPLETIONS_PROVIDER_OPTIONS = listChatCompletionsProviderPresets();
+const LEGACY_DEFAULT_AI_EDIT_PROMPT =
+  'Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.';
+const LEGACY_DEFAULT_AI_CLIP_PROMPT =
+  'Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.';
 const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
   draft: 4_000_000,
   good: 8_000_000,
@@ -487,6 +493,19 @@ function readAiLlmSessionSettings(): AiLlmSessionSettings {
   } catch {
     return {};
   }
+}
+
+function resolveInitialAiPrompt(
+  storedPrompt: string | undefined,
+  defaultPrompt: string,
+  legacyDefaultPrompt: string,
+) {
+  const trimmed = storedPrompt?.trim();
+  if (!trimmed || trimmed === legacyDefaultPrompt) {
+    return defaultPrompt;
+  }
+
+  return storedPrompt ?? defaultPrompt;
 }
 
 function writeAiLlmSessionSettings(settings: AiLlmSessionSettings) {
@@ -555,8 +574,11 @@ const aiEditBaseUrl = ref(initialAiLlmSessionSettings.baseUrl?.trim() || initial
 const aiEditModel = ref(initialAiEditModel);
 const aiEditApiKeys = ref<Record<string, string>>({ ...(initialAiLlmSessionSettings.apiKeys ?? {}) });
 const aiEditPrompt = ref(
-  initialAiLlmSessionSettings.prompt ??
-    'Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.',
+  resolveInitialAiPrompt(
+    initialAiLlmSessionSettings.prompt,
+    DEFAULT_AI_EDITING_SYSTEM_PROMPT,
+    LEGACY_DEFAULT_AI_EDIT_PROMPT,
+  ),
 );
 const aiEditTemperature = ref(initialAiLlmSessionSettings.temperature ?? AI_EDIT_DEFAULT_TEMPERATURE);
 const aiEditMaxCompletionTokens = ref(
@@ -575,8 +597,11 @@ const aiEditProposalRecordId = ref<string | null>(null);
 const aiEditError = ref<string | null>(null);
 const aiEditController = ref<AbortController | null>(null);
 const aiClipPrompt = ref(
-  initialAiLlmSessionSettings.clipPrompt ??
-    'Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.',
+  resolveInitialAiPrompt(
+    initialAiLlmSessionSettings.clipPrompt,
+    DEFAULT_AI_CLIPPING_SYSTEM_PROMPT,
+    LEGACY_DEFAULT_AI_CLIP_PROMPT,
+  ),
 );
 const aiClipProposal = ref<AiClipValidatedProposal | null>(null);
 const aiClipProposalRecordId = ref<string | null>(null);

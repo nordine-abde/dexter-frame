@@ -11,10 +11,7 @@ import {
   resolveAiEditProposalLocal,
 } from "../ai/ai-local-compute-client";
 import { preflightAiEditProposal } from "./chunking";
-import {
-  DEFAULT_AI_EDITING_SYSTEM_PROMPT,
-  buildAiEditUserContent,
-} from "./proposal";
+import { buildAiEditUserContent } from "./proposal";
 import type {
   AiEditCompletionSettings,
   AiEditKeepRange,
@@ -79,11 +76,11 @@ export async function createChatCompletionsAiEditProposal(
     [
       {
         role: "system",
-        content: DEFAULT_AI_EDITING_SYSTEM_PROMPT,
+        content: userPrompt,
       },
       {
         role: "user",
-        content: buildAiEditUserContent(request.transcript, userPrompt),
+        content: buildAiEditUserContent(request.transcript),
       },
     ],
     options.signal,
@@ -123,11 +120,11 @@ async function createChunkedChatCompletionsAiEditProposal(
       [
         {
           role: "system",
-          content: DEFAULT_AI_EDITING_SYSTEM_PROMPT,
+          content: request.userPrompt.trim(),
         },
         {
           role: "user",
-          content: buildAiEditUserContent(chunkTranscript, request.userPrompt, { chunk }),
+          content: buildAiEditUserContent(chunkTranscript, { chunk }),
         },
       ],
       options.signal,

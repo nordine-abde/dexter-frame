@@ -24,61 +24,57 @@ export interface BuildAiEditUserContentOptions {
 
 export function buildAiEditUserContent(
   transcript: TranscriptDocument,
-  userPrompt: string,
   options: BuildAiEditUserContentOptions = {},
 ): string {
-  return JSON.stringify(
-    {
-      task: "Create an editable transcript-based video rough cut.",
-      outputSchema: {
-        transcriptId: transcript.id,
-        sourceAssetId: transcript.sourceAssetId,
-        title: "Short proposal title",
-        summary: "Brief explanation of the rough cut",
-        keepRanges: [
-          {
-            startWordId: "preferred when words are available",
-            endWordId: "preferred when words are available",
-            startSegmentId: "fallback",
-            endSegmentId: "fallback",
-            approximateStart: 0,
-            approximateEnd: 0,
-            reason: "Why this range should stay",
-            confidence: 0.85,
-          },
-        ],
-        rejectedRanges: [
-          {
-            startWordId: "optional",
-            endWordId: "optional",
-            startSegmentId: "optional",
-            endSegmentId: "optional",
-            approximateStart: 0,
-            approximateEnd: 0,
-            reason: "Why this range should be removed",
-          },
-        ],
-        warnings: ["Optional uncertainty notes"],
-      },
-      ...(options.chunk
-        ? {
-            chunk: {
-              id: options.chunk.id,
-              index: options.chunk.index,
-              total: options.chunk.total,
-              start: options.chunk.start,
-              end: options.chunk.end,
-              instruction:
-                "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
-            },
-          }
-        : {}),
-      userPrompt: userPrompt.trim(),
-      transcript: serializeTranscriptForAiEdit(transcript),
+  const payload = {
+    task: "Create an editable transcript-based video rough cut.",
+    outputSchema: {
+      transcriptId: transcript.id,
+      sourceAssetId: transcript.sourceAssetId,
+      title: "Short proposal title",
+      summary: "Brief explanation of the rough cut",
+      keepRanges: [
+        {
+          startWordId: "preferred when words are available",
+          endWordId: "preferred when words are available",
+          startSegmentId: "fallback",
+          endSegmentId: "fallback",
+          approximateStart: 0,
+          approximateEnd: 0,
+          reason: "Why this range should stay",
+          confidence: 0.85,
+        },
+      ],
+      rejectedRanges: [
+        {
+          startWordId: "optional",
+          endWordId: "optional",
+          startSegmentId: "optional",
+          endSegmentId: "optional",
+          approximateStart: 0,
+          approximateEnd: 0,
+          reason: "Why this range should be removed",
+        },
+      ],
+      warnings: ["Optional uncertainty notes"],
     },
-    null,
-    2,
-  );
+    ...(options.chunk
+      ? {
+          chunk: {
+            id: options.chunk.id,
+            index: options.chunk.index,
+            total: options.chunk.total,
+            start: options.chunk.start,
+            end: options.chunk.end,
+            instruction:
+              "Analyze only this transcript chunk. Segment ids, word ids, and timestamps are original transcript references. Adjacent chunks may overlap; do not invent ids.",
+          },
+        }
+      : {}),
+    transcript: serializeTranscriptForAiEdit(transcript),
+  };
+
+  return JSON.stringify(payload, null, 2);
 }
 
 export function normalizeAiEditProposal(value: unknown, transcript: TranscriptDocument): AiEditProposal {

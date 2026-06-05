@@ -632,7 +632,7 @@ function formatSize(value: number) {
         <span>Prompt</span>
         <textarea
           class="text-control textarea-control ai-edit-prompt"
-          rows="4"
+          rows="8"
           :value="aiClipPrompt"
           :disabled="isAiClipping || isExporting"
           @input="emit('update:aiClipPrompt', ($event.target as HTMLTextAreaElement).value)"
