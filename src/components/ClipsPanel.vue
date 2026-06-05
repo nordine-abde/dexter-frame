@@ -4,10 +4,12 @@ import { Download, Eye, FileText, FolderPlus, Loader2, Scissors, Square, Trash2,
 
 import type { TranscriptDocument } from '../engine';
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
+import type { AiUsageEstimateView } from '../ai/usage-estimate';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
 import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
+import AiUsageEstimatePanel from './AiUsageEstimatePanel.vue';
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -103,6 +105,9 @@ const props = withDefaults(defineProps<{
   aiEditContextWindowTokens: number | null;
   aiEditJsonMode: boolean;
   aiClipProposal: AiClipValidatedProposal | null;
+  aiUsageEstimate?: AiUsageEstimateView | null;
+  isAiUsageEstimatePending?: boolean;
+  aiUsageEstimateError?: string | null;
   isAiClipping: boolean;
   aiClipError: string | null;
   exportSettings: ExportSettings;
@@ -126,6 +131,9 @@ const props = withDefaults(defineProps<{
 }>(), {
   previewCandidateId: null,
   savedProposalCount: 0,
+  aiUsageEstimate: null,
+  isAiUsageEstimatePending: false,
+  aiUsageEstimateError: null,
   isAiEditVaultUnlocked: false,
   canSaveAiEditApiKeyToVault: false,
 });
@@ -454,6 +462,12 @@ function formatSize(value: number) {
             />
           </label>
         </div>
+
+        <AiUsageEstimatePanel
+          :estimate="aiUsageEstimate ?? null"
+          :pending="isAiUsageEstimatePending"
+          :error="aiUsageEstimateError"
+        />
 
         <div class="ai-edit-actions">
           <button class="primary-action export-start" type="button" :disabled="!canStartAiClip || isExporting" @click="emit('startAiClip')">

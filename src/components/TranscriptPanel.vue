@@ -9,10 +9,12 @@ import type {
 } from '../engine';
 import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
 import type { AiEditValidatedProposal } from '../ai-editing';
+import type { AiUsageEstimateView } from '../ai/usage-estimate';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { TranscriptSegment, TranscriptWord } from '../transcription';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
+import AiUsageEstimatePanel from './AiUsageEstimatePanel.vue';
 
 type CaptionDownloadFormat = 'vtt' | 'srt' | 'json';
 
@@ -43,6 +45,9 @@ const props = defineProps<{
   aiEditContextWindowTokens: number | null;
   aiEditJsonMode: boolean;
   aiEditProposal: AiEditValidatedProposal | null;
+  aiUsageEstimate?: AiUsageEstimateView | null;
+  isAiUsageEstimatePending?: boolean;
+  aiUsageEstimateError?: string | null;
   isAiEditing: boolean;
   isAiEditVaultUnlocked: boolean;
   canSaveAiEditApiKeyToVault: boolean;
@@ -468,6 +473,12 @@ onBeforeUnmount(() => {
           <p class="transcription-disclosure">
             Chat Completions request from this browser. Keys stay session-only unless you save them to the local vault.
           </p>
+
+          <AiUsageEstimatePanel
+            :estimate="aiUsageEstimate ?? null"
+            :pending="isAiUsageEstimatePending ?? false"
+            :error="aiUsageEstimateError ?? null"
+          />
 
           <div class="ai-edit-actions">
             <button class="primary-action export-start" type="button" :disabled="!canStartAiEdit" @click="emit('startAiEdit')">

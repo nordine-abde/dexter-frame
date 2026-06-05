@@ -4,10 +4,12 @@ import { Check, Eye, EyeOff, FileText, Loader2, Play, Sparkles, Square, Trash2, 
 
 import type { TranscriptDocument, TranscriptSelectionRange } from '../engine';
 import type { AiEditResolvedRange, AiEditValidatedProposal } from '../ai-editing';
+import type { AiUsageEstimateView } from '../ai/usage-estimate';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
 import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
+import AiUsageEstimatePanel from './AiUsageEstimatePanel.vue';
 
 type FastAiEditorMode = 'guided-edit' | 'guided-review';
 
@@ -29,6 +31,9 @@ const props = withDefaults(
     aiEditContextWindowTokens: number | null;
     aiEditJsonMode: boolean;
     aiEditProposal: AiEditValidatedProposal | null;
+    aiUsageEstimate?: AiUsageEstimateView | null;
+    isAiUsageEstimatePending?: boolean;
+    aiUsageEstimateError?: string | null;
     isAiEditing: boolean;
     isAiEditVaultUnlocked?: boolean;
     canSaveAiEditApiKeyToVault?: boolean;
@@ -36,6 +41,9 @@ const props = withDefaults(
   }>(),
   {
     mode: 'guided-edit',
+    aiUsageEstimate: null,
+    isAiUsageEstimatePending: false,
+    aiUsageEstimateError: null,
     isAiEditVaultUnlocked: false,
     canSaveAiEditApiKeyToVault: false,
   },
@@ -248,6 +256,12 @@ function rangeConfidenceLabel(range: AiEditResolvedRange) {
             />
           </label>
         </div>
+
+        <AiUsageEstimatePanel
+          :estimate="aiUsageEstimate ?? null"
+          :pending="isAiUsageEstimatePending"
+          :error="aiUsageEstimateError"
+        />
 
         <div class="ai-edit-actions">
           <button class="primary-action export-start" type="button" :disabled="!canStartAiEdit" @click="emit('startAiEdit')">

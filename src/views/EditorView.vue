@@ -44,7 +44,14 @@ import {
   type AiClipResolvedCandidate,
   type AiClipValidatedProposal,
 } from '../ai-clipping';
-import { preflightAiClipProposalOffMainThread } from '../ai/preflight-worker-client';
+import {
+  preflightAiClipProposalOffMainThread,
+  preflightAiEditProposalOffMainThread,
+} from '../ai/preflight-worker-client';
+import {
+  createAiUsageEstimateView,
+  type AiUsageEstimateView,
+} from '../ai/usage-estimate';
 import {
   DEFAULT_CHAT_COMPLETIONS_PROVIDER_ID,
   findChatCompletionsModelPreset,
@@ -171,6 +178,7 @@ const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
 const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
 const AI_LLM_SESSION_STORAGE_KEY = 'dexter-frame:llm-session:v1';
 const API_KEY_VAULT_AUTOSAVE_DELAY_MS = 700;
+const AI_USAGE_ESTIMATE_DEBOUNCE_MS = 400;
 
 const route = useRoute();
 const router = useRouter();
@@ -598,6 +606,12 @@ const fastAiClipMakerError = ref<string | null>(null);
 const guidedFastAiClipMakerStep = ref<GuidedFastAiClipMakerStepId>('transcription');
 const guidedFastAiEditorStep = ref<GuidedFastAiEditorStepId>('transcription');
 const aiClipChunkingConfirmation = ref<AiClipChunkingConfirmationState | null>(null);
+const aiClipUsageEstimate = ref<AiUsageEstimateView | null>(null);
+const aiClipUsageEstimatePending = ref(false);
+const aiClipUsageEstimateError = ref<string | null>(null);
+const aiEditUsageEstimate = ref<AiUsageEstimateView | null>(null);
+const aiEditUsageEstimatePending = ref(false);
+const aiEditUsageEstimateError = ref<string | null>(null);
 const exportSettings = ref<ExportSettings>({
   format: 'webm-draft',
   sizePreset: 'original',
@@ -626,6 +640,12 @@ const timelineAudio = new TimelineAudioPlayback();
 let transportFrameId: number | null = null;
 let aiClipPreviewFrameId: number | null = null;
 let aiClipChunkingConfirmationResolver: ((decision: AiClipChunkingDecision) => void) | null = null;
+let aiClipUsageEstimateTimer: ReturnType<typeof setTimeout> | null = null;
+let aiClipUsageEstimateController: AbortController | null = null;
+let aiClipUsageEstimateRequestId = 0;
+let aiEditUsageEstimateTimer: ReturnType<typeof setTimeout> | null = null;
+let aiEditUsageEstimateController: AbortController | null = null;
+let aiEditUsageEstimateRequestId = 0;
 let ignoredRouteSyncKey: string | null = null;
 let transcriptionApiKeyVaultAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSavedTranscriptionApiKeyVaultFingerprint = '';
@@ -770,6 +790,7 @@ const selectedTranscriptionProvider = computed(() => getTranscriptionProvider(tr
 const transcriptionApiKey = computed(() => transcriptionApiKeys.value[transcriptionProviderId.value]);
 const aiEditApiKey = computed(() => aiEditApiKeys.value[aiEditProviderId.value] ?? '');
 const selectedAiEditProvider = computed(() => getChatCompletionsProviderPreset(aiEditProviderId.value));
+const selectedAiEditModelPreset = computed(() => findChatCompletionsModelPreset(aiEditProviderId.value, aiEditModel.value));
 const canSaveTranscriptionApiKeyToVault = computed(() => apiKeyVaultUnlocked.value && transcriptionApiKey.value.trim().length > 0);
 const canSaveAiEditApiKeyToVault = computed(() => apiKeyVaultUnlocked.value && aiEditApiKey.value.trim().length > 0);
 const transcriptionProgressPercent = computed(() => Math.round((transcriptionProgress.value?.progress ?? 0) * 100));
@@ -4768,6 +4789,214 @@ function normalizeAiEditContextWindowTokens(value: number | null) {
   return Math.min(AI_EDIT_CONTEXT_WINDOW_TOKENS_LIMIT, Math.max(1, Math.round(value)));
 }
 
+function selectedCompletedTranscriptForAiUsageEstimate(): TranscriptDocument | null {
+  const transcript = selectedTranscript.value;
+  return transcript?.status === 'completed' ? transcript : null;
+}
+
+function cancelAiClipUsageEstimateRefresh() {
+  if (aiClipUsageEstimateTimer !== null) {
+    clearTimeout(aiClipUsageEstimateTimer);
+    aiClipUsageEstimateTimer = null;
+  }
+  aiClipUsageEstimateController?.abort();
+  aiClipUsageEstimateController = null;
+}
+
+function cancelAiEditUsageEstimateRefresh() {
+  if (aiEditUsageEstimateTimer !== null) {
+    clearTimeout(aiEditUsageEstimateTimer);
+    aiEditUsageEstimateTimer = null;
+  }
+  aiEditUsageEstimateController?.abort();
+  aiEditUsageEstimateController = null;
+}
+
+function scheduleAiClipUsageEstimateRefresh() {
+  cancelAiClipUsageEstimateRefresh();
+  const transcript = selectedCompletedTranscriptForAiUsageEstimate();
+  const userPrompt = aiClipPrompt.value.trim();
+  const model = aiEditModel.value.trim();
+  aiClipUsageEstimateRequestId += 1;
+  const requestId = aiClipUsageEstimateRequestId;
+
+  if (!transcript || !userPrompt || !model) {
+    aiClipUsageEstimate.value = null;
+    aiClipUsageEstimatePending.value = false;
+    aiClipUsageEstimateError.value = null;
+    return;
+  }
+
+  aiClipUsageEstimatePending.value = true;
+  aiClipUsageEstimateError.value = null;
+  aiClipUsageEstimateTimer = setTimeout(() => {
+    aiClipUsageEstimateTimer = null;
+    void refreshAiClipUsageEstimate(requestId, transcript, userPrompt, model);
+  }, AI_USAGE_ESTIMATE_DEBOUNCE_MS);
+}
+
+function scheduleAiEditUsageEstimateRefresh() {
+  cancelAiEditUsageEstimateRefresh();
+  const transcript = selectedCompletedTranscriptForAiUsageEstimate();
+  const userPrompt = aiEditPrompt.value.trim();
+  const model = aiEditModel.value.trim();
+  aiEditUsageEstimateRequestId += 1;
+  const requestId = aiEditUsageEstimateRequestId;
+
+  if (!transcript || !userPrompt || !model) {
+    aiEditUsageEstimate.value = null;
+    aiEditUsageEstimatePending.value = false;
+    aiEditUsageEstimateError.value = null;
+    return;
+  }
+
+  aiEditUsageEstimatePending.value = true;
+  aiEditUsageEstimateError.value = null;
+  aiEditUsageEstimateTimer = setTimeout(() => {
+    aiEditUsageEstimateTimer = null;
+    void refreshAiEditUsageEstimate(requestId, transcript, userPrompt, model);
+  }, AI_USAGE_ESTIMATE_DEBOUNCE_MS);
+}
+
+async function refreshAiClipUsageEstimate(
+  requestId: number,
+  transcript: TranscriptDocument,
+  userPrompt: string,
+  model: string,
+) {
+  const controller = new AbortController();
+  aiClipUsageEstimateController = controller;
+
+  try {
+    const preflight = await preflightAiClipProposalOffMainThread(
+      {
+        transcript,
+        userPrompt,
+        settings: {
+          providerId: aiEditProviderId.value,
+          model,
+          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+        },
+        chunking: {
+          enabled: true,
+          dedup: false,
+          contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
+        },
+      },
+      { signal: controller.signal },
+    );
+
+    if (requestId !== aiClipUsageEstimateRequestId) {
+      return;
+    }
+
+    aiClipUsageEstimate.value = createAiUsageEstimateView({
+      kind: 'clip',
+      preflight,
+      provider: selectedAiEditProvider.value,
+      modelPreset: selectedAiEditModelPreset.value ?? null,
+    });
+  } catch (error) {
+    if (requestId !== aiClipUsageEstimateRequestId || isAbortError(error)) {
+      return;
+    }
+
+    aiClipUsageEstimate.value = null;
+    aiClipUsageEstimateError.value = aiUsageEstimateErrorMessage(error, 'AI clipping');
+  } finally {
+    if (requestId === aiClipUsageEstimateRequestId) {
+      aiClipUsageEstimatePending.value = false;
+      aiClipUsageEstimateController = null;
+    }
+  }
+}
+
+async function refreshAiEditUsageEstimate(
+  requestId: number,
+  transcript: TranscriptDocument,
+  userPrompt: string,
+  model: string,
+) {
+  const controller = new AbortController();
+  aiEditUsageEstimateController = controller;
+
+  try {
+    const preflight = await preflightAiEditProposalOffMainThread(
+      {
+        transcript,
+        userPrompt,
+        settings: {
+          providerId: aiEditProviderId.value,
+          model,
+          maxCompletionTokens: normalizedAiEditMaxCompletionTokens.value,
+        },
+        chunking: {
+          enabled: true,
+          contextWindowTokens: normalizedAiEditContextWindowTokens.value ?? undefined,
+        },
+      },
+      { signal: controller.signal },
+    );
+
+    if (requestId !== aiEditUsageEstimateRequestId) {
+      return;
+    }
+
+    aiEditUsageEstimate.value = createAiUsageEstimateView({
+      kind: 'edit',
+      preflight,
+      provider: selectedAiEditProvider.value,
+      modelPreset: selectedAiEditModelPreset.value ?? null,
+    });
+  } catch (error) {
+    if (requestId !== aiEditUsageEstimateRequestId || isAbortError(error)) {
+      return;
+    }
+
+    aiEditUsageEstimate.value = null;
+    aiEditUsageEstimateError.value = aiUsageEstimateErrorMessage(error, 'AI editing');
+  } finally {
+    if (requestId === aiEditUsageEstimateRequestId) {
+      aiEditUsageEstimatePending.value = false;
+      aiEditUsageEstimateController = null;
+    }
+  }
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+function aiUsageEstimateErrorMessage(error: unknown, label: string) {
+  return error instanceof Error ? error.message : `${label} usage estimate failed.`;
+}
+
+watch(
+  [
+    () => selectedTranscript.value,
+    () => aiClipPrompt.value,
+    () => aiEditProviderId.value,
+    () => aiEditModel.value,
+    () => normalizedAiEditMaxCompletionTokens.value,
+    () => normalizedAiEditContextWindowTokens.value,
+  ],
+  scheduleAiClipUsageEstimateRefresh,
+  { flush: 'post', immediate: true },
+);
+
+watch(
+  [
+    () => selectedTranscript.value,
+    () => aiEditPrompt.value,
+    () => aiEditProviderId.value,
+    () => aiEditModel.value,
+    () => normalizedAiEditMaxCompletionTokens.value,
+    () => normalizedAiEditContextWindowTokens.value,
+  ],
+  scheduleAiEditUsageEstimateRefresh,
+  { flush: 'post', immediate: true },
+);
+
 function appendStartForTrack(trackId: string) {
   const track = timeline.value.tracks.find((item) => item.id === trackId);
   return track ? track.clips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), track.clips.length > 0 ? 1 : 0) : 0;
@@ -5310,6 +5539,8 @@ onBeforeUnmount(() => {
   cancelAiEditProposal();
   cancelAiClipProposal();
   cancelFastAiClipMakerRun();
+  cancelAiClipUsageEstimateRefresh();
+  cancelAiEditUsageEstimateRefresh();
   resolveAiClipChunkingConfirmation('cancel');
   cancelAiClipExport();
   resolveTranscriptReuse(null);
@@ -5618,6 +5849,9 @@ onBeforeUnmount(() => {
             :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-clip-proposal="activeFastAiClipMakerProposal"
+            :ai-usage-estimate="aiClipUsageEstimate"
+            :is-ai-usage-estimate-pending="aiClipUsageEstimatePending"
+            :ai-usage-estimate-error="aiClipUsageEstimateError"
             :candidate-statuses="fastAiClipMakerCandidateStatuses"
             :is-ai-clipping="isFastAiClipMakerRunning"
             :ai-clip-phase="fastAiClipMakerPhase"
@@ -5701,6 +5935,9 @@ onBeforeUnmount(() => {
             :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-clip-proposal="activeFastAiClipMakerProposal"
+            :ai-usage-estimate="aiClipUsageEstimate"
+            :is-ai-usage-estimate-pending="aiClipUsageEstimatePending"
+            :ai-usage-estimate-error="aiClipUsageEstimateError"
             :candidate-statuses="fastAiClipMakerCandidateStatuses"
             :is-ai-clipping="isFastAiClipMakerRunning"
             :ai-clip-phase="fastAiClipMakerPhase"
@@ -5770,6 +6007,9 @@ onBeforeUnmount(() => {
             :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-edit-proposal="aiEditProposal"
+            :ai-usage-estimate="aiEditUsageEstimate"
+            :is-ai-usage-estimate-pending="aiEditUsageEstimatePending"
+            :ai-usage-estimate-error="aiEditUsageEstimateError"
             :is-ai-editing="isAiEditing"
             :ai-edit-error="aiEditError"
             @request-transcription="goToGuidedFastAiEditorStep('transcription')"
@@ -5829,6 +6069,9 @@ onBeforeUnmount(() => {
             :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
             :ai-edit-json-mode="aiEditJsonMode"
             :ai-edit-proposal="aiEditProposal"
+            :ai-usage-estimate="aiEditUsageEstimate"
+            :is-ai-usage-estimate-pending="aiEditUsageEstimatePending"
+            :ai-usage-estimate-error="aiEditUsageEstimateError"
             :is-ai-editing="isAiEditing"
             :ai-edit-error="aiEditError"
             @request-transcription="goToGuidedFastAiEditorStep('transcription')"
@@ -5980,6 +6223,9 @@ onBeforeUnmount(() => {
               :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
               :ai-edit-json-mode="aiEditJsonMode"
               :ai-edit-proposal="aiEditProposal"
+              :ai-usage-estimate="aiEditUsageEstimate"
+              :is-ai-usage-estimate-pending="aiEditUsageEstimatePending"
+              :ai-usage-estimate-error="aiEditUsageEstimateError"
               :is-ai-editing="isAiEditing"
               :ai-edit-error="aiEditError"
               @request-transcription="revealWorkspaceSection('transcription')"
@@ -6029,6 +6275,9 @@ onBeforeUnmount(() => {
               :ai-edit-context-window-tokens="normalizedAiEditContextWindowTokens"
               :ai-edit-json-mode="aiEditJsonMode"
               :ai-clip-proposal="aiClipProposal"
+              :ai-usage-estimate="aiClipUsageEstimate"
+              :is-ai-usage-estimate-pending="aiClipUsageEstimatePending"
+              :ai-usage-estimate-error="aiClipUsageEstimateError"
               :is-ai-clipping="isAiClipping"
               :ai-clip-error="aiClipError"
               :export-settings="aiClipExportSettings"

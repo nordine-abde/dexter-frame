@@ -19,11 +19,13 @@ import {
 } from '@lucide/vue';
 
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
+import type { AiUsageEstimateView } from '../ai/usage-estimate';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
 import type { TranscriptDocument } from '../engine';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
 import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
+import AiUsageEstimatePanel from './AiUsageEstimatePanel.vue';
 
 type ExportFormat = 'webm-draft' | 'mp4-high-quality';
 type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
@@ -134,6 +136,9 @@ const props = withDefaults(defineProps<{
   aiEditContextWindowTokens: number | null;
   aiEditJsonMode: boolean;
   aiClipProposal: AiClipValidatedProposal | null;
+  aiUsageEstimate?: AiUsageEstimateView | null;
+  isAiUsageEstimatePending?: boolean;
+  aiUsageEstimateError?: string | null;
   candidateStatuses?: Readonly<Record<string, FastAiClipCandidateStatus>>;
   isAiClipping: boolean;
   aiClipPhase?: string | null;
@@ -160,6 +165,9 @@ const props = withDefaults(defineProps<{
   isTranscribing: false,
   transcriptionProgress: null,
   transcriptionPhase: null,
+  aiUsageEstimate: null,
+  isAiUsageEstimatePending: false,
+  aiUsageEstimateError: null,
   candidateStatuses: () => ({}),
   aiClipPhase: null,
   previewCandidateId: null,
@@ -687,6 +695,12 @@ function formatSize(value: number) {
           />
         </label>
       </details>
+
+      <AiUsageEstimatePanel
+        :estimate="aiUsageEstimate ?? null"
+        :pending="isAiUsageEstimatePending"
+        :error="aiUsageEstimateError"
+      />
 
       <div class="ai-edit-actions">
         <button class="primary-action export-start" type="button" :disabled="!canGenerate || isExporting" @click="emit('startAiClip')">
