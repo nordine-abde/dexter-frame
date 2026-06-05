@@ -6,6 +6,16 @@ import {
   normalizeTranscriptDocument,
   normalizeTranscriptTimeRange,
 } from "./normalization";
+import {
+  clearStore,
+  createIndexIfMissing,
+  deleteRecord,
+  getAllRecords,
+  getOrCreateObjectStoreForUpgrade,
+  openDatabase,
+  putRecord,
+  transactionDone,
+} from "../storage/indexed-db";
 import type {
   TranscriptDocument,
   TranscriptDocumentProviderId,
@@ -20,6 +30,16 @@ const TRANSCRIPT_STORE = "transcripts";
 const MEDIA_HASH_INDEX = "byMediaHash";
 const MEDIA_HASH_PROVIDER_INDEX = "byMediaHashProvider";
 const MEDIA_HASH_PROVIDER_MODEL_INDEX = "byMediaHashProviderModel";
+
+const TRANSACTION_ERRORS = {
+  failed: "Transcript cache transaction failed.",
+  aborted: "Transcript cache transaction aborted.",
+};
+
+const SAVE_RECORD_ERROR = "Failed to save transcript cache record.";
+const READ_RECORDS_ERROR = "Failed to read transcript cache records.";
+const DELETE_RECORD_ERROR = "Failed to delete transcript cache record.";
+const CLEAR_RECORDS_ERROR = "Failed to clear transcript cache.";
 
 export interface TranscriptCacheCandidateQuery {
   readonly mediaHash: string;
@@ -57,9 +77,9 @@ export async function saveTranscriptToCache(transcript: TranscriptDocument): Pro
 
   const db = await openTranscriptCacheDatabase();
   const transaction = db.transaction(TRANSCRIPT_STORE, "readwrite");
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
 
-  await put(transaction.objectStore(TRANSCRIPT_STORE), normalized);
+  await putRecord(transaction.objectStore(TRANSCRIPT_STORE), normalized, SAVE_RECORD_ERROR);
   await done;
   db.close();
 
@@ -76,7 +96,7 @@ export async function listTranscriptCacheCandidates(
 
   const db = await openTranscriptCacheDatabase();
   const transaction = db.transaction(TRANSCRIPT_STORE, "readonly");
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
   const store = transaction.objectStore(TRANSCRIPT_STORE);
   const transcripts = await getTranscriptCandidatesFromStore(store, { ...query, mediaHash });
 
@@ -97,9 +117,9 @@ export async function listTranscriptCacheCandidates(
 export async function deleteTranscriptFromCache(transcriptId: string): Promise<void> {
   const db = await openTranscriptCacheDatabase();
   const transaction = db.transaction(TRANSCRIPT_STORE, "readwrite");
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
 
-  await deleteRecord(transaction.objectStore(TRANSCRIPT_STORE), transcriptId);
+  await deleteRecord(transaction.objectStore(TRANSCRIPT_STORE), transcriptId, DELETE_RECORD_ERROR);
   await done;
   db.close();
 }
@@ -107,9 +127,9 @@ export async function deleteTranscriptFromCache(transcriptId: string): Promise<v
 export async function clearTranscriptCache(): Promise<void> {
   const db = await openTranscriptCacheDatabase();
   const transaction = db.transaction(TRANSCRIPT_STORE, "readwrite");
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
 
-  await clearStore(transaction.objectStore(TRANSCRIPT_STORE));
+  await clearStore(transaction.objectStore(TRANSCRIPT_STORE), CLEAR_RECORDS_ERROR);
   await done;
   db.close();
 }
@@ -213,8 +233,9 @@ async function getTranscriptCandidatesFromStore(
 ): Promise<TranscriptDocument[]> {
   if (query.providerId !== undefined && query.modelId !== undefined) {
     if (store.indexNames.contains(MEDIA_HASH_PROVIDER_MODEL_INDEX)) {
-      return getAll<TranscriptDocument>(
+      return getAllRecords<TranscriptDocument>(
         store.index(MEDIA_HASH_PROVIDER_MODEL_INDEX),
+        READ_RECORDS_ERROR,
         IDBKeyRange.only([query.mediaHash, query.providerId, query.modelId]),
       );
     }
@@ -222,18 +243,23 @@ async function getTranscriptCandidatesFromStore(
 
   if (query.providerId !== undefined) {
     if (store.indexNames.contains(MEDIA_HASH_PROVIDER_INDEX)) {
-      return getAll<TranscriptDocument>(
+      return getAllRecords<TranscriptDocument>(
         store.index(MEDIA_HASH_PROVIDER_INDEX),
+        READ_RECORDS_ERROR,
         IDBKeyRange.only([query.mediaHash, query.providerId]),
       );
     }
   }
 
   if (store.indexNames.contains(MEDIA_HASH_INDEX)) {
-    return getAll<TranscriptDocument>(store.index(MEDIA_HASH_INDEX), IDBKeyRange.only(query.mediaHash));
+    return getAllRecords<TranscriptDocument>(
+      store.index(MEDIA_HASH_INDEX),
+      READ_RECORDS_ERROR,
+      IDBKeyRange.only(query.mediaHash),
+    );
   }
 
-  return getAll<TranscriptDocument>(store);
+  return getAllRecords<TranscriptDocument>(store, READ_RECORDS_ERROR);
 }
 
 function resolveRemappedWordSegmentIndex(
@@ -294,18 +320,13 @@ function cachedTranscriptDedupeKey(transcript: TranscriptDocument): string {
 }
 
 function openTranscriptCacheDatabase(): Promise<IDBDatabase> {
-  if (typeof indexedDB === "undefined") {
-    return Promise.reject(new Error("IndexedDB is not available in this environment."));
-  }
-
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      const store = db.objectStoreNames.contains(TRANSCRIPT_STORE)
-        ? request.transaction?.objectStore(TRANSCRIPT_STORE)
-        : db.createObjectStore(TRANSCRIPT_STORE, { keyPath: "id" });
+  return openDatabase({
+    name: DB_NAME,
+    version: DB_VERSION,
+    errorMessage: "Failed to open transcript cache.",
+    unavailableMessage: "IndexedDB is not available in this environment.",
+    upgrade: (db, request) => {
+      const store = getOrCreateObjectStoreForUpgrade(db, request, TRANSCRIPT_STORE, { keyPath: "id" });
 
       if (!store) {
         return;
@@ -314,54 +335,6 @@ function openTranscriptCacheDatabase(): Promise<IDBDatabase> {
       createIndexIfMissing(store, MEDIA_HASH_INDEX, "metadata.mediaHash");
       createIndexIfMissing(store, MEDIA_HASH_PROVIDER_INDEX, ["metadata.mediaHash", "providerId"]);
       createIndexIfMissing(store, MEDIA_HASH_PROVIDER_MODEL_INDEX, ["metadata.mediaHash", "providerId", "modelId"]);
-    };
-    request.onerror = () => reject(request.error ?? new Error("Failed to open transcript cache."));
-    request.onsuccess = () => resolve(request.result);
-  });
-}
-
-function createIndexIfMissing(store: IDBObjectStore, name: string, keyPath: string | string[]): void {
-  if (!store.indexNames.contains(name)) {
-    store.createIndex(name, keyPath);
-  }
-}
-
-function put<T>(store: IDBObjectStore, value: T): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const request = store.put(value);
-    request.onerror = () => reject(request.error ?? new Error("Failed to save transcript cache record."));
-    request.onsuccess = () => resolve(value);
-  });
-}
-
-function getAll<T>(source: IDBObjectStore | IDBIndex, query?: IDBValidKey | IDBKeyRange): Promise<T[]> {
-  return new Promise((resolve, reject) => {
-    const request = source.getAll(query);
-    request.onerror = () => reject(request.error ?? new Error("Failed to read transcript cache records."));
-    request.onsuccess = () => resolve(request.result as T[]);
-  });
-}
-
-function deleteRecord(store: IDBObjectStore, key: IDBValidKey): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = store.delete(key);
-    request.onerror = () => reject(request.error ?? new Error("Failed to delete transcript cache record."));
-    request.onsuccess = () => resolve();
-  });
-}
-
-function clearStore(store: IDBObjectStore): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = store.clear();
-    request.onerror = () => reject(request.error ?? new Error("Failed to clear transcript cache."));
-    request.onsuccess = () => resolve();
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error("Transcript cache transaction failed."));
-    transaction.onabort = () => reject(transaction.error ?? new Error("Transcript cache transaction aborted."));
+    },
   });
 }

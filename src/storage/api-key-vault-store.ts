@@ -1,3 +1,15 @@
+import {
+  clearStore,
+  createIndexIfMissing,
+  deleteRecord,
+  getAllRecords,
+  getOrCreateObjectStoreForUpgrade,
+  getRecord,
+  openDatabase,
+  putRecord,
+  transactionDone,
+} from './indexed-db';
+
 export const API_KEY_VAULT_META_ID = 'default';
 
 const DB_NAME = 'dexter-frame-api-key-vault';
@@ -5,6 +17,11 @@ const DB_VERSION = 1;
 const VAULT_META_STORE = 'vault-meta';
 const CREDENTIAL_STORE = 'credentials';
 const CREDENTIAL_SCOPE_INDEX = 'byScope';
+
+const TRANSACTION_ERRORS = {
+  failed: 'API key vault transaction failed.',
+  aborted: 'API key vault transaction aborted.',
+};
 
 export type ApiKeyVaultKdf = 'PBKDF2-SHA-256';
 export type ApiKeyVaultCipher = 'AES-GCM';
@@ -44,10 +61,11 @@ export async function hasStoredApiKeyVault(): Promise<boolean> {
 export async function getStoredApiKeyVaultMetadata(): Promise<StoredApiKeyVaultMetadata | null> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(VAULT_META_STORE, 'readonly');
-  const done = transactionDone(transaction);
-  const metadata = (await get<StoredApiKeyVaultMetadata>(
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  const metadata = (await getRecord<StoredApiKeyVaultMetadata>(
     transaction.objectStore(VAULT_META_STORE),
     API_KEY_VAULT_META_ID,
+    'Could not read API key vault record.',
   )) ?? null;
   await done;
   db.close();
@@ -57,8 +75,8 @@ export async function getStoredApiKeyVaultMetadata(): Promise<StoredApiKeyVaultM
 export async function putStoredApiKeyVaultMetadata(metadata: StoredApiKeyVaultMetadata): Promise<void> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(VAULT_META_STORE, 'readwrite');
-  const done = transactionDone(transaction);
-  await put(transaction.objectStore(VAULT_META_STORE), metadata);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  await putRecord(transaction.objectStore(VAULT_META_STORE), metadata, 'Could not save API key vault record.');
   await done;
   db.close();
 }
@@ -66,8 +84,13 @@ export async function putStoredApiKeyVaultMetadata(metadata: StoredApiKeyVaultMe
 export async function getStoredApiKeyCredential(id: string): Promise<StoredApiKeyCredentialRecord | null> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(CREDENTIAL_STORE, 'readonly');
-  const done = transactionDone(transaction);
-  const credential = (await get<StoredApiKeyCredentialRecord>(transaction.objectStore(CREDENTIAL_STORE), id)) ?? null;
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  const credential =
+    (await getRecord<StoredApiKeyCredentialRecord>(
+      transaction.objectStore(CREDENTIAL_STORE),
+      id,
+      'Could not read API key vault record.',
+    )) ?? null;
   await done;
   db.close();
   return credential;
@@ -76,8 +99,8 @@ export async function getStoredApiKeyCredential(id: string): Promise<StoredApiKe
 export async function putStoredApiKeyCredential(record: StoredApiKeyCredentialRecord): Promise<void> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(CREDENTIAL_STORE, 'readwrite');
-  const done = transactionDone(transaction);
-  await put(transaction.objectStore(CREDENTIAL_STORE), record);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  await putRecord(transaction.objectStore(CREDENTIAL_STORE), record, 'Could not save API key vault record.');
   await done;
   db.close();
 }
@@ -85,8 +108,11 @@ export async function putStoredApiKeyCredential(record: StoredApiKeyCredentialRe
 export async function listStoredApiKeyCredentialMetadata(): Promise<StoredApiKeyCredentialMetadata[]> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(CREDENTIAL_STORE, 'readonly');
-  const done = transactionDone(transaction);
-  const records = await getAll<StoredApiKeyCredentialRecord>(transaction.objectStore(CREDENTIAL_STORE));
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  const records = await getAllRecords<StoredApiKeyCredentialRecord>(
+    transaction.objectStore(CREDENTIAL_STORE),
+    'Could not read API key vault records.',
+  );
   await done;
   db.close();
 
@@ -98,8 +124,8 @@ export async function listStoredApiKeyCredentialMetadata(): Promise<StoredApiKey
 export async function deleteStoredApiKeyCredential(id: string): Promise<void> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction(CREDENTIAL_STORE, 'readwrite');
-  const done = transactionDone(transaction);
-  await deleteRecord(transaction.objectStore(CREDENTIAL_STORE), id);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  await deleteRecord(transaction.objectStore(CREDENTIAL_STORE), id, 'Could not delete API key vault record.');
   await done;
   db.close();
 }
@@ -107,79 +133,28 @@ export async function deleteStoredApiKeyCredential(id: string): Promise<void> {
 export async function clearStoredApiKeyVault(): Promise<void> {
   const db = await openApiKeyVaultDatabase();
   const transaction = db.transaction([VAULT_META_STORE, CREDENTIAL_STORE], 'readwrite');
-  const done = transactionDone(transaction);
-  await clearStore(transaction.objectStore(CREDENTIAL_STORE));
-  await clearStore(transaction.objectStore(VAULT_META_STORE));
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  await clearStore(transaction.objectStore(CREDENTIAL_STORE), 'Could not clear API key vault records.');
+  await clearStore(transaction.objectStore(VAULT_META_STORE), 'Could not clear API key vault records.');
   await done;
   db.close();
 }
 
 function openApiKeyVaultDatabase() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
+  return openDatabase({
+    name: DB_NAME,
+    version: DB_VERSION,
+    errorMessage: 'Could not open API key vault database.',
+    upgrade: (db, request) => {
       if (!db.objectStoreNames.contains(VAULT_META_STORE)) {
         db.createObjectStore(VAULT_META_STORE, { keyPath: 'id' });
       }
 
-      const credentialStore = db.objectStoreNames.contains(CREDENTIAL_STORE)
-        ? request.transaction?.objectStore(CREDENTIAL_STORE)
-        : db.createObjectStore(CREDENTIAL_STORE, { keyPath: 'id' });
+      const credentialStore = getOrCreateObjectStoreForUpgrade(db, request, CREDENTIAL_STORE, { keyPath: 'id' });
 
-      if (credentialStore && !credentialStore.indexNames.contains(CREDENTIAL_SCOPE_INDEX)) {
-        credentialStore.createIndex(CREDENTIAL_SCOPE_INDEX, 'scope', { unique: false });
+      if (credentialStore) {
+        createIndexIfMissing(credentialStore, CREDENTIAL_SCOPE_INDEX, 'scope', { unique: false });
       }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Could not open API key vault database.'));
-  });
-}
-
-function get<TResult>(store: IDBObjectStore, query: IDBValidKey | IDBKeyRange) {
-  return new Promise<TResult | undefined>((resolve, reject) => {
-    const request = store.get(query);
-    request.onsuccess = () => resolve(request.result as TResult | undefined);
-    request.onerror = () => reject(request.error ?? new Error('Could not read API key vault record.'));
-  });
-}
-
-function getAll<TResult>(store: IDBObjectStore | IDBIndex, query?: IDBValidKey | IDBKeyRange) {
-  return new Promise<TResult[]>((resolve, reject) => {
-    const request = store.getAll(query);
-    request.onsuccess = () => resolve(request.result as TResult[]);
-    request.onerror = () => reject(request.error ?? new Error('Could not read API key vault records.'));
-  });
-}
-
-function put(store: IDBObjectStore, value: unknown) {
-  return new Promise<void>((resolve, reject) => {
-    const request = store.put(value);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error ?? new Error('Could not save API key vault record.'));
-  });
-}
-
-function deleteRecord(store: IDBObjectStore, query: IDBValidKey | IDBKeyRange) {
-  return new Promise<void>((resolve, reject) => {
-    const request = store.delete(query);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error ?? new Error('Could not delete API key vault record.'));
-  });
-}
-
-function clearStore(store: IDBObjectStore) {
-  return new Promise<void>((resolve, reject) => {
-    const request = store.clear();
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error ?? new Error('Could not clear API key vault records.'));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('API key vault transaction failed.'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('API key vault transaction aborted.'));
+    },
   });
 }

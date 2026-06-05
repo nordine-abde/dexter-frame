@@ -1,5 +1,15 @@
 import type { CaptionTrack, EditorProject, MediaAsset, ProjectId, ProjectWorkspaceType } from '../engine';
 import { normalizeTranscriptDocument, type TranscriptDocument } from '../transcription';
+import {
+  createIndexIfMissing,
+  deleteRecord,
+  getAllRecords,
+  getOrCreateObjectStoreForUpgrade,
+  getRecord,
+  openDatabase,
+  putRecord,
+  transactionDone,
+} from './indexed-db';
 
 const DB_NAME = 'dexter-frame-projects';
 const DB_VERSION = 2;
@@ -7,6 +17,16 @@ const PROJECT_STORE = 'projects';
 const PROJECT_ASSET_STORE = 'project-assets';
 const PROJECT_ASSET_PROJECT_INDEX = 'byProjectId';
 const LEGACY_ASSET_STORE = 'assets';
+
+const TRANSACTION_ERRORS = {
+  failed: 'Project transaction failed.',
+  aborted: 'Project transaction aborted.',
+};
+
+const READ_PROJECT_ERROR = 'Could not read project data.';
+const READ_PROJECT_ASSETS_ERROR = 'Could not read project assets.';
+const WRITE_PROJECT_ERROR = 'Could not write project data.';
+const DELETE_STALE_PROJECT_ASSET_ERROR = 'Could not delete stale project asset.';
 
 export interface PersistedAssetBlob {
   readonly projectId: ProjectId;
@@ -65,24 +85,28 @@ export async function saveProjectToBrowser(
 ) {
   const db = await openProjectDatabase();
   const transaction = db.transaction([PROJECT_STORE, PROJECT_ASSET_STORE], 'readwrite');
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
   const updatedAt = new Date().toISOString();
-  const existingProjectRecord = await get<PersistedProjectRecord>(transaction.objectStore(PROJECT_STORE), project.id);
+  const existingProjectRecord = await getRecord<PersistedProjectRecord>(
+    transaction.objectStore(PROJECT_STORE),
+    project.id,
+    READ_PROJECT_ERROR,
+  );
 
-  await put(transaction.objectStore(PROJECT_STORE), {
+  await putRecord(transaction.objectStore(PROJECT_STORE), {
     id: project.id,
     project: serializeProjectForStorage(project),
     updatedAt,
     coverImageDataUrl:
       options.coverImageDataUrl === undefined ? existingProjectRecord?.coverImageDataUrl : options.coverImageDataUrl ?? undefined,
-  } satisfies PersistedProjectRecord);
+  } satisfies PersistedProjectRecord, WRITE_PROJECT_ERROR);
 
   const assetStore = transaction.objectStore(PROJECT_ASSET_STORE);
   const projectAssetIds = new Set(project.mediaAssetOrder);
   const existingAssets = await getAssetsForProject(assetStore, project.id);
   for (const existingAsset of existingAssets) {
     if (!projectAssetIds.has(existingAsset.assetId)) {
-      await deleteRecord(assetStore, [project.id, existingAsset.assetId]);
+      await deleteRecord(assetStore, [project.id, existingAsset.assetId], DELETE_STALE_PROJECT_ASSET_ERROR);
     }
   }
 
@@ -93,7 +117,7 @@ export async function saveProjectToBrowser(
       continue;
     }
 
-    await put(assetStore, {
+    await putRecord(assetStore, {
       projectId: project.id,
       assetId,
       blob: file,
@@ -101,7 +125,7 @@ export async function saveProjectToBrowser(
       type: file.type || mediaAssetMimeFallback(asset),
       size: file.size,
       updatedAt,
-    } satisfies PersistedAssetBlob);
+    } satisfies PersistedAssetBlob, WRITE_PROJECT_ERROR);
   }
 
   await done;
@@ -111,10 +135,10 @@ export async function saveProjectToBrowser(
 export async function loadProjectFromBrowser(projectId?: ProjectId): Promise<LoadedProject | null> {
   const db = await openProjectDatabase();
   const projectTransaction = db.transaction(PROJECT_STORE, 'readonly');
-  const projectDone = transactionDone(projectTransaction);
+  const projectDone = transactionDone(projectTransaction, TRANSACTION_ERRORS);
   const projectStore = projectTransaction.objectStore(PROJECT_STORE);
   const projectRecord = projectId
-    ? await get<PersistedProjectRecord>(projectStore, projectId)
+    ? await getRecord<PersistedProjectRecord>(projectStore, projectId, READ_PROJECT_ERROR)
     : await getLatestProjectRecord(projectStore);
   await projectDone;
 
@@ -139,8 +163,11 @@ export async function loadProjectFromBrowser(projectId?: ProjectId): Promise<Loa
 export async function listProjectsFromBrowser(): Promise<SavedProjectSummary[]> {
   const db = await openProjectDatabase();
   const transaction = db.transaction(PROJECT_STORE, 'readonly');
-  const done = transactionDone(transaction);
-  const records = await getAll<PersistedProjectRecord>(transaction.objectStore(PROJECT_STORE));
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  const records = await getAllRecords<PersistedProjectRecord>(
+    transaction.objectStore(PROJECT_STORE),
+    READ_PROJECT_ASSETS_ERROR,
+  );
   await done;
   db.close();
 
@@ -153,15 +180,15 @@ export async function listProjectsFromBrowser(): Promise<SavedProjectSummary[]> 
 export async function deleteProjectFromBrowser(projectId: ProjectId): Promise<void> {
   const db = await openProjectDatabase();
   const transaction = db.transaction([PROJECT_STORE, PROJECT_ASSET_STORE], 'readwrite');
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
   const projectStore = transaction.objectStore(PROJECT_STORE);
   const assetStore = transaction.objectStore(PROJECT_ASSET_STORE);
   const assets = await getAssetsForProject(assetStore, projectId);
 
   for (const asset of assets) {
-    await deleteRecord(assetStore, [projectId, asset.assetId]);
+    await deleteRecord(assetStore, [projectId, asset.assetId], DELETE_STALE_PROJECT_ASSET_ERROR);
   }
-  await deleteRecord(projectStore, projectId);
+  await deleteRecord(projectStore, projectId, DELETE_STALE_PROJECT_ASSET_ERROR);
 
   await done;
   db.close();
@@ -170,8 +197,12 @@ export async function deleteProjectFromBrowser(projectId: ProjectId): Promise<vo
 export async function duplicateProjectInBrowser(projectId: ProjectId): Promise<ProjectId> {
   const db = await openProjectDatabase();
   const readTransaction = db.transaction([PROJECT_STORE, PROJECT_ASSET_STORE], 'readonly');
-  const readDone = transactionDone(readTransaction);
-  const projectRecord = await get<PersistedProjectRecord>(readTransaction.objectStore(PROJECT_STORE), projectId);
+  const readDone = transactionDone(readTransaction, TRANSACTION_ERRORS);
+  const projectRecord = await getRecord<PersistedProjectRecord>(
+    readTransaction.objectStore(PROJECT_STORE),
+    projectId,
+    READ_PROJECT_ERROR,
+  );
   if (!projectRecord) {
     await readDone;
     db.close();
@@ -185,22 +216,22 @@ export async function duplicateProjectInBrowser(projectId: ProjectId): Promise<P
   const duplicatedProject = cloneProjectForDuplicate(projectRecord.project, duplicatedProjectId, now);
   const assets = scopedAssets.length > 0 ? scopedAssets : await loadLegacyProjectAssets(db, hydrateStoredProject(projectRecord.project));
   const writeTransaction = db.transaction([PROJECT_STORE, PROJECT_ASSET_STORE], 'readwrite');
-  const writeDone = transactionDone(writeTransaction);
+  const writeDone = transactionDone(writeTransaction, TRANSACTION_ERRORS);
 
-  await put(writeTransaction.objectStore(PROJECT_STORE), {
+  await putRecord(writeTransaction.objectStore(PROJECT_STORE), {
     id: duplicatedProjectId,
     project: serializeProjectForStorage(duplicatedProject),
     updatedAt: now,
     coverImageDataUrl: projectRecord.coverImageDataUrl,
-  } satisfies PersistedProjectRecord);
+  } satisfies PersistedProjectRecord, WRITE_PROJECT_ERROR);
 
   const assetStore = writeTransaction.objectStore(PROJECT_ASSET_STORE);
   for (const asset of assets) {
-    await put(assetStore, {
+    await putRecord(assetStore, {
       ...asset,
       projectId: duplicatedProjectId,
       updatedAt: now,
-    } satisfies PersistedAssetBlob);
+    } satisfies PersistedAssetBlob, WRITE_PROJECT_ERROR);
   }
 
   await writeDone;
@@ -439,7 +470,7 @@ function createBrowserProjectId(): ProjectId {
 }
 
 async function getLatestProjectRecord(store: IDBObjectStore) {
-  const records = await getAll<PersistedProjectRecord>(store);
+  const records = await getAllRecords<PersistedProjectRecord>(store, READ_PROJECT_ASSETS_ERROR);
   return records
     .filter((record) => Boolean(record.project))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
@@ -451,7 +482,7 @@ async function loadScopedProjectAssets(
   project: EditorProject,
 ) {
   const transaction = db.transaction(PROJECT_ASSET_STORE, 'readonly');
-  const done = transactionDone(transaction);
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
   const assetStore = transaction.objectStore(PROJECT_ASSET_STORE);
   const candidateProjectIds = uniqueValues([projectRecord.id, project.id]);
   const assetsById = new Map<string, PersistedAssetBlob>();
@@ -471,8 +502,11 @@ async function loadScopedProjectAssets(
 
 async function loadLegacyProjectAssets(db: IDBDatabase, project: EditorProject) {
   const transaction = db.transaction(LEGACY_ASSET_STORE, 'readonly');
-  const done = transactionDone(transaction);
-  const legacyAssets = await getAll<LegacyPersistedAssetBlob>(transaction.objectStore(LEGACY_ASSET_STORE));
+  const done = transactionDone(transaction, TRANSACTION_ERRORS);
+  const legacyAssets = await getAllRecords<LegacyPersistedAssetBlob>(
+    transaction.objectStore(LEGACY_ASSET_STORE),
+    READ_PROJECT_ASSETS_ERROR,
+  );
   await done;
 
   return orderAssetsForProject(
@@ -497,7 +531,11 @@ function orderAssetsForProject(project: EditorProject, assets: readonly Persiste
 }
 
 function getAssetsForProject(store: IDBObjectStore, projectId: ProjectId) {
-  return getAll<PersistedAssetBlob>(store.index(PROJECT_ASSET_PROJECT_INDEX), IDBKeyRange.only(projectId));
+  return getAllRecords<PersistedAssetBlob>(
+    store.index(PROJECT_ASSET_PROJECT_INDEX),
+    READ_PROJECT_ASSETS_ERROR,
+    IDBKeyRange.only(projectId),
+  );
 }
 
 function uniqueValues<TValue>(values: readonly TValue[]) {
@@ -505,10 +543,11 @@ function uniqueValues<TValue>(values: readonly TValue[]) {
 }
 
 function openProjectDatabase() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
+  return openDatabase({
+    name: DB_NAME,
+    version: DB_VERSION,
+    errorMessage: 'Could not open project database.',
+    upgrade: (db, request) => {
       if (!db.objectStoreNames.contains(PROJECT_STORE)) {
         db.createObjectStore(PROJECT_STORE, { keyPath: 'id' });
       }
@@ -516,54 +555,13 @@ function openProjectDatabase() {
         db.createObjectStore(LEGACY_ASSET_STORE, { keyPath: 'assetId' });
       }
 
-      const projectAssetStore = db.objectStoreNames.contains(PROJECT_ASSET_STORE)
-        ? request.transaction?.objectStore(PROJECT_ASSET_STORE)
-        : db.createObjectStore(PROJECT_ASSET_STORE, { keyPath: ['projectId', 'assetId'] });
+      const projectAssetStore = getOrCreateObjectStoreForUpgrade(db, request, PROJECT_ASSET_STORE, {
+        keyPath: ['projectId', 'assetId'],
+      });
 
-      if (projectAssetStore && !projectAssetStore.indexNames.contains(PROJECT_ASSET_PROJECT_INDEX)) {
-        projectAssetStore.createIndex(PROJECT_ASSET_PROJECT_INDEX, 'projectId', { unique: false });
+      if (projectAssetStore) {
+        createIndexIfMissing(projectAssetStore, PROJECT_ASSET_PROJECT_INDEX, 'projectId', { unique: false });
       }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Could not open project database.'));
-  });
-}
-
-function put(store: IDBObjectStore, value: unknown) {
-  return requestToPromise(store.put(value), 'Could not write project data.');
-}
-
-function get<TValue>(store: IDBObjectStore, key: IDBValidKey) {
-  return new Promise<TValue | undefined>((resolve, reject) => {
-    const request = store.get(key);
-    request.onsuccess = () => resolve(request.result as TValue | undefined);
-    request.onerror = () => reject(request.error ?? new Error('Could not read project data.'));
-  });
-}
-
-function getAll<TValue>(source: IDBObjectStore | IDBIndex, query?: IDBValidKey | IDBKeyRange) {
-  return new Promise<TValue[]>((resolve, reject) => {
-    const request = source.getAll(query);
-    request.onsuccess = () => resolve(request.result as TValue[]);
-    request.onerror = () => reject(request.error ?? new Error('Could not read project assets.'));
-  });
-}
-
-function deleteRecord(store: IDBObjectStore, key: IDBValidKey) {
-  return requestToPromise(store.delete(key), 'Could not delete stale project asset.');
-}
-
-function requestToPromise<TValue>(request: IDBRequest<TValue>, errorMessage: string) {
-  return new Promise<TValue>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error(errorMessage));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('Project transaction failed.'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('Project transaction aborted.'));
+    },
   });
 }

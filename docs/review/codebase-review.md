@@ -102,7 +102,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: TypeScript intercetta tipi ma non governa complessita' ciclomativa, import non desiderati, dimensioni file, convenzioni Vue, duplicazioni banali, dipendenze incrociate o stile. In una codebase con file da 6500 righe questo lascia troppo alla disciplina manuale.
 - Raccomandazione: introdurre Biome o ESLint + Prettier, con regole minime su import ordering, no-explicit-any, max-lines mirato, unused exports, Vue recommended e script CI `npm run lint && npm run typecheck && npm test`.
 
-### F-013 - Wrapper IndexedDB duplicati in piu' store
+### F-013 - [FIXED] Wrapper IndexedDB duplicati in piu' store
 
 - Severita: media
 - File: `src/storage/project-store.ts`, `src/storage/api-key-vault-store.ts`, `src/transcription/transcript-cache-store.ts`
