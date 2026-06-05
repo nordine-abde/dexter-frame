@@ -1,5 +1,6 @@
 import type { TranscriptDocument } from "../transcription";
 import type { ChatCompletionsProviderId, ChatCompletionsTokenParameterMode } from "../ai/chat-completions-presets";
+import type { TranscriptChunkPlan, TranscriptContextBudget } from "../ai/transcript-planning";
 
 export interface AiClipCompletionSettings {
   readonly providerId?: ChatCompletionsProviderId | string;
@@ -45,33 +46,9 @@ export interface AiClipPreflightRequest {
   readonly chunking?: AiClipChunkingOptions;
 }
 
-export interface AiClipContextBudget {
-  readonly model: string;
-  readonly contextWindowTokens: number;
-  readonly usesFallbackContextWindow: boolean;
-  readonly maxCompletionTokens: number;
-  readonly safetyMarginTokens: number;
-  readonly availableInputTokens: number;
-  readonly estimatedSystemPromptTokens: number;
-  readonly estimatedSchemaAndPromptTokens: number;
-  readonly estimatedTranscriptTokens: number;
-  readonly estimatedSingleShotInputTokens: number;
-  readonly maxChunkTranscriptTokens: number;
-}
+export type AiClipContextBudget = TranscriptContextBudget;
 
-export interface AiClipTranscriptChunkPlan {
-  readonly id: string;
-  readonly index: number;
-  readonly total: number;
-  readonly start: number;
-  readonly end: number;
-  readonly segmentIds: readonly string[];
-  readonly wordIds: readonly string[];
-  readonly estimatedTranscriptTokens: number;
-  readonly estimatedInputTokens: number;
-  readonly overlapPreviousSeconds: number;
-  readonly overlapNextSeconds: number;
-}
+export type AiClipTranscriptChunkPlan = TranscriptChunkPlan;
 
 export interface AiClipPreflightResult {
   readonly mode: AiClipProposalMode;

@@ -1,9 +1,10 @@
 import {
-  createProviderCompletionRequest,
-  extractChatCompletionAssistantText,
-  readChatCompletionJsonResponse,
   type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
+import {
+  combineRawCompletionTexts,
+  fetchChatCompletionText as fetchProviderChatCompletionText,
+} from "../ai/chat-completions-provider";
 import {
   buildAiClipDedupUserContentLocal,
   createAiClipTranscriptSliceLocal,
@@ -336,49 +337,19 @@ async function fetchChatCompletionText(
   messages: readonly ChatCompletionsRequestMessage[],
   signal?: AbortSignal,
 ) {
-  let providerRequest: ReturnType<typeof createProviderCompletionRequest>;
-  try {
-    providerRequest = createProviderCompletionRequest({
-      apiKey,
-      baseUrl: settings.baseUrl,
-      settings,
-      messages,
-    });
-  } catch (error) {
-    throw new AiClippingError(
-      "provider_error",
-      error instanceof Error ? error.message : "Unsupported AI provider API kind.",
-      error,
-    );
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(providerRequest.url, {
-      method: "POST",
-      headers: providerRequest.headers,
-      body: JSON.stringify(providerRequest.body),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new AiClippingError("cancelled", "AI clipping cancelled.", error);
-    }
-
-    throw new AiClippingError("network_error", "AI clipping request failed before the provider responded.", error);
-  }
-
-  const responseBody = await readChatCompletionJsonResponse(response, createNonJsonAiClipResponseError);
-  if (!response.ok) {
-    const providerMessage = responseBody.error?.message?.trim();
-    throw new AiClippingError(
-      "provider_error",
-      providerMessage || `AI clipping provider returned ${response.status}.`,
-      responseBody,
-    );
-  }
-
-  return extractChatCompletionAssistantText(responseBody, createMissingTextAiClipResponseError);
+  return fetchProviderChatCompletionText({
+    settings,
+    apiKey,
+    baseUrl: settings.baseUrl,
+    messages,
+    signal,
+    providerStatusMessage: (status) => `AI clipping provider returned ${status}.`,
+    createCancelledError: (error) => new AiClippingError("cancelled", "AI clipping cancelled.", error),
+    createNetworkError: (error) => new AiClippingError("network_error", "AI clipping request failed before the provider responded.", error),
+    createProviderError: (message, error) => new AiClippingError("provider_error", message, error),
+    createInvalidResponseError: createNonJsonAiClipResponseError,
+    createMissingTextError: createMissingTextAiClipResponseError,
+  });
 }
 
 function namespaceChunkCandidate(
@@ -427,15 +398,6 @@ function sanitizeCandidateId(value: string) {
       .replace(/^-+|-+$/g, "")
       .slice(0, 96) || "clip"
   );
-}
-
-function combineRawCompletionTexts(rawTexts: readonly AiClipRawCompletionText[]) {
-  return rawTexts
-    .map((item) => {
-      const label = item.chunkId ? `${item.kind}:${item.chunkId}` : item.kind;
-      return `[${label}]\n${item.text}`;
-    })
-    .join("\n\n");
 }
 
 function createNonJsonAiClipResponseError(technicalDetails?: unknown) {

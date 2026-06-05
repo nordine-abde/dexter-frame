@@ -1,9 +1,10 @@
 import {
-  createProviderCompletionRequest,
-  extractChatCompletionAssistantText,
-  readChatCompletionJsonResponse,
   type ChatCompletionsRequestMessage,
 } from "../ai/chat-completions-request";
+import {
+  combineRawCompletionTexts,
+  fetchChatCompletionText as fetchProviderChatCompletionText,
+} from "../ai/chat-completions-provider";
 import {
   createAiEditTranscriptSliceLocal,
   normalizeAiEditProposalLocal,
@@ -187,58 +188,19 @@ async function fetchChatCompletionText(
   messages: readonly ChatCompletionsRequestMessage[],
   signal?: AbortSignal,
 ) {
-  let providerRequest: ReturnType<typeof createProviderCompletionRequest>;
-  try {
-    providerRequest = createProviderCompletionRequest({
-      apiKey,
-      baseUrl: settings.baseUrl,
-      settings,
-      messages,
-    });
-  } catch (error) {
-    throw new AiEditingError(
-      "provider_error",
-      error instanceof Error ? error.message : "Unsupported AI provider API kind.",
-      error,
-    );
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(providerRequest.url, {
-      method: "POST",
-      headers: providerRequest.headers,
-      body: JSON.stringify(providerRequest.body),
-      signal,
-    });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new AiEditingError("cancelled", "AI edit cancelled.", error);
-    }
-
-    throw new AiEditingError("network_error", "AI edit request failed before the provider responded.", error);
-  }
-
-  const responseBody = await readChatCompletionJsonResponse(response, createNonJsonAiEditResponseError);
-  if (!response.ok) {
-    const providerMessage = responseBody.error?.message?.trim();
-    throw new AiEditingError(
-      "provider_error",
-      providerMessage || `AI edit provider returned ${response.status}.`,
-      responseBody,
-    );
-  }
-
-  return extractChatCompletionAssistantText(responseBody, createMissingTextAiEditResponseError);
-}
-
-function combineRawCompletionTexts(rawTexts: readonly AiEditRawCompletionText[]) {
-  return rawTexts
-    .map((item) => {
-      const label = item.chunkId ? `${item.kind}:${item.chunkId}` : item.kind;
-      return `[${label}]\n${item.text}`;
-    })
-    .join("\n\n");
+  return fetchProviderChatCompletionText({
+    settings,
+    apiKey,
+    baseUrl: settings.baseUrl,
+    messages,
+    signal,
+    providerStatusMessage: (status) => `AI edit provider returned ${status}.`,
+    createCancelledError: (error) => new AiEditingError("cancelled", "AI edit cancelled.", error),
+    createNetworkError: (error) => new AiEditingError("network_error", "AI edit request failed before the provider responded.", error),
+    createProviderError: (message, error) => new AiEditingError("provider_error", message, error),
+    createInvalidResponseError: createNonJsonAiEditResponseError,
+    createMissingTextError: createMissingTextAiEditResponseError,
+  });
 }
 
 function createNonJsonAiEditResponseError(technicalDetails?: unknown) {

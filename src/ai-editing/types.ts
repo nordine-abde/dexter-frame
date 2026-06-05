@@ -1,6 +1,6 @@
 import type { TranscriptDocument } from "../transcription";
 import type { ChatCompletionsProviderId, ChatCompletionsTokenParameterMode } from "../ai/chat-completions-presets";
-import type { AiClipTranscriptChunkPlan } from "../ai-clipping/types";
+import type { TranscriptChunkPlan, TranscriptContextBudget } from "../ai/transcript-planning";
 
 export interface AiEditCompletionSettings {
   readonly providerId?: ChatCompletionsProviderId | string;
@@ -42,21 +42,9 @@ export interface AiEditPreflightRequest {
   readonly chunking?: AiEditChunkingOptions;
 }
 
-export interface AiEditContextBudget {
-  readonly model: string;
-  readonly contextWindowTokens: number;
-  readonly usesFallbackContextWindow: boolean;
-  readonly maxCompletionTokens: number;
-  readonly safetyMarginTokens: number;
-  readonly availableInputTokens: number;
-  readonly estimatedSystemPromptTokens: number;
-  readonly estimatedSchemaAndPromptTokens: number;
-  readonly estimatedTranscriptTokens: number;
-  readonly estimatedSingleShotInputTokens: number;
-  readonly maxChunkTranscriptTokens: number;
-}
+export type AiEditContextBudget = TranscriptContextBudget;
 
-export type AiEditTranscriptChunkPlan = AiClipTranscriptChunkPlan;
+export type AiEditTranscriptChunkPlan = TranscriptChunkPlan;
 
 export interface AiEditPreflightResult {
   readonly mode: AiEditProposalMode;

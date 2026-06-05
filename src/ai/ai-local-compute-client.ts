@@ -1,4 +1,4 @@
-import { createAiClipTranscriptSlice } from "../ai-clipping/chunking";
+import { createTranscriptSlice } from "./transcript-planning";
 import {
   buildAiClipDedupUserContent,
   findAiClipDedupGroups,
@@ -149,7 +149,7 @@ export function executeAiLocalComputeRequest<TRequest extends AiLocalComputeRequ
   switch (request.kind) {
     case "ai-clip-transcript-slice":
     case "ai-edit-transcript-slice":
-      return createAiClipTranscriptSlice(request.transcript, request.chunk) as AiLocalComputeResult<TRequest>;
+      return createTranscriptSlice(request.transcript, request.chunk) as AiLocalComputeResult<TRequest>;
     case "ai-clip-proposal-normalize":
       return normalizeAiClipProposal(parseAiClipJson(request.rawText), request.transcript) as AiLocalComputeResult<TRequest>;
     case "ai-clip-proposal-resolve": {

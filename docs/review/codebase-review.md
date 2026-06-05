@@ -22,7 +22,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: moduli ad alto rischio come `src/engine/operations.ts`, `src/transcription/providers.ts`, `src/ai-clipping/chunking.ts`, `src/security/key-vault.ts` e la view principale possono regredire senza segnale automatico. Il typecheck non copre invarianti di timeline, persistenza, chunking AI, export o normalizzazione transcript.
 - Raccomandazione: introdurre almeno test unitari per engine/operations, normalizzazione transcript, chunking/preflight AI, key vault e project-store; aggiungere smoke test UI per import, salvataggio, trascrizione mockata ed export.
 
-### F-003 - AI editing e AI clipping duplicano lo stesso workflow invece di condividere una pipeline
+### F-003 - [FIXED] AI editing e AI clipping duplicano lo stesso workflow invece di condividere una pipeline
 
 - Severita: media-alta
 - File: `src/ai-editing/chat-completions-provider.ts`, `src/ai-clipping/chat-completions-provider.ts`, `src/ai-editing/chunking.ts`, `src/ai-clipping/chunking.ts`, `src/ai-editing/types.ts`, `src/ai-clipping/types.ts`
