@@ -34,37 +34,37 @@ const props = defineProps<{
   selectionRanges: readonly TranscriptSelectionRange[];
   draftSelection: TranscriptSelectionDraft | null;
   preEditPreviewActive: boolean;
-  aiEditProviderId: ChatCompletionsProviderId;
-  aiEditProviderPresets: readonly ChatCompletionsProviderPreset[];
-  aiEditBaseUrl: string;
-  aiEditModel: string;
-  aiEditApiKey: string;
+  llmProviderId: ChatCompletionsProviderId;
+  llmProviderPresets: readonly ChatCompletionsProviderPreset[];
+  llmBaseUrl: string;
+  llmModel: string;
+  llmApiKey: string;
   aiEditPrompt: string;
-  aiEditTemperature: number;
-  aiEditMaxCompletionTokens: number;
-  aiEditContextWindowTokens: number | null;
-  aiEditJsonMode: boolean;
+  llmTemperature: number;
+  llmMaxCompletionTokens: number;
+  llmContextWindowTokens: number | null;
+  llmJsonMode: boolean;
   aiEditProposal: AiEditValidatedProposal | null;
   aiUsageEstimate?: AiUsageEstimateView | null;
   isAiUsageEstimatePending?: boolean;
   aiUsageEstimateError?: string | null;
   isAiEditing: boolean;
-  isAiEditVaultUnlocked: boolean;
-  canSaveAiEditApiKeyToVault: boolean;
+  isLlmVaultUnlocked: boolean;
+  canSaveLlmApiKeyToVault: boolean;
   aiEditError: string | null;
 }>();
 
 const emit = defineEmits<{
   'update:searchQuery': [query: string];
-  'update:aiEditProviderId': [providerId: ChatCompletionsProviderId | string];
-  'update:aiEditBaseUrl': [baseUrl: string];
-  'update:aiEditModel': [model: string];
-  'update:aiEditApiKey': [apiKey: string];
+  'update:llmProviderId': [providerId: ChatCompletionsProviderId | string];
+  'update:llmBaseUrl': [baseUrl: string];
+  'update:llmModel': [model: string];
+  'update:llmApiKey': [apiKey: string];
   'update:aiEditPrompt': [prompt: string];
-  'update:aiEditTemperature': [temperature: number];
-  'update:aiEditMaxCompletionTokens': [maxCompletionTokens: number];
-  'update:aiEditContextWindowTokens': [contextWindowTokens: number | null];
-  'update:aiEditJsonMode': [enabled: boolean];
+  'update:llmTemperature': [temperature: number];
+  'update:llmMaxCompletionTokens': [maxCompletionTokens: number];
+  'update:llmContextWindowTokens': [contextWindowTokens: number | null];
+  'update:llmJsonMode': [enabled: boolean];
   requestTranscription: [];
   seek: [payload: { assetId: string; sourceTime: number }];
   addRange: [payload: { assetId: string; start: number; end: number; label: string }];
@@ -79,7 +79,7 @@ const emit = defineEmits<{
   useAiEditProposal: [];
   clearAiEditProposal: [];
   openApiKeyVault: [];
-  saveAiEditApiKeyToVault: [];
+  saveLlmApiKeyToVault: [];
   generateCaptions: [];
   removeCaptions: [captionTrackId: string];
   downloadCaptions: [format: CaptionDownloadFormat];
@@ -123,7 +123,7 @@ const sortedSelectionRanges = computed(() => [...props.selectionRanges].sort((a,
 const selectedDuration = computed(() => props.selectionRanges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0));
 const aiEditProposalDuration = computed(() => props.aiEditProposal?.ranges.reduce((total, range) => total + Math.max(0, range.end - range.start), 0) ?? 0);
 const canStartAiEdit = computed(() =>
-  Boolean(completedTranscript.value && props.aiEditApiKey.trim() && props.aiEditModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
+  Boolean(completedTranscript.value && props.llmApiKey.trim() && props.llmModel.trim() && props.aiEditPrompt.trim() && !props.isAiEditing),
 );
 const showAiEditBody = computed(() => aiEditExpanded.value || props.isAiEditing);
 const silenceGaps = computed(() => {
@@ -137,27 +137,27 @@ const silenceGaps = computed(() => {
   return count;
 });
 
-function updateAiEditTemperature(value: string) {
+function updateLlmTemperature(value: string) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
     return;
   }
 
-  emit('update:aiEditTemperature', Math.min(2, Math.max(0, parsed)));
+  emit('update:llmTemperature', Math.min(2, Math.max(0, parsed)));
 }
 
-function updateAiEditMaxCompletionTokens(value: string) {
+function updateLlmMaxCompletionTokens(value: string) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return;
   }
 
-  emit('update:aiEditMaxCompletionTokens', Math.round(parsed));
+  emit('update:llmMaxCompletionTokens', Math.round(parsed));
 }
 
-function updateAiEditContextWindowTokens(value: string) {
+function updateLlmContextWindowTokens(value: string) {
   if (!value.trim()) {
-    emit('update:aiEditContextWindowTokens', null);
+    emit('update:llmContextWindowTokens', null);
     return;
   }
 
@@ -166,7 +166,7 @@ function updateAiEditContextWindowTokens(value: string) {
     return;
   }
 
-  emit('update:aiEditContextWindowTokens', Math.round(parsed));
+  emit('update:llmContextWindowTokens', Math.round(parsed));
 }
 
 function toggleAiEditControls() {
@@ -387,20 +387,20 @@ onBeforeUnmount(() => {
           </div>
 
           <AiLlmSettingsFields
-            :ai-edit-provider-id="aiEditProviderId"
-            :ai-edit-provider-presets="aiEditProviderPresets"
-            :ai-edit-base-url="aiEditBaseUrl"
-            :ai-edit-model="aiEditModel"
-            :ai-edit-api-key="aiEditApiKey"
+            :llm-provider-id="llmProviderId"
+            :llm-provider-presets="llmProviderPresets"
+            :llm-base-url="llmBaseUrl"
+            :llm-model="llmModel"
+            :llm-api-key="llmApiKey"
             :disabled="isAiEditing"
-            :is-ai-edit-vault-unlocked="isAiEditVaultUnlocked"
-            :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
-            @update:ai-edit-provider-id="emit('update:aiEditProviderId', $event)"
-            @update:ai-edit-base-url="emit('update:aiEditBaseUrl', $event)"
-            @update:ai-edit-model="emit('update:aiEditModel', $event)"
-            @update:ai-edit-api-key="emit('update:aiEditApiKey', $event)"
+            :is-llm-vault-unlocked="isLlmVaultUnlocked"
+            :can-save-llm-api-key-to-vault="canSaveLlmApiKeyToVault"
+            @update:llm-provider-id="emit('update:llmProviderId', $event)"
+            @update:llm-base-url="emit('update:llmBaseUrl', $event)"
+            @update:llm-model="emit('update:llmModel', $event)"
+            @update:llm-api-key="emit('update:llmApiKey', $event)"
             @open-api-key-vault="emit('openApiKeyVault')"
-            @save-ai-edit-api-key-to-vault="emit('saveAiEditApiKeyToVault')"
+            @save-llm-api-key-to-vault="emit('saveLlmApiKeyToVault')"
           />
 
           <label class="export-field compact full">
@@ -418,9 +418,9 @@ onBeforeUnmount(() => {
             <span>JSON mode</span>
             <input
               type="checkbox"
-              :checked="aiEditJsonMode"
+              :checked="llmJsonMode"
               :disabled="isAiEditing"
-              @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
+              @change="emit('update:llmJsonMode', ($event.target as HTMLInputElement).checked)"
             />
           </label>
 
@@ -437,9 +437,9 @@ onBeforeUnmount(() => {
                 min="0"
                 max="2"
                 step="0.1"
-                :value="aiEditTemperature"
+                :value="llmTemperature"
                 :disabled="isAiEditing"
-                @input="updateAiEditTemperature(($event.target as HTMLInputElement).value)"
+                @input="updateLlmTemperature(($event.target as HTMLInputElement).value)"
               />
             </label>
 
@@ -450,9 +450,9 @@ onBeforeUnmount(() => {
                 type="number"
                 min="1"
                 step="256"
-                :value="aiEditMaxCompletionTokens"
+                :value="llmMaxCompletionTokens"
                 :disabled="isAiEditing"
-                @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
+                @input="updateLlmMaxCompletionTokens(($event.target as HTMLInputElement).value)"
               />
             </label>
 
@@ -463,9 +463,9 @@ onBeforeUnmount(() => {
                 type="number"
                 min="1"
                 step="1000"
-                :value="aiEditContextWindowTokens ?? ''"
+                :value="llmContextWindowTokens ?? ''"
                 :disabled="isAiEditing"
-                @input="updateAiEditContextWindowTokens(($event.target as HTMLInputElement).value)"
+                @input="updateLlmContextWindowTokens(($event.target as HTMLInputElement).value)"
               />
             </label>
           </div>

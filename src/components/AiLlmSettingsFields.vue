@@ -12,36 +12,36 @@ const CUSTOM_MODEL_VALUE = '__custom_model__';
 
 const props = withDefaults(
   defineProps<{
-    aiEditProviderId: ChatCompletionsProviderId | string;
-    aiEditProviderPresets: readonly ChatCompletionsProviderPreset[];
-    aiEditBaseUrl: string;
-    aiEditModel: string;
-    aiEditApiKey: string;
+    llmProviderId: ChatCompletionsProviderId | string;
+    llmProviderPresets: readonly ChatCompletionsProviderPreset[];
+    llmBaseUrl: string;
+    llmModel: string;
+    llmApiKey: string;
     disabled?: boolean;
-    isAiEditVaultUnlocked?: boolean;
-    canSaveAiEditApiKeyToVault?: boolean;
+    isLlmVaultUnlocked?: boolean;
+    canSaveLlmApiKeyToVault?: boolean;
   }>(),
   {
     disabled: false,
-    isAiEditVaultUnlocked: false,
-    canSaveAiEditApiKeyToVault: false,
+    isLlmVaultUnlocked: false,
+    canSaveLlmApiKeyToVault: false,
   },
 );
 
 const emit = defineEmits<{
-  'update:aiEditProviderId': [providerId: ChatCompletionsProviderId | string];
-  'update:aiEditBaseUrl': [baseUrl: string];
-  'update:aiEditModel': [model: string];
-  'update:aiEditApiKey': [apiKey: string];
+  'update:llmProviderId': [providerId: ChatCompletionsProviderId | string];
+  'update:llmBaseUrl': [baseUrl: string];
+  'update:llmModel': [model: string];
+  'update:llmApiKey': [apiKey: string];
   openApiKeyVault: [];
-  saveAiEditApiKeyToVault: [];
+  saveLlmApiKeyToVault: [];
 }>();
 
 const selectedProvider = computed(
-  () => props.aiEditProviderPresets.find((provider) => provider.id === props.aiEditProviderId) ?? props.aiEditProviderPresets[0] ?? null,
+  () => props.llmProviderPresets.find((provider) => provider.id === props.llmProviderId) ?? props.llmProviderPresets[0] ?? null,
 );
 const modelPresets = computed(() => selectedProvider.value?.models ?? []);
-const selectedKnownModel = computed(() => modelPresets.value.find((model) => model.id === props.aiEditModel) ?? null);
+const selectedKnownModel = computed(() => modelPresets.value.find((model) => model.id === props.llmModel) ?? null);
 const modelSelectValue = computed(() => selectedKnownModel.value?.id ?? CUSTOM_MODEL_VALUE);
 const showCustomModelInput = computed(() => selectedKnownModel.value === null);
 const tokenCountingLabel = computed(() => {
@@ -71,7 +71,7 @@ const limitItems = computed(() => {
 });
 
 function updateModelSelect(value: string) {
-  emit('update:aiEditModel', value === CUSTOM_MODEL_VALUE ? '' : value);
+  emit('update:llmModel', value === CUSTOM_MODEL_VALUE ? '' : value);
 }
 
 function formatTokens(value: number) {
@@ -104,11 +104,11 @@ function formatCosts(costs: AiTokenCostPerMillion | undefined) {
   <label class="export-field compact">
     <span>Provider</span>
     <select
-      :value="aiEditProviderId"
+      :value="llmProviderId"
       :disabled="disabled"
-      @change="emit('update:aiEditProviderId', ($event.target as HTMLSelectElement).value)"
+      @change="emit('update:llmProviderId', ($event.target as HTMLSelectElement).value)"
     >
-      <option v-for="provider in aiEditProviderPresets" :key="provider.id" :value="provider.id">
+      <option v-for="provider in llmProviderPresets" :key="provider.id" :value="provider.id">
         {{ provider.label }}
       </option>
     </select>
@@ -130,9 +130,9 @@ function formatCosts(costs: AiTokenCostPerMillion | undefined) {
       class="text-control"
       type="text"
       spellcheck="false"
-      :value="aiEditModel"
+      :value="llmModel"
       :disabled="disabled"
-      @input="emit('update:aiEditModel', ($event.target as HTMLInputElement).value)"
+      @input="emit('update:llmModel', ($event.target as HTMLInputElement).value)"
     />
   </label>
 
@@ -147,9 +147,9 @@ function formatCosts(costs: AiTokenCostPerMillion | undefined) {
       class="text-control"
       type="url"
       spellcheck="false"
-      :value="aiEditBaseUrl"
+      :value="llmBaseUrl"
       :disabled="disabled"
-      @input="emit('update:aiEditBaseUrl', ($event.target as HTMLInputElement).value)"
+      @input="emit('update:llmBaseUrl', ($event.target as HTMLInputElement).value)"
     />
   </label>
 
@@ -160,9 +160,9 @@ function formatCosts(costs: AiTokenCostPerMillion | undefined) {
       type="password"
       autocomplete="off"
       spellcheck="false"
-      :value="aiEditApiKey"
+      :value="llmApiKey"
       :disabled="disabled"
-      @input="emit('update:aiEditApiKey', ($event.target as HTMLInputElement).value)"
+      @input="emit('update:llmApiKey', ($event.target as HTMLInputElement).value)"
     />
   </label>
 
@@ -172,12 +172,12 @@ function formatCosts(costs: AiTokenCostPerMillion | undefined) {
       <span>Vault</span>
     </button>
     <button
-      v-if="isAiEditVaultUnlocked"
+      v-if="isLlmVaultUnlocked"
       class="secondary-action compact transcription-vault-action"
       type="button"
       title="Save current provider key to vault"
-      :disabled="disabled || !canSaveAiEditApiKeyToVault"
-      @click="emit('saveAiEditApiKeyToVault')"
+      :disabled="disabled || !canSaveLlmApiKeyToVault"
+      @click="emit('saveLlmApiKeyToVault')"
     >
       <Save :size="14" />
       <span>Save</span>

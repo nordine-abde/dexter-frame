@@ -54,7 +54,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: un exporter diventa proprietario implicito del renderer condiviso. Ogni modifica al MediaRecorder exporter puo' toccare accidentalmente il rendering usato anche da MP4/WebM WebCodecs; inoltre il file cresce con responsabilita' non correlate.
 - Raccomandazione: spostare `TimelineCanvasRenderer`, `loadRenderableSources`, `drawTimelineFrame` e cleanup sorgenti in `src/export/timeline-canvas-renderer.ts`; lasciare nel MediaRecorder exporter solo cattura stream, pacing, recorder e audio mix.
 
-### F-007 - Le impostazioni LLM sono modellate come `aiEdit*` anche quando non sono editing
+### F-007 - [FIXED] Le impostazioni LLM sono modellate come `aiEdit*` anche quando non sono editing
 
 - Severita: media
 - File: `src/components/AiLlmSettingsFields.vue`, `src/components/ClipsPanel.vue`, `src/components/FastAiClipMakerPanel.vue`, `src/components/FastAiEditorPanel.vue`, `src/components/TranscriptPanel.vue`, `src/views/EditorView.vue`

@@ -99,16 +99,16 @@ const props = withDefaults(defineProps<{
   isTranscribing?: boolean;
   transcriptionProgress?: number | null;
   transcriptionPhase?: string | null;
-  aiEditProviderId: ChatCompletionsProviderId;
-  aiEditProviderPresets: readonly ChatCompletionsProviderPreset[];
-  aiEditBaseUrl: string;
-  aiEditModel: string;
-  aiEditApiKey: string;
+  llmProviderId: ChatCompletionsProviderId;
+  llmProviderPresets: readonly ChatCompletionsProviderPreset[];
+  llmBaseUrl: string;
+  llmModel: string;
+  llmApiKey: string;
   aiClipPrompt: string;
-  aiEditTemperature: number;
-  aiEditMaxCompletionTokens: number;
-  aiEditContextWindowTokens: number | null;
-  aiEditJsonMode: boolean;
+  llmTemperature: number;
+  llmMaxCompletionTokens: number;
+  llmContextWindowTokens: number | null;
+  llmJsonMode: boolean;
   aiClipProposal: AiClipValidatedProposal | null;
   aiUsageEstimate?: AiUsageEstimateView | null;
   isAiUsageEstimatePending?: boolean;
@@ -132,8 +132,8 @@ const props = withDefaults(defineProps<{
   exportResults: readonly AiClipExportResultView[];
   exportCandidateId: string | null;
   previewCandidateId?: string | null;
-  isAiEditVaultUnlocked?: boolean;
-  canSaveAiEditApiKeyToVault?: boolean;
+  isLlmVaultUnlocked?: boolean;
+  canSaveLlmApiKeyToVault?: boolean;
 }>(), {
   mode: 'workspace',
   isTranscribing: false,
@@ -145,27 +145,27 @@ const props = withDefaults(defineProps<{
   candidateStatuses: () => ({}),
   aiClipPhase: null,
   previewCandidateId: null,
-  isAiEditVaultUnlocked: false,
-  canSaveAiEditApiKeyToVault: false,
+  isLlmVaultUnlocked: false,
+  canSaveLlmApiKeyToVault: false,
 });
 
 const emit = defineEmits<{
-  'update:aiEditProviderId': [providerId: ChatCompletionsProviderId | string];
-  'update:aiEditBaseUrl': [baseUrl: string];
-  'update:aiEditModel': [model: string];
-  'update:aiEditApiKey': [apiKey: string];
+  'update:llmProviderId': [providerId: ChatCompletionsProviderId | string];
+  'update:llmBaseUrl': [baseUrl: string];
+  'update:llmModel': [model: string];
+  'update:llmApiKey': [apiKey: string];
   'update:aiClipPrompt': [prompt: string];
-  'update:aiEditTemperature': [temperature: number];
-  'update:aiEditMaxCompletionTokens': [maxCompletionTokens: number];
-  'update:aiEditContextWindowTokens': [contextWindowTokens: number | null];
-  'update:aiEditJsonMode': [enabled: boolean];
+  'update:llmTemperature': [temperature: number];
+  'update:llmMaxCompletionTokens': [maxCompletionTokens: number];
+  'update:llmContextWindowTokens': [contextWindowTokens: number | null];
+  'update:llmJsonMode': [enabled: boolean];
   'update:exportSettings': [settings: ExportSettings];
   requestTranscription: [];
   startAiClip: [];
   cancelAiClip: [];
   clearAiClipProposal: [];
   openApiKeyVault: [];
-  saveAiEditApiKeyToVault: [];
+  saveLlmApiKeyToVault: [];
   previewAiClipCandidate: [payload: AiClipPreviewPayload];
   acceptAiClipCandidate: [candidateId: string];
   deleteAiClipCandidate: [candidateId: string];
@@ -230,8 +230,8 @@ const canGenerate = computed(() =>
     props.asset &&
       props.asset.kind !== 'image' &&
       (isWorkspaceMode.value || props.transcript?.status === 'completed') &&
-      props.aiEditApiKey.trim() &&
-      props.aiEditModel.trim() &&
+      props.llmApiKey.trim() &&
+      props.llmModel.trim() &&
       props.aiClipPrompt.trim() &&
       !props.isTranscribing &&
       !props.isAiClipping,
@@ -487,29 +487,29 @@ function handleTranscriptWordClick(word: TranscriptWordView) {
   }
 }
 
-function updateAiEditTemperature(value: string) {
+function updateLlmTemperature(value: string) {
   const parsed = Number(value);
   if (Number.isFinite(parsed)) {
-    emit('update:aiEditTemperature', Math.min(2, Math.max(0, parsed)));
+    emit('update:llmTemperature', Math.min(2, Math.max(0, parsed)));
   }
 }
 
-function updateAiEditMaxCompletionTokens(value: string) {
+function updateLlmMaxCompletionTokens(value: string) {
   const parsed = Number(value);
   if (Number.isFinite(parsed) && parsed > 0) {
-    emit('update:aiEditMaxCompletionTokens', Math.round(parsed));
+    emit('update:llmMaxCompletionTokens', Math.round(parsed));
   }
 }
 
-function updateAiEditContextWindowTokens(value: string) {
+function updateLlmContextWindowTokens(value: string) {
   if (!value.trim()) {
-    emit('update:aiEditContextWindowTokens', null);
+    emit('update:llmContextWindowTokens', null);
     return;
   }
 
   const parsed = Number(value);
   if (Number.isFinite(parsed) && parsed > 0) {
-    emit('update:aiEditContextWindowTokens', Math.round(parsed));
+    emit('update:llmContextWindowTokens', Math.round(parsed));
   }
 }
 
@@ -573,20 +573,20 @@ function formatSize(value: number) {
       </div>
 
       <AiLlmSettingsFields
-        :ai-edit-provider-id="aiEditProviderId"
-        :ai-edit-provider-presets="aiEditProviderPresets"
-        :ai-edit-base-url="aiEditBaseUrl"
-        :ai-edit-model="aiEditModel"
-        :ai-edit-api-key="aiEditApiKey"
+        :llm-provider-id="llmProviderId"
+        :llm-provider-presets="llmProviderPresets"
+        :llm-base-url="llmBaseUrl"
+        :llm-model="llmModel"
+        :llm-api-key="llmApiKey"
         :disabled="isAiClipping || isExporting"
-        :is-ai-edit-vault-unlocked="isAiEditVaultUnlocked"
-        :can-save-ai-edit-api-key-to-vault="canSaveAiEditApiKeyToVault"
-        @update:ai-edit-provider-id="emit('update:aiEditProviderId', $event)"
-        @update:ai-edit-base-url="emit('update:aiEditBaseUrl', $event)"
-        @update:ai-edit-model="emit('update:aiEditModel', $event)"
-        @update:ai-edit-api-key="emit('update:aiEditApiKey', $event)"
+        :is-llm-vault-unlocked="isLlmVaultUnlocked"
+        :can-save-llm-api-key-to-vault="canSaveLlmApiKeyToVault"
+        @update:llm-provider-id="emit('update:llmProviderId', $event)"
+        @update:llm-base-url="emit('update:llmBaseUrl', $event)"
+        @update:llm-model="emit('update:llmModel', $event)"
+        @update:llm-api-key="emit('update:llmApiKey', $event)"
         @open-api-key-vault="emit('openApiKeyVault')"
-        @save-ai-edit-api-key-to-vault="emit('saveAiEditApiKeyToVault')"
+        @save-llm-api-key-to-vault="emit('saveLlmApiKeyToVault')"
       />
 
       <label class="export-field compact full">
@@ -610,9 +610,9 @@ function formatSize(value: number) {
           <span>JSON mode</span>
           <input
             type="checkbox"
-            :checked="aiEditJsonMode"
+            :checked="llmJsonMode"
             :disabled="isAiClipping || isExporting"
-            @change="emit('update:aiEditJsonMode', ($event.target as HTMLInputElement).checked)"
+            @change="emit('update:llmJsonMode', ($event.target as HTMLInputElement).checked)"
           />
         </label>
 
@@ -624,9 +624,9 @@ function formatSize(value: number) {
             min="0"
             max="2"
             step="0.1"
-            :value="aiEditTemperature"
+            :value="llmTemperature"
             :disabled="isAiClipping || isExporting"
-            @input="updateAiEditTemperature(($event.target as HTMLInputElement).value)"
+            @input="updateLlmTemperature(($event.target as HTMLInputElement).value)"
           />
         </label>
 
@@ -637,9 +637,9 @@ function formatSize(value: number) {
             type="number"
             min="1"
             step="256"
-            :value="aiEditMaxCompletionTokens"
+            :value="llmMaxCompletionTokens"
             :disabled="isAiClipping || isExporting"
-            @input="updateAiEditMaxCompletionTokens(($event.target as HTMLInputElement).value)"
+            @input="updateLlmMaxCompletionTokens(($event.target as HTMLInputElement).value)"
           />
         </label>
 
@@ -650,9 +650,9 @@ function formatSize(value: number) {
             type="number"
             min="1"
             step="1000"
-            :value="aiEditContextWindowTokens ?? ''"
+            :value="llmContextWindowTokens ?? ''"
             :disabled="isAiClipping || isExporting"
-            @input="updateAiEditContextWindowTokens(($event.target as HTMLInputElement).value)"
+            @input="updateLlmContextWindowTokens(($event.target as HTMLInputElement).value)"
           />
         </label>
       </details>
