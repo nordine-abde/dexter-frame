@@ -10,6 +10,7 @@
     "lint": "eslint \"src/**/*.{ts,vue}\" \"vite.config.ts\"",
     "format": "prettier --write \"src/**/*.{ts,vue,css}\" \"public-site/**/*.{html,css,js}\" \"README.md\" \"docs/**/*.md\" \"package.json\" \"vite.config.ts\"",
     "preview": "vite preview --host 0.0.0.0",
+    "test": "vitest run",
     "typecheck": "vue-tsc --noEmit -p tsconfig.app.json && vue-tsc --noEmit -p tsconfig.node.json"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.60.1",
     "vite": "^6.0.3",
+    "vitest": "^4.1.8",
     "vue-eslint-parser": "^10.4.1",
     "vue-tsc": "^2.1.10"
   }

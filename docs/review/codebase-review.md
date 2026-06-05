@@ -14,7 +14,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: ogni nuova feature deve attraversare lo stesso componente, aumentando accoppiamento, regressioni e duplicazioni. Il componente e' difficile da testare perche' molte funzioni dipendono da stato locale `ref`, router, IndexedDB/sessionStorage, worker e oggetti URL.
 - Raccomandazione: estrarre composable/moduli per aree funzionali (`useProjectLifecycle`, `useTimelinePlayback`, `useTranscriptionFlow`, `useAiEditingFlow`, `useAiClippingFlow`, `useExportFlow`, `useApiKeyVault`). Le funzioni pure gia' presenti nella view, come normalizzazione range e mapping view-model, dovrebbero uscire in moduli testabili.
 
-### F-002 - La codebase non espone una suite di test applicativi
+### F-002 - [FIXED] La codebase non espone una suite di test applicativi
 
 - Severita: alta
 - File: `package.json`, `src/`
