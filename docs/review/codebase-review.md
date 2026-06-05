@@ -70,7 +70,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: il formato persistito cresce come un dizionario `Record<string, unknown>` condiviso informalmente. Aggiungere, migrare o rimuovere un campo richiede ricordarsi tutti i lettori sparsi. Questo e' fragile per progetti salvati in IndexedDB, dove i vecchi record restano in giro a lungo.
 - Raccomandazione: introdurre un modulo `src/project-metadata` con schema versionato, reader/writer e migrazioni per workspace, AI proposals e fast mode. `EditorView.vue` dovrebbe chiamare funzioni di dominio, non manipolare chiavi metadata raw.
 
-### F-009 - Toolchain package manager ambigua
+### F-009 - [FIXED] Toolchain package manager ambigua
 
 - Severita: media
 - File: `package.json`, `package-lock.json`, `bun.lock`, `.gitignore`

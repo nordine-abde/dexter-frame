@@ -16,9 +16,12 @@ playhead events.
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
+
+The repository uses npm as its package manager. `package-lock.json` is the
+tracked lockfile; alternative local lockfiles are ignored.
 
 The dev server prints the local URL, usually `http://localhost:5173/`.
 
