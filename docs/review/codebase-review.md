@@ -38,7 +38,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: l'utente vede un "API key vault" e puo' aspettarsi che le chiavi siano cifrate, ma le chiavi LLM restano recuperabili in chiaro dalla sessione del tab. Il modello di sicurezza e' incoerente e difficile da spiegare o auditare.
 - Raccomandazione: non serializzare mai `apiKeys` in `AiLlmSessionSettings`; persistere solo provider/baseUrl/model/prompt e caricare le chiavi dal vault esplicitamente. Se serve una memoria temporanea, tenerla solo in `ref` runtime e cancellarla su lock/logout/route reset.
 
-### F-005 - La cancellazione dell'export worker puo' risolversi comunque con successo
+### F-005 - [FIXED] La cancellazione dell'export worker puo' risolversi comunque con successo
 
 - Severita: alta
 - File: `src/export/export-worker-client.ts`, `src/export/export-worker.ts`

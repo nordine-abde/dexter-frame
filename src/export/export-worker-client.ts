@@ -52,15 +52,12 @@ function exportProjectWithWorker(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let cancelled = false;
     let worker: Worker;
-    let cancelTimeout: number | null = null;
     const requestId = Date.now() + Math.floor(Math.random() * 1_000_000);
 
     const cleanup = () => {
       settings.signal?.removeEventListener('abort', onAbort);
-      if (cancelTimeout !== null) {
-        window.clearTimeout(cancelTimeout);
-      }
       worker.terminate();
     };
     const settle = (callback: () => void) => {
@@ -73,10 +70,13 @@ function exportProjectWithWorker(
       callback();
     };
     const onAbort = () => {
+      if (settled || cancelled) {
+        return;
+      }
+
+      cancelled = true;
       postWorkerMessage(worker, { type: 'cancel', id: requestId });
-      cancelTimeout = window.setTimeout(() => {
-        settle(() => reject(createAbortError()));
-      }, 1000);
+      settle(() => reject(createAbortError()));
     };
 
     try {
@@ -87,10 +87,18 @@ function exportProjectWithWorker(
     }
 
     settings.signal?.addEventListener('abort', onAbort, { once: true });
+    if (settings.signal?.aborted) {
+      onAbort();
+      return;
+    }
 
     worker.onmessage = (event: MessageEvent<ExportWorkerResponseMessage>) => {
       const message = event.data;
       if (message.id !== requestId) {
+        return;
+      }
+
+      if (settled || cancelled) {
         return;
       }
 
@@ -115,6 +123,10 @@ function exportProjectWithWorker(
     };
 
     worker.onerror = (event) => {
+      if (settled || cancelled) {
+        return;
+      }
+
       settle(() => {
         reject(new ExportWorkerFallbackError(event.message || 'Export worker failed.'));
       });
