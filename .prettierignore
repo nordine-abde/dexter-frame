@@ -1,0 +1,6 @@
+dist
+node_modules
+.playwright-mcp
+package-lock.json
+public-site/assets
+ux-ui

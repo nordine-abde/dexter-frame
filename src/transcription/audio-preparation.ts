@@ -418,7 +418,7 @@ async function assertMediabunnyAudioTrackCanDecode(audioTrack: InputAudioTrack):
     );
   }
 
-  let canDecode = false;
+  let canDecode: boolean;
   try {
     canDecode = await audioTrack.canDecode();
   } catch {

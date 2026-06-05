@@ -94,7 +94,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: se `persistCurrentProjectToBrowser()` fallisce dopo una modifica metadata, lo stato in memoria e' cambiato ma `hasUnsavedChanges` puo' restare falso. Inoltre il campo `version` non riflette cambiamenti persistenti importanti come proposal AI, run fast mode e review state dei candidati.
 - Raccomandazione: creare operazioni engine dedicate per patch metadata (`project:metadata:update`) che passino da `touchProject()`, incrementino `version` e siano dirty. Il salvataggio immediato puo' restare, ma il fallback in caso di errore deve lasciare il progetto marcato unsaved.
 
-### F-012 - Mancano linting, formatting e guardrail statici oltre al typecheck
+### F-012 - [FIXED] Mancano linting, formatting e guardrail statici oltre al typecheck
 
 - Severita: media
 - File: `package.json`, configurazione repo

@@ -521,6 +521,10 @@ function writeAiLlmSessionSettings(settings: AiLlmSessionSettings) {
 const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Project' }));
 
 const snapshot = shallowRef<EditorSnapshot>(engine.getSnapshot());
+function trackSnapshotRevision() {
+  return snapshot.value.revision;
+}
+
 const playheadTime = ref(snapshot.value.playheadTime);
 const activeTool = ref<'select' | 'blade' | 'hand'>('select');
 const workspaceLayout = ref<WorkspacePanelState[]>(createWorkspaceLayoutForPreset('editing'));
@@ -1059,7 +1063,7 @@ const guidedFastAiEditorSteps = computed<readonly GuidedFastAiEditorStepView[]>(
 ]);
 
 const activeVideo = computed(() => {
-  snapshot.value.revision;
+  trackSnapshotRevision();
 
   const active = engine
     .findActiveClips(playheadTime.value)
@@ -1070,7 +1074,7 @@ const activeVideo = computed(() => {
 });
 
 const activeVisualLayers = computed(() => {
-  snapshot.value.revision;
+  trackSnapshotRevision();
 
   const layers = visualLayersAt(playheadTime.value);
   if (layers.length > 0 || !isPlaying.value) {
