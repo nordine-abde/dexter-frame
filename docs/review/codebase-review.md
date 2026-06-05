@@ -110,7 +110,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: ogni bug di gestione transazioni, chiusura DB, error wrapping o upgrade deve essere corretto in tre posti. L'app sta gia' persistendo progetti, blob media, vault cifrato e transcript cache: la persistenza e' abbastanza centrale da meritare un layer condiviso.
 - Raccomandazione: estrarre `src/storage/indexed-db.ts` con primitive tipizzate (`openDatabase`, `requestToPromise`, `transactionDone`, `getAll`, `put`, `deleteRecord`, `clearStore`) e lasciare nei singoli store solo schema, upgrade e mapping dominio.
 
-### F-014 - Tipi e handler delle impostazioni export sono duplicati tra view e pannelli
+### F-014 - [FIXED] Tipi e handler delle impostazioni export sono duplicati tra view e pannelli
 
 - Severita: media
 - File: `src/views/EditorView.vue`, `src/components/ExportDialog.vue`, `src/components/ClipsPanel.vue`, `src/components/FastAiClipMakerPanel.vue`

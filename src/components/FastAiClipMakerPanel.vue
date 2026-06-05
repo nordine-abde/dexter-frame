@@ -21,50 +21,24 @@ import {
 import type { AiClipResolvedCandidate, AiClipValidatedProposal } from '../ai-clipping';
 import type { AiUsageEstimateView } from '../ai/usage-estimate';
 import type { ChatCompletionsProviderId, ChatCompletionsProviderPreset } from '../ai/chat-completions-presets';
+import {
+  updateExportSettingsSelection,
+  type ExportBitrateOption,
+  type ExportFpsOption,
+  type ExportFormatOption,
+  type ExportQualityOption,
+  type ExportSettings,
+  type ExportSettingsSelectField,
+  type ExportSizeOption,
+} from '../export/settings';
 import type { TranscriptDocument } from '../engine';
 import type { EditorAsset } from '../types/editor';
 import { formatDuration } from '../utils/timecode';
 import AiLlmSettingsFields from './AiLlmSettingsFields.vue';
 import AiUsageEstimatePanel from './AiUsageEstimatePanel.vue';
 
-type ExportFormat = 'webm-draft' | 'mp4-high-quality';
-type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
-type ExportQuality = 'draft' | 'good' | 'high';
 type FastAiClipCandidateStatus = 'pending' | 'accepted' | 'deleted';
 type FastAiClipMakerPanelMode = 'workspace' | 'guided-generation' | 'guided-review';
-
-interface ExportSettings {
-  readonly format: ExportFormat;
-  readonly sizePreset: ExportSizePreset;
-  readonly quality: ExportQuality;
-  readonly fps: number;
-  readonly bitrate: number;
-}
-
-interface ExportFormatOption {
-  readonly id: ExportFormat;
-  readonly label: string;
-}
-
-interface ExportSizeOption {
-  readonly id: ExportSizePreset;
-  readonly label: string;
-}
-
-interface ExportQualityOption {
-  readonly id: ExportQuality;
-  readonly label: string;
-}
-
-interface ExportFpsOption {
-  readonly value: number;
-  readonly label: string;
-}
-
-interface ExportBitrateOption {
-  readonly value: number;
-  readonly label: string;
-}
 
 interface AiClipExportResultView {
   readonly candidateId: string;
@@ -539,24 +513,11 @@ function updateAiEditContextWindowTokens(value: string) {
   }
 }
 
-function updateFormat(event: Event) {
-  emit('update:exportSettings', { ...props.exportSettings, format: (event.target as HTMLSelectElement).value as ExportFormat });
-}
-
-function updateSizePreset(event: Event) {
-  emit('update:exportSettings', { ...props.exportSettings, sizePreset: (event.target as HTMLSelectElement).value as ExportSizePreset });
-}
-
-function updateQuality(event: Event) {
-  emit('update:exportSettings', { ...props.exportSettings, quality: (event.target as HTMLSelectElement).value as ExportQuality });
-}
-
-function updateFps(event: Event) {
-  emit('update:exportSettings', { ...props.exportSettings, fps: Number((event.target as HTMLSelectElement).value) });
-}
-
-function updateBitrate(event: Event) {
-  emit('update:exportSettings', { ...props.exportSettings, bitrate: Number((event.target as HTMLSelectElement).value) });
+function updateExportSetting(field: ExportSettingsSelectField, event: Event) {
+  emit(
+    'update:exportSettings',
+    updateExportSettingsSelection(props.exportSettings, field, (event.target as HTMLSelectElement).value),
+  );
 }
 
 function formatSize(value: number) {
@@ -733,31 +694,31 @@ function formatSize(value: number) {
         <div class="fast-clip-output-settings" :class="{ 'is-disabled': isExporting }">
           <label class="export-field compact">
             <span>Format</span>
-            <select :value="exportSettings.format" :disabled="isExporting" @change="updateFormat">
+            <select :value="exportSettings.format" :disabled="isExporting" @change="updateExportSetting('format', $event)">
               <option v-for="option in exportFormatOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
             </select>
           </label>
           <label class="export-field compact">
             <span>Size</span>
-            <select :value="exportSettings.sizePreset" :disabled="isExporting" @change="updateSizePreset">
+            <select :value="exportSettings.sizePreset" :disabled="isExporting" @change="updateExportSetting('sizePreset', $event)">
               <option v-for="option in exportSizeOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
             </select>
           </label>
           <label class="export-field compact">
             <span>Quality</span>
-            <select :value="exportSettings.quality" :disabled="isExporting" @change="updateQuality">
+            <select :value="exportSettings.quality" :disabled="isExporting" @change="updateExportSetting('quality', $event)">
               <option v-for="option in exportQualityOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
             </select>
           </label>
           <label class="export-field compact">
             <span>FPS</span>
-            <select :value="exportSettings.fps" :disabled="isExporting" @change="updateFps">
+            <select :value="exportSettings.fps" :disabled="isExporting" @change="updateExportSetting('fps', $event)">
               <option v-for="option in exportFpsOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </label>
           <label class="export-field compact">
             <span>Bitrate</span>
-            <select :value="exportSettings.bitrate" :disabled="isExporting" @change="updateBitrate">
+            <select :value="exportSettings.bitrate" :disabled="isExporting" @change="updateExportSetting('bitrate', $event)">
               <option v-for="option in exportBitrateOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </label>

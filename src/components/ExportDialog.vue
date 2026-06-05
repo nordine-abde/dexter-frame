@@ -1,48 +1,17 @@
 <script setup lang="ts">
 import { Download, Loader2, RefreshCw, TriangleAlert, X } from '@lucide/vue';
 
+import {
+  updateExportSettingsSelection,
+  type ExportBitrateOption,
+  type ExportFpsOption,
+  type ExportFormatOption,
+  type ExportQualityOption,
+  type ExportSettings,
+  type ExportSettingsSelectField,
+  type ExportSizeOption,
+} from '../export/settings';
 import { formatDuration } from '../utils/timecode';
-
-type ExportFormat = 'webm-draft' | 'mp4-high-quality';
-type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
-type ExportQuality = 'draft' | 'good' | 'high';
-
-interface ExportSettings {
-  readonly format: ExportFormat;
-  readonly sizePreset: ExportSizePreset;
-  readonly quality: ExportQuality;
-  readonly fps: number;
-  readonly bitrate: number;
-}
-
-interface ExportFormatOption {
-  readonly id: ExportFormat;
-  readonly label: string;
-  readonly title: string;
-  readonly kicker: string;
-}
-
-interface ExportSizeOption {
-  readonly id: ExportSizePreset;
-  readonly label: string;
-  readonly width?: number;
-  readonly height?: number;
-}
-
-interface ExportQualityOption {
-  readonly id: ExportQuality;
-  readonly label: string;
-}
-
-interface ExportFpsOption {
-  readonly value: number;
-  readonly label: string;
-}
-
-interface ExportBitrateOption {
-  readonly value: number;
-  readonly label: string;
-}
 
 const props = defineProps<{
   open: boolean;
@@ -73,29 +42,9 @@ const emit = defineEmits<{
   'update:settings': [settings: ExportSettings];
 }>();
 
-function updateFormat(event: Event) {
+function updateSettings(field: ExportSettingsSelectField, event: Event) {
   const target = event.target as HTMLSelectElement;
-  emit('update:settings', { ...props.settings, format: target.value as ExportFormat });
-}
-
-function updateSizePreset(event: Event) {
-  const target = event.target as HTMLSelectElement;
-  emit('update:settings', { ...props.settings, sizePreset: target.value as ExportSizePreset });
-}
-
-function updateQuality(event: Event) {
-  const target = event.target as HTMLSelectElement;
-  emit('update:settings', { ...props.settings, quality: target.value as ExportQuality });
-}
-
-function updateFps(event: Event) {
-  const target = event.target as HTMLSelectElement;
-  emit('update:settings', { ...props.settings, fps: Number(target.value) });
-}
-
-function updateBitrate(event: Event) {
-  const target = event.target as HTMLSelectElement;
-  emit('update:settings', { ...props.settings, bitrate: Number(target.value) });
+  emit('update:settings', updateExportSettingsSelection(props.settings, field, target.value));
 }
 
 function selectedFormatOption() {
@@ -172,7 +121,7 @@ function formatBitrate(value: number) {
           <div class="export-settings" :class="{ 'is-disabled': isExporting }">
             <label class="export-field">
               <span>Mode</span>
-              <select :value="settings.format" :disabled="isExporting" @change="updateFormat">
+              <select :value="settings.format" :disabled="isExporting" @change="updateSettings('format', $event)">
                 <option v-for="option in formatOptions" :key="option.id" :value="option.id">
                   {{ option.label }}
                 </option>
@@ -181,7 +130,7 @@ function formatBitrate(value: number) {
 
             <label class="export-field">
               <span>Dimensions</span>
-              <select :value="settings.sizePreset" :disabled="isExporting" @change="updateSizePreset">
+              <select :value="settings.sizePreset" :disabled="isExporting" @change="updateSettings('sizePreset', $event)">
                 <option v-for="option in sizeOptions" :key="option.id" :value="option.id">
                   {{ option.label }}
                 </option>
@@ -190,7 +139,7 @@ function formatBitrate(value: number) {
 
             <label class="export-field">
               <span>Quality</span>
-              <select :value="settings.quality" :disabled="isExporting" @change="updateQuality">
+              <select :value="settings.quality" :disabled="isExporting" @change="updateSettings('quality', $event)">
                 <option v-for="option in qualityOptions" :key="option.id" :value="option.id">
                   {{ option.label }}
                 </option>
@@ -199,7 +148,7 @@ function formatBitrate(value: number) {
 
             <label class="export-field">
               <span>FPS</span>
-              <select :value="settings.fps" :disabled="isExporting" @change="updateFps">
+              <select :value="settings.fps" :disabled="isExporting" @change="updateSettings('fps', $event)">
                 <option v-for="option in fpsOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
                 </option>
@@ -208,7 +157,7 @@ function formatBitrate(value: number) {
 
             <label class="export-field">
               <span>Bitrate</span>
-              <select :value="settings.bitrate" :disabled="isExporting" @change="updateBitrate">
+              <select :value="settings.bitrate" :disabled="isExporting" @change="updateSettings('bitrate', $event)">
                 <option v-for="option in bitrateOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
                 </option>

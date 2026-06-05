@@ -88,9 +88,20 @@ import {
   type TimelineTrack,
   type TranscriptSelectionRange,
 } from '../engine';
-import type { ProjectExporter, ProjectExportProgress } from '../export/types';
-import { webCodecsMp4Exporter } from '../export/webcodecs-mp4-exporter';
-import { webCodecsWebMExporter } from '../export/webcodecs-webm-exporter';
+import {
+  DEFAULT_AI_CLIP_EXPORT_SETTINGS,
+  DEFAULT_TIMELINE_EXPORT_SETTINGS,
+  EXPORT_BITRATE_OPTIONS,
+  EXPORT_FORMAT_OPTIONS,
+  EXPORT_FPS_OPTIONS,
+  EXPORT_QUALITY_OPTIONS,
+  EXPORT_SIZE_OPTIONS,
+  findExportFormatOption,
+  normalizeExportSettingsChange,
+  resolveExportSize,
+  type ExportSettings,
+} from '../export/settings';
+import type { ProjectExportProgress } from '../export/types';
 import {
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT,
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH,
@@ -188,9 +199,6 @@ const isGuidedFastAiClipMaker = computed(() => route.name === 'fast-ai-clip-make
 const isGuidedFastAiEditor = computed(() => route.name === 'fast-ai-editor' || route.name === 'fast-ai-editor-new');
 const isGuidedFastMode = computed(() => isGuidedFastAiClipMaker.value || isGuidedFastAiEditor.value);
 
-type ExportFormat = 'webm-draft' | 'mp4-high-quality';
-type ExportSizePreset = 'original' | '1080p' | '720p' | 'vertical-1080' | 'square-1080';
-type ExportQuality = 'draft' | 'good' | 'high';
 type CaptionDownloadFormat = 'vtt' | 'srt' | 'json';
 
 interface WorkspaceLayoutRow {
@@ -204,46 +212,6 @@ interface TranscriptSelectionDraft {
   readonly assetId: string;
   readonly start: number;
   readonly end: number;
-  readonly label: string;
-}
-
-interface ExportSettings {
-  readonly format: ExportFormat;
-  readonly sizePreset: ExportSizePreset;
-  readonly quality: ExportQuality;
-  readonly fps: number;
-  readonly bitrate: number;
-}
-
-interface ExportFormatOption {
-  readonly id: ExportFormat;
-  readonly label: string;
-  readonly title: string;
-  readonly kicker: string;
-  readonly extension: string;
-  readonly mimeType?: string;
-  readonly exporter: ProjectExporter;
-}
-
-interface ExportSizeOption {
-  readonly id: ExportSizePreset;
-  readonly label: string;
-  readonly width?: number;
-  readonly height?: number;
-}
-
-interface ExportQualityOption {
-  readonly id: ExportQuality;
-  readonly label: string;
-}
-
-interface ExportFpsOption {
-  readonly value: number;
-  readonly label: string;
-}
-
-interface ExportBitrateOption {
-  readonly value: number;
   readonly label: string;
 }
 
@@ -388,56 +356,11 @@ interface GuidedFastAiEditorStepView {
   readonly complete: boolean;
 }
 
-const EXPORT_FORMAT_OPTIONS: readonly ExportFormatOption[] = [
-  {
-    id: 'webm-draft',
-    label: webCodecsWebMExporter.label,
-    title: 'Export WebM Draft',
-    kicker: 'Fast Draft Export',
-    extension: webCodecsWebMExporter.extension,
-    exporter: webCodecsWebMExporter,
-  },
-  {
-    id: 'mp4-high-quality',
-    label: webCodecsMp4Exporter.label,
-    title: 'Export MP4',
-    kicker: 'High Quality Export',
-    extension: webCodecsMp4Exporter.extension,
-    exporter: webCodecsMp4Exporter,
-  },
-];
-const EXPORT_SIZE_OPTIONS: readonly ExportSizeOption[] = [
-  { id: 'original', label: 'Use timeline size' },
-  { id: '1080p', label: '1920 x 1080', width: 1920, height: 1080 },
-  { id: '720p', label: '1280 x 720', width: 1280, height: 720 },
-  { id: 'vertical-1080', label: '1080 x 1920', width: 1080, height: 1920 },
-  { id: 'square-1080', label: '1080 x 1080', width: 1080, height: 1080 },
-];
-const EXPORT_QUALITY_OPTIONS: readonly ExportQualityOption[] = [
-  { id: 'draft', label: 'Draft' },
-  { id: 'good', label: 'Good' },
-  { id: 'high', label: 'High' },
-];
-const EXPORT_FPS_OPTIONS: readonly ExportFpsOption[] = [
-  { value: 24, label: '24 fps' },
-  { value: 30, label: '30 fps' },
-  { value: 60, label: '60 fps' },
-];
-const EXPORT_BITRATE_OPTIONS: readonly ExportBitrateOption[] = [
-  { value: 4_000_000, label: '4 Mbps' },
-  { value: 8_000_000, label: '8 Mbps' },
-  { value: 16_000_000, label: '16 Mbps' },
-];
 const CHAT_COMPLETIONS_PROVIDER_OPTIONS = listChatCompletionsProviderPresets();
 const LEGACY_DEFAULT_AI_EDIT_PROMPT =
   'Create a clean rough cut. Keep the best takes, remove repeated or discarded takes, and follow spoken edit instructions.';
 const LEGACY_DEFAULT_AI_CLIP_PROMPT =
   'Find the strongest standalone short-form clips. Prioritize clear hooks, useful takeaways, and complete thoughts.';
-const EXPORT_QUALITY_BITRATES: Record<ExportQuality, number> = {
-  draft: 4_000_000,
-  good: 8_000_000,
-  high: 16_000_000,
-};
 const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'media:add',
   'project:metadata:update',
@@ -601,13 +524,7 @@ const aiClipProposal = ref<AiClipValidatedProposal | null>(null);
 const aiClipProposalRecordId = ref<string | null>(null);
 const aiClipError = ref<string | null>(null);
 const aiClipController = ref<AbortController | null>(null);
-const aiClipExportSettings = ref<ExportSettings>({
-  format: 'webm-draft',
-  sizePreset: 'vertical-1080',
-  quality: 'draft',
-  fps: 30,
-  bitrate: EXPORT_QUALITY_BITRATES.draft,
-});
+const aiClipExportSettings = ref<ExportSettings>({ ...DEFAULT_AI_CLIP_EXPORT_SETTINGS });
 const aiClipExportController = ref<AbortController | null>(null);
 const aiClipExportProgress = ref(0);
 const aiClipExportPhase = ref('Ready');
@@ -631,13 +548,7 @@ const aiClipUsageEstimateError = ref<string | null>(null);
 const aiEditUsageEstimate = ref<AiUsageEstimateView | null>(null);
 const aiEditUsageEstimatePending = ref(false);
 const aiEditUsageEstimateError = ref<string | null>(null);
-const exportSettings = ref<ExportSettings>({
-  format: 'webm-draft',
-  sizePreset: 'original',
-  quality: 'draft',
-  fps: 30,
-  bitrate: EXPORT_QUALITY_BITRATES.draft,
-});
+const exportSettings = ref<ExportSettings>({ ...DEFAULT_TIMELINE_EXPORT_SETTINGS });
 const projectStatus = ref('Unsaved');
 const hasUnsavedChanges = ref(false);
 const isDraftProject = ref(false);
@@ -1402,26 +1313,20 @@ const currentTimecode = computed(() => formatTimecode(currentFrame.value, fps.va
 const totalTimecode = computed(() => formatTimecode(totalFrames.value, fps.value));
 const isExporting = computed(() => exportController.value !== null);
 const canPlayTimeline = computed(() => snapshot.value.duration > 0 && (!transcriptPreEditPreviewActive.value || transcriptPreEditSpans.value.length > 0));
-const selectedExportFormat = computed(
-  () => EXPORT_FORMAT_OPTIONS.find((option) => option.id === exportSettings.value.format) ?? EXPORT_FORMAT_OPTIONS[0],
+const selectedExportFormat = computed(() => findExportFormatOption(exportSettings.value.format));
+const selectedExportSize = computed(() =>
+  resolveExportSize(exportSettings.value.sizePreset, {
+    width: timeline.value.settings.width,
+    height: timeline.value.settings.height,
+  }),
 );
-const selectedExportSize = computed(() => {
-  const preset = EXPORT_SIZE_OPTIONS.find((option) => option.id === exportSettings.value.sizePreset) ?? EXPORT_SIZE_OPTIONS[0];
-  return {
-    width: preset.width ?? timeline.value.settings.width,
-    height: preset.height ?? timeline.value.settings.height,
-  };
-});
-const selectedAiClipExportFormat = computed(
-  () => EXPORT_FORMAT_OPTIONS.find((option) => option.id === aiClipExportSettings.value.format) ?? EXPORT_FORMAT_OPTIONS[0],
+const selectedAiClipExportFormat = computed(() => findExportFormatOption(aiClipExportSettings.value.format));
+const selectedAiClipExportSize = computed(() =>
+  resolveExportSize(aiClipExportSettings.value.sizePreset, {
+    width: timeline.value.settings.width,
+    height: timeline.value.settings.height,
+  }),
 );
-const selectedAiClipExportSize = computed(() => {
-  const preset = EXPORT_SIZE_OPTIONS.find((option) => option.id === aiClipExportSettings.value.sizePreset) ?? EXPORT_SIZE_OPTIONS[0];
-  return {
-    width: preset.width ?? timeline.value.settings.width,
-    height: preset.height ?? timeline.value.settings.height,
-  };
-});
 const exportDownloadName = computed(() => `dexter-frame-export.${selectedExportFormat.value.extension}`);
 const projectStatusLabel = computed(() =>
   hasUnsavedChanges.value && projectStatus.value !== 'Unsaved changes'
@@ -2235,48 +2140,14 @@ function closeExportDialog() {
 }
 
 function updateExportSettings(settings: ExportSettings) {
-  const previousSettings = exportSettings.value;
-  exportSettings.value =
-    settings.format !== previousSettings.format
-      ? {
-          ...settings,
-          quality: settings.format === 'mp4-high-quality' ? 'high' : 'draft',
-          fps: 30,
-          bitrate:
-            settings.format === 'mp4-high-quality'
-              ? EXPORT_QUALITY_BITRATES.high
-              : EXPORT_QUALITY_BITRATES.draft,
-        }
-      : settings.quality === previousSettings.quality
-        ? settings
-        : {
-            ...settings,
-            bitrate: EXPORT_QUALITY_BITRATES[settings.quality],
-          };
+  exportSettings.value = normalizeExportSettingsChange(exportSettings.value, settings);
   if (!isExporting.value) {
     resetExportResult();
   }
 }
 
 function updateAiClipExportSettings(settings: ExportSettings) {
-  const previousSettings = aiClipExportSettings.value;
-  aiClipExportSettings.value =
-    settings.format !== previousSettings.format
-      ? {
-          ...settings,
-          quality: settings.format === 'mp4-high-quality' ? 'high' : 'draft',
-          fps: 30,
-          bitrate:
-            settings.format === 'mp4-high-quality'
-              ? EXPORT_QUALITY_BITRATES.high
-              : EXPORT_QUALITY_BITRATES.draft,
-        }
-      : settings.quality === previousSettings.quality
-        ? settings
-        : {
-            ...settings,
-            bitrate: EXPORT_QUALITY_BITRATES[settings.quality],
-          };
+  aiClipExportSettings.value = normalizeExportSettingsChange(aiClipExportSettings.value, settings);
   if (!isAiClipExporting.value) {
     resetAiClipExportProgress();
   }
