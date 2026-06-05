@@ -6,7 +6,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 
 ## Findings
 
-### F-001 - `EditorView.vue` concentra troppe responsabilita
+### F-001 - [FIXED] `EditorView.vue` concentra troppe responsabilita
 
 - Severita: alta
 - File: `src/views/EditorView.vue`

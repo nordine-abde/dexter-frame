@@ -59,9 +59,18 @@ import {
   findChatCompletionsModelPreset,
   getChatCompletionsProviderPreset,
   listChatCompletionsProviderPresets,
-  type ChatCompletionsModelPreset,
   type ChatCompletionsProviderId,
 } from '../ai/chat-completions-presets';
+import {
+  LLM_DEFAULT_TEMPERATURE,
+  defaultLlmMaxCompletionTokens,
+  normalizeLlmContextWindowTokens,
+  normalizeLlmMaxCompletionTokens,
+  normalizeLlmTemperature,
+  readLlmSessionSettings,
+  resolveInitialAiPrompt,
+  writeLlmSessionSettings,
+} from '../ai/llm-session-settings';
 import {
   serializeCaptionTrackToSrt,
   serializeCaptionTrackToWebVtt,
@@ -83,7 +92,6 @@ import {
   findActiveClips,
   type MediaAsset,
   type ProjectId,
-  type ProjectWorkspaceType,
   type TimelineClip,
   type TimelineTrack,
   type TranscriptSelectionRange,
@@ -126,7 +134,6 @@ import {
   AI_EDIT_METADATA_VERSION,
   activeSavedAiClipProposalId,
   activeSavedAiEditProposalId,
-  isStandardProjectWorkspaceType,
   projectWorkspaceTypeFromMetadata,
   savedAiClipProposalsForProject,
   savedAiEditProposalsForProject,
@@ -136,6 +143,14 @@ import {
   type SavedAiClipProposalRecord,
   type SavedAiEditProposalRecord,
 } from '../project-metadata';
+import {
+  draftWorkspaceTypeFromRoute,
+  isNewProjectRoute,
+  routeNameForWorkspaceType,
+  routeProjectId,
+  routeSyncKey,
+  workspaceTypeLabel,
+} from './editor/workspace-routing';
 import {
   getSharedApiKeyVaultSession,
   type ApiKeyVaultCredentialId,
@@ -192,11 +207,6 @@ const AUDIO_PRIMARY_TRACK_ID = DEFAULT_AUDIO_PRIMARY_TRACK_ID;
 const TRANSCRIPTION_AUDIO_PREPARATION_PROGRESS_END = 0.2;
 const OPENAI_WHISPER_WAV_CHUNK_TARGET_BYTES = 24_000_000;
 const OPENAI_WHISPER_WAV_CHUNK_OVERLAP_SECONDS = 1;
-const LLM_DEFAULT_TEMPERATURE = 0.2;
-const LLM_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
-const LLM_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
-const LLM_CONTEXT_WINDOW_TOKENS_LIMIT = 2_000_000;
-const AI_LLM_SESSION_STORAGE_KEY = 'dexter-frame:llm-session:v1';
 const API_KEY_VAULT_AUTOSAVE_DELAY_MS = 700;
 const AI_USAGE_ESTIMATE_DEBOUNCE_MS = 400;
 
@@ -267,18 +277,6 @@ interface AiClipChunkingBlockedResolution {
 
 interface ApiKeyVaultContext {
   readonly kind: 'transcription' | 'llm';
-}
-
-interface LlmSessionSettings {
-  readonly providerId?: string;
-  readonly baseUrl?: string;
-  readonly model?: string;
-  readonly prompt?: string;
-  readonly clipPrompt?: string;
-  readonly temperature?: number;
-  readonly maxCompletionTokens?: number;
-  readonly contextWindowTokens?: number | null;
-  readonly jsonMode?: boolean;
 }
 
 interface StartTranscriptionOptions {
@@ -356,62 +354,6 @@ const DIRTY_PROJECT_OPERATIONS = new Set<EditorOperationName>([
   'clip:volume',
   'clip:mute',
 ]);
-
-function readLlmSessionSettings(): LlmSessionSettings {
-  if (typeof window === 'undefined') {
-    return {};
-  }
-
-  try {
-    const raw = window.sessionStorage.getItem(AI_LLM_SESSION_STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-
-    const parsed = JSON.parse(raw) as Partial<LlmSessionSettings>;
-    return {
-      providerId: typeof parsed.providerId === 'string' ? parsed.providerId : undefined,
-      baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : undefined,
-      model: typeof parsed.model === 'string' ? parsed.model : undefined,
-      prompt: typeof parsed.prompt === 'string' ? parsed.prompt : undefined,
-      clipPrompt: typeof parsed.clipPrompt === 'string' ? parsed.clipPrompt : undefined,
-      temperature: typeof parsed.temperature === 'number' ? parsed.temperature : undefined,
-      maxCompletionTokens: typeof parsed.maxCompletionTokens === 'number' ? parsed.maxCompletionTokens : undefined,
-      contextWindowTokens:
-        typeof parsed.contextWindowTokens === 'number' || parsed.contextWindowTokens === null
-          ? parsed.contextWindowTokens
-          : undefined,
-      jsonMode: typeof parsed.jsonMode === 'boolean' ? parsed.jsonMode : undefined,
-    };
-  } catch {
-    return {};
-  }
-}
-
-function resolveInitialAiPrompt(
-  storedPrompt: string | undefined,
-  defaultPrompt: string,
-  legacyDefaultPrompt: string,
-) {
-  const trimmed = storedPrompt?.trim();
-  if (!trimmed || trimmed === legacyDefaultPrompt) {
-    return defaultPrompt;
-  }
-
-  return storedPrompt ?? defaultPrompt;
-}
-
-function writeLlmSessionSettings(settings: LlmSessionSettings) {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  try {
-    window.sessionStorage.setItem(AI_LLM_SESSION_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Session persistence is opportunistic; blocked storage should not break editing.
-  }
-}
 
 const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Project' }));
 
@@ -1947,7 +1889,7 @@ function createDraftProjectFromRoute(options: { confirmDiscard?: boolean } = {})
   }
 
   resetEditorSessionForProjectChange();
-  const workspaceType = draftWorkspaceTypeFromRoute();
+  const workspaceType = draftWorkspaceTypeFromRoute(route);
   const draftProject = createDefaultEditorProject({
     name: `${workspaceTypeLabel(workspaceType)} Project`,
     workspaceType,
@@ -1996,73 +1938,15 @@ function hasVideoOrAudioSourceAsset(sourceProject: EditorProject) {
   });
 }
 
-function routeProjectId(): ProjectId | undefined {
-  const id = route.params.id;
-  return typeof id === 'string' && id.trim() ? id : undefined;
-}
-
-function isNewProjectRoute() {
-  return route.name === 'project-new' || route.name === 'fast-ai-clip-maker-new' || route.name === 'fast-ai-editor-new';
-}
-
 async function syncProjectFromRoute(options: { confirmDiscard?: boolean } = {}) {
-  if (isNewProjectRoute()) {
+  if (isNewProjectRoute(route)) {
     createDraftProjectFromRoute(options);
     return;
   }
 
-  const projectId = routeProjectId();
+  const projectId = routeProjectId(route);
   if (projectId) {
     await loadSavedProject(projectId, options);
-  }
-}
-
-function routeSyncKey() {
-  const workspaceType = route.query['workspace-type'];
-  const workspaceTypeValue = Array.isArray(workspaceType) ? workspaceType.join(',') : workspaceType ?? '';
-  return `${String(route.name)}:${routeProjectId() ?? ''}:${workspaceTypeValue}`;
-}
-
-function draftWorkspaceTypeFromRoute(): ProjectWorkspaceType {
-  if (route.name === 'fast-ai-clip-maker-new') {
-    return 'fast ai clip maker';
-  }
-
-  if (route.name === 'fast-ai-editor-new') {
-    return 'fast ai editor';
-  }
-
-  const workspaceType = route.query['workspace-type'];
-  const workspaceTypeValue = Array.isArray(workspaceType) ? workspaceType[0] : workspaceType;
-  return isStandardProjectWorkspaceType(workspaceTypeValue) ? workspaceTypeValue : 'editing';
-}
-
-function workspaceTypeLabel(workspaceType: ProjectWorkspaceType) {
-  switch (workspaceType) {
-    case 'ai editing':
-      return 'AI Editing';
-    case 'captions':
-      return 'Captions';
-    case 'clipping':
-      return 'Clipping';
-    case 'fast ai clip maker':
-      return 'Fast AI Clip Maker';
-    case 'fast ai editor':
-      return 'Fast AI Editor';
-    case 'editing':
-    default:
-      return 'Editing';
-  }
-}
-
-function routeNameForWorkspaceType(workspaceType: ProjectWorkspaceType | undefined) {
-  switch (workspaceType) {
-    case 'fast ai clip maker':
-      return 'fast-ai-clip-maker';
-    case 'fast ai editor':
-      return 'fast-ai-editor';
-    default:
-      return 'project';
   }
 }
 
@@ -2196,16 +2080,6 @@ function updateLlmApiKey(apiKey: string) {
     ...llmApiKeys.value,
     [llmProviderId.value]: apiKey,
   };
-}
-
-function defaultLlmMaxCompletionTokens(
-  provider: ReturnType<typeof getChatCompletionsProviderPreset>,
-  modelPreset?: ChatCompletionsModelPreset,
-) {
-  const defaultMaxCompletionTokens =
-    modelPreset?.defaultMaxCompletionTokens ?? provider.defaultMaxCompletionTokens ?? LLM_DEFAULT_MAX_COMPLETION_TOKENS;
-  const normalized = normalizeLlmMaxCompletionTokens(defaultMaxCompletionTokens);
-  return modelPreset?.maxOutputTokens ? Math.min(normalized, modelPreset.maxOutputTokens) : normalized;
 }
 
 async function refreshApiKeyVaultStatus() {
@@ -4485,34 +4359,6 @@ const normalizedLlmTemperature = computed(() => normalizeLlmTemperature(llmTempe
 const normalizedLlmMaxCompletionTokens = computed(() => normalizeLlmMaxCompletionTokens(llmMaxCompletionTokens.value));
 const normalizedLlmContextWindowTokens = computed(() => normalizeLlmContextWindowTokens(llmContextWindowTokens.value));
 
-function normalizeLlmTemperature(value: number) {
-  if (!Number.isFinite(value)) {
-    return LLM_DEFAULT_TEMPERATURE;
-  }
-
-  return Math.min(2, Math.max(0, value));
-}
-
-function normalizeLlmMaxCompletionTokens(value: number) {
-  if (!Number.isFinite(value) || value <= 0) {
-    return LLM_DEFAULT_MAX_COMPLETION_TOKENS;
-  }
-
-  return Math.min(LLM_MAX_COMPLETION_TOKENS_LIMIT, Math.max(1, Math.round(value)));
-}
-
-function normalizeLlmContextWindowTokens(value: number | null) {
-  if (value === null) {
-    return null;
-  }
-
-  if (!Number.isFinite(value) || value <= 0) {
-    return null;
-  }
-
-  return Math.min(LLM_CONTEXT_WINDOW_TOKENS_LIMIT, Math.max(1, Math.round(value)));
-}
-
 function selectedCompletedTranscriptForAiUsageEstimate(): TranscriptDocument | null {
   const transcript = selectedTranscript.value;
   return transcript?.status === 'completed' ? transcript : null;
@@ -5229,7 +5075,7 @@ defineExpose({
 });
 
 watch(
-  routeSyncKey,
+  () => routeSyncKey(route),
   (nextRouteKey, previousRouteKey) => {
     if (nextRouteKey === previousRouteKey) {
       return;
