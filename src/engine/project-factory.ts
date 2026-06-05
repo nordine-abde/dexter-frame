@@ -1,5 +1,6 @@
 import { addTimelineTrack, createProject } from "./operations";
 import type { CreateProjectInput, EditorProject } from "./types";
+import { projectWorkspacePresetForType, withProjectWorkspaceMetadata } from "../project-metadata";
 
 export const DEFAULT_VIDEO_OVERLAY_TRACK_ID = "track-video-2";
 export const DEFAULT_VIDEO_PRIMARY_TRACK_ID = "track-video-1";
@@ -22,11 +23,7 @@ export function createDefaultEditorProject(input: CreateDefaultProjectInput = {}
   const metadata =
     input.workspaceType === undefined
       ? input.metadata
-      : {
-          ...input.metadata,
-          workspaceType: input.workspaceType,
-          workspacePreset: input.workspacePreset ?? workspacePresetForType(input.workspaceType),
-        };
+      : withProjectWorkspaceMetadata(input.metadata, input.workspaceType, input.workspacePreset);
 
   const projectInput: CreateProjectInput = {
     id: input.id,
@@ -50,19 +47,5 @@ export function createDefaultEditorProject(input: CreateDefaultProjectInput = {}
 }
 
 export function workspacePresetForType(workspaceType: ProjectWorkspaceType): string {
-  switch (workspaceType) {
-    case "ai editing":
-      return "transcription-ai-editing";
-    case "captions":
-      return "transcription-captions";
-    case "clipping":
-      return "clips";
-    case "fast ai clip maker":
-      return "fast-ai-clip-maker";
-    case "fast ai editor":
-      return "fast-ai-editor";
-    case "editing":
-    default:
-      return "editor";
-  }
+  return projectWorkspacePresetForType(workspaceType);
 }

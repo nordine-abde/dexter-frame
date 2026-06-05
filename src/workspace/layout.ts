@@ -1,4 +1,5 @@
 import type { ProjectWorkspaceType } from "../engine";
+import { projectWorkspacePresetFromMetadata } from "../project-metadata";
 
 export type WorkspaceSectionId =
   | "media"
@@ -94,12 +95,7 @@ export function workspacePresetForProjectType(workspaceType: ProjectWorkspaceTyp
 }
 
 export function workspacePresetFromMetadata(metadata: Readonly<Record<string, unknown>> | undefined): WorkspacePresetId {
-  const workspaceType = metadata?.workspaceType;
-  if (isProjectWorkspaceType(workspaceType)) {
-    return workspacePresetForProjectType(workspaceType);
-  }
-
-  switch (metadata?.workspacePreset) {
+  switch (projectWorkspacePresetFromMetadata(metadata)) {
     case "transcription-ai-editing":
       return "ai-editing";
     case "transcription-captions":
@@ -114,15 +110,4 @@ export function workspacePresetFromMetadata(metadata: Readonly<Record<string, un
     default:
       return "editing";
   }
-}
-
-function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return (
-    value === "editing" ||
-    value === "ai editing" ||
-    value === "captions" ||
-    value === "clipping" ||
-    value === "fast ai clip maker" ||
-    value === "fast ai editor"
-  );
 }

@@ -105,8 +105,6 @@ import type { ProjectExportProgress } from '../export/types';
 import {
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT,
   FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH,
-  FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY,
-  FAST_MODE_RUNS_METADATA_KEY,
   createFastModeCandidateRecord,
   createFastModeRunRecord,
   getActiveFastModeRunId,
@@ -123,6 +121,21 @@ import {
 import { computeMediaHashOffMainThread } from '../media';
 import { generateProjectCoverDataUrl } from '../media/project-cover';
 import { TimelineAudioPlayback } from '../playback/timeline-audio';
+import {
+  AI_CLIP_METADATA_VERSION,
+  AI_EDIT_METADATA_VERSION,
+  activeSavedAiClipProposalId,
+  activeSavedAiEditProposalId,
+  isStandardProjectWorkspaceType,
+  projectWorkspaceTypeFromMetadata,
+  savedAiClipProposalsForProject,
+  savedAiEditProposalsForProject,
+  stripFastModeProjectMetadata,
+  withSavedAiClipProposalRecords,
+  withSavedAiEditProposalRecords,
+  type SavedAiClipProposalRecord,
+  type SavedAiEditProposalRecord,
+} from '../project-metadata';
 import {
   getSharedApiKeyVaultSession,
   type ApiKeyVaultCredentialId,
@@ -183,12 +196,6 @@ const LLM_DEFAULT_TEMPERATURE = 0.2;
 const LLM_DEFAULT_MAX_COMPLETION_TOKENS = 4000;
 const LLM_MAX_COMPLETION_TOKENS_LIMIT = 128_000;
 const LLM_CONTEXT_WINDOW_TOKENS_LIMIT = 2_000_000;
-const AI_EDIT_METADATA_VERSION = 1;
-const AI_EDIT_METADATA_PROPOSALS_KEY = 'aiEditProposals';
-const AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiEditProposalId';
-const AI_CLIP_METADATA_VERSION = 1;
-const AI_CLIP_METADATA_PROPOSALS_KEY = 'aiClipProposals';
-const AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY = 'activeAiClipProposalId';
 const AI_LLM_SESSION_STORAGE_KEY = 'dexter-frame:llm-session:v1';
 const API_KEY_VAULT_AUTOSAVE_DELAY_MS = 700;
 const AI_USAGE_ESTIMATE_DEBOUNCE_MS = 400;
@@ -225,42 +232,6 @@ interface AiClipExportResultView {
   readonly width: number;
   readonly height: number;
   readonly audioIncluded: boolean;
-}
-
-interface SavedAiClipProposalRecord {
-  readonly id: string;
-  readonly version: number;
-  readonly transcriptId: string;
-  readonly sourceAssetId: string;
-  readonly sourceAssetName: string;
-  readonly prompt: string;
-  readonly providerId?: ChatCompletionsProviderId | string;
-  readonly model: string;
-  readonly baseUrl: string;
-  readonly temperature: number;
-  readonly maxCompletionTokens: number;
-  readonly contextWindowTokens?: number;
-  readonly jsonMode: boolean;
-  readonly createdAt: string;
-  readonly proposal: AiClipValidatedProposal;
-}
-
-interface SavedAiEditProposalRecord {
-  readonly id: string;
-  readonly version: number;
-  readonly transcriptId: string;
-  readonly sourceAssetId: string;
-  readonly sourceAssetName: string;
-  readonly prompt: string;
-  readonly providerId: ChatCompletionsProviderId | string;
-  readonly model: string;
-  readonly baseUrl: string;
-  readonly temperature: number;
-  readonly maxCompletionTokens: number;
-  readonly contextWindowTokens?: number;
-  readonly jsonMode: boolean;
-  readonly createdAt: string;
-  readonly proposal: AiEditValidatedProposal;
 }
 
 interface TranscriptReuseCandidateView {
@@ -2064,37 +2035,6 @@ function draftWorkspaceTypeFromRoute(): ProjectWorkspaceType {
   const workspaceType = route.query['workspace-type'];
   const workspaceTypeValue = Array.isArray(workspaceType) ? workspaceType[0] : workspaceType;
   return isStandardProjectWorkspaceType(workspaceTypeValue) ? workspaceTypeValue : 'editing';
-}
-
-function projectWorkspaceTypeFromMetadata(metadata: Readonly<Record<string, unknown>> | undefined): ProjectWorkspaceType | undefined {
-  const workspaceType = metadata?.workspaceType;
-  if (isProjectWorkspaceType(workspaceType)) {
-    return workspaceType;
-  }
-
-  switch (metadata?.workspacePreset) {
-    case 'fast-ai-clip-maker':
-      return 'fast ai clip maker';
-    case 'fast-ai-editor':
-      return 'fast ai editor';
-    default:
-      return undefined;
-  }
-}
-
-function isStandardProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return value === 'editing' || value === 'ai editing' || value === 'captions' || value === 'clipping';
-}
-
-function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return (
-    value === 'editing' ||
-    value === 'ai editing' ||
-    value === 'captions' ||
-    value === 'clipping' ||
-    value === 'fast ai clip maker' ||
-    value === 'fast ai editor'
-  );
 }
 
 function workspaceTypeLabel(workspaceType: ProjectWorkspaceType) {
@@ -4297,12 +4237,8 @@ function standaloneFastAiClipProjectMetadata(
   runId: string,
   candidateId: string,
 ): Readonly<Record<string, unknown>> {
-  const metadata: Record<string, unknown> = { ...(sourceMetadata ?? {}) };
-  delete metadata[FAST_MODE_RUNS_METADATA_KEY];
-  delete metadata[FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY];
-
   return {
-    ...metadata,
+    ...stripFastModeProjectMetadata(sourceMetadata),
     fastModeRunId: runId,
     fastModeCandidateId: candidateId,
     fastModeSource: 'fast-ai-clip-maker',
@@ -4435,115 +4371,19 @@ async function persistAiEditProposal(proposal: AiEditValidatedProposal) {
 }
 
 function replaceProjectWithAiEditProposalRecords(records: readonly SavedAiEditProposalRecord[], activeProposalId: string | null) {
-  const metadata: Record<string, unknown> = {
-    ...(project.value.metadata ?? {}),
-    [AI_EDIT_METADATA_PROPOSALS_KEY]: records,
-  };
-  if (activeProposalId === null) {
-    delete metadata[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY];
-  } else {
-    metadata[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
-  }
-
-  engine.updateProjectMetadata({ metadata });
+  engine.updateProjectMetadata({
+    metadata: withSavedAiEditProposalRecords(project.value.metadata, records, activeProposalId),
+  });
 }
 
 function replaceProjectWithAiClipProposalRecords(records: readonly SavedAiClipProposalRecord[], activeProposalId: string | null) {
-  const metadata: Record<string, unknown> = {
-    ...(project.value.metadata ?? {}),
-    [AI_CLIP_METADATA_PROPOSALS_KEY]: records,
-  };
-  if (activeProposalId === null) {
-    delete metadata[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY];
-  } else {
-    metadata[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY] = activeProposalId;
-  }
-
-  engine.updateProjectMetadata({ metadata });
+  engine.updateProjectMetadata({
+    metadata: withSavedAiClipProposalRecords(project.value.metadata, records, activeProposalId),
+  });
 }
 
 function updateProjectMetadataFromProject(nextProject: EditorProject) {
   engine.updateProjectMetadata({ metadata: nextProject.metadata });
-}
-
-function savedAiEditProposalsForProject(sourceProject: EditorProject): readonly SavedAiEditProposalRecord[] {
-  const value = sourceProject.metadata?.[AI_EDIT_METADATA_PROPOSALS_KEY];
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value.filter(isSavedAiEditProposalRecord);
-}
-
-function activeSavedAiEditProposalId(sourceProject: EditorProject) {
-  const value = sourceProject.metadata?.[AI_EDIT_METADATA_ACTIVE_PROPOSAL_KEY];
-  return typeof value === 'string' ? value : null;
-}
-
-function savedAiClipProposalsForProject(sourceProject: EditorProject): readonly SavedAiClipProposalRecord[] {
-  const value = sourceProject.metadata?.[AI_CLIP_METADATA_PROPOSALS_KEY];
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value.filter(isSavedAiClipProposalRecord);
-}
-
-function activeSavedAiClipProposalId(sourceProject: EditorProject) {
-  const value = sourceProject.metadata?.[AI_CLIP_METADATA_ACTIVE_PROPOSAL_KEY];
-  return typeof value === 'string' ? value : null;
-}
-
-function isSavedAiEditProposalRecord(value: unknown): value is SavedAiEditProposalRecord {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-
-  const record = value as Partial<SavedAiEditProposalRecord>;
-  return (
-    record.version === AI_EDIT_METADATA_VERSION &&
-    typeof record.id === 'string' &&
-    typeof record.transcriptId === 'string' &&
-    typeof record.sourceAssetId === 'string' &&
-    typeof record.createdAt === 'string' &&
-    isAiEditValidatedProposal(record.proposal)
-  );
-}
-
-function isSavedAiClipProposalRecord(value: unknown): value is SavedAiClipProposalRecord {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-
-  const record = value as Partial<SavedAiClipProposalRecord>;
-  return (
-    record.version === AI_CLIP_METADATA_VERSION &&
-    typeof record.id === 'string' &&
-    typeof record.transcriptId === 'string' &&
-    typeof record.sourceAssetId === 'string' &&
-    typeof record.createdAt === 'string' &&
-    isAiClipValidatedProposal(record.proposal)
-  );
-}
-
-function isAiEditValidatedProposal(value: unknown): value is AiEditValidatedProposal {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      'proposal' in value &&
-      Array.isArray((value as { ranges?: unknown }).ranges) &&
-      Array.isArray((value as { warnings?: unknown }).warnings),
-  );
-}
-
-function isAiClipValidatedProposal(value: unknown): value is AiClipValidatedProposal {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      'proposal' in value &&
-      Array.isArray((value as { clips?: unknown }).clips) &&
-      Array.isArray((value as { warnings?: unknown }).warnings),
-  );
 }
 
 function isDirtyProjectOperation(operation: EditorOperationName) {

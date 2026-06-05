@@ -1,4 +1,5 @@
 import type { CaptionTrack, EditorProject, MediaAsset, ProjectId, ProjectWorkspaceType } from '../engine';
+import { projectWorkspaceTypeFromMetadata } from '../project-metadata';
 import { normalizeTranscriptDocument, type TranscriptDocument } from '../transcription';
 import {
   createIndexIfMissing,
@@ -412,32 +413,6 @@ function summarizeProjectRecord(record: PersistedProjectRecord): SavedProjectSum
     duration: computeStoredProjectDuration(project),
     workspaceType: projectWorkspaceTypeFromMetadata(project.metadata),
   };
-}
-
-function projectWorkspaceTypeFromMetadata(
-  metadata: Readonly<Record<string, unknown>> | undefined,
-): ProjectWorkspaceType | undefined {
-  const workspaceType = metadata?.workspaceType;
-  if (isProjectWorkspaceType(workspaceType)) {
-    return workspaceType;
-  }
-
-  if (metadata?.workspacePreset === 'fast-ai-clip-maker') {
-    return 'fast ai clip maker';
-  }
-
-  return metadata?.workspacePreset === 'fast-ai-editor' ? 'fast ai editor' : undefined;
-}
-
-function isProjectWorkspaceType(value: unknown): value is ProjectWorkspaceType {
-  return (
-    value === 'editing' ||
-    value === 'ai editing' ||
-    value === 'captions' ||
-    value === 'clipping' ||
-    value === 'fast ai clip maker' ||
-    value === 'fast ai editor'
-  );
 }
 
 function countTimelineClips(project: EditorProject) {

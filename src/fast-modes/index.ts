@@ -5,12 +5,20 @@ import {
   type EditorProject,
   type MediaAsset,
 } from "../engine";
+import {
+  FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY,
+  FAST_MODE_RUNS_METADATA_KEY,
+  withProjectMetadata,
+  withProjectMetadataPatch,
+} from "../project-metadata";
 
 export const FAST_MODE_METADATA_VERSION = 1 as const;
-export const FAST_MODE_RUNS_METADATA_KEY = "fastModeRuns";
-export const FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY = "activeFastModeRunId";
 export const FAST_MODE_DEFAULT_VERTICAL_OUTPUT_WIDTH = 1080;
 export const FAST_MODE_DEFAULT_VERTICAL_OUTPUT_HEIGHT = 1920;
+export {
+  FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY,
+  FAST_MODE_RUNS_METADATA_KEY,
+} from "../project-metadata";
 
 export type FastModeMetadataVersion = typeof FAST_MODE_METADATA_VERSION;
 export type FastModeCandidateReviewState = "pending" | "accepted" | "deleted";
@@ -450,22 +458,16 @@ function writeFastModeMetadata(
   activeRunId: string | null,
   updatedAt = nowIso(),
 ): EditorProject {
-  const metadata: Record<string, unknown> = {
-    ...(project.metadata ?? {}),
-    [FAST_MODE_RUNS_METADATA_KEY]: runs,
-  };
+  const metadata = withProjectMetadataPatch(
+    project.metadata,
+    {
+      [FAST_MODE_RUNS_METADATA_KEY]: runs,
+      ...(activeRunId === null ? {} : { [FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY]: activeRunId }),
+    },
+    activeRunId === null ? [FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY] : [],
+  );
 
-  if (activeRunId === null) {
-    delete metadata[FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY];
-  } else {
-    metadata[FAST_MODE_ACTIVE_RUN_ID_METADATA_KEY] = activeRunId;
-  }
-
-  return {
-    ...project,
-    metadata,
-    updatedAt,
-  };
+  return withProjectMetadata(project, metadata, updatedAt);
 }
 
 function resolveActiveRunIdForRuns(

@@ -62,7 +62,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: il dominio UI perde precisione: una modifica alle impostazioni LLM globali sembra una modifica all'AI editing. Questo aumenta attrito, duplicazione di props/eventi e rischio di wiring sbagliato nei pannelli guidati.
 - Raccomandazione: rinominare il contratto condiviso in termini neutrali (`llmProviderId`, `llmBaseUrl`, `llmModel`, `llmApiKey`) e raggruppare props/eventi in un oggetto settings o composable. I pannelli dovrebbero ricevere un `llmSettings` condiviso, non otto props e otto eventi ripetuti.
 
-### F-008 - I metadati persistiti del progetto non hanno un'unica ownership
+### F-008 - [FIXED] I metadati persistiti del progetto non hanno un'unica ownership
 
 - Severita: media-alta
 - File: `src/fast-modes/index.ts`, `src/views/EditorView.vue`, `src/storage/project-store.ts`, `src/workspace/layout.ts`, `src/engine/project-factory.ts`
