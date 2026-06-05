@@ -46,7 +46,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: l'utente puo' premere Cancel e ottenere comunque un file esportato, con stato UI incoerente. Questo e' particolarmente probabile vicino alla fine dell'export.
 - Raccomandazione: dopo abort, lo stato del client deve diventare cancellato in modo definitivo: impostare un flag `cancelled`, ignorare `progress/result` successivi e rigettare con `AbortError` subito o al primo ack del worker. Il worker puo' continuare a fare cleanup, ma non deve piu' poter risolvere la promise principale.
 
-### F-006 - Il renderer timeline vive dentro un exporter specifico
+### F-006 - [FIXED] Il renderer timeline vive dentro un exporter specifico
 
 - Severita: media
 - File: `src/export/timeline-canvas-renderer.ts`, `src/export/media-recorder-webm-draft-exporter.ts`, `src/export/webcodecs-mp4-exporter.ts`, `src/export/webcodecs-webm-exporter.ts`
