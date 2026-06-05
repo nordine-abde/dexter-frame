@@ -1,8 +1,8 @@
 export {
   ALL_FORMATS,
-  AudioBufferSink,
+  AudioSampleSink,
   BlobSource,
   Input,
+  type AudioSample,
   type InputAudioTrack,
-  type WrappedAudioBuffer,
 } from "mediabunny";

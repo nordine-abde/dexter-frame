@@ -1,6 +1,6 @@
 import type {
+  AudioSample,
   InputAudioTrack,
-  WrappedAudioBuffer,
 } from "./mediabunny-audio-extraction";
 import * as mediabunnyAudioExtraction from "./mediabunny-audio-extraction";
 
@@ -374,15 +374,23 @@ async function extractVideoAudioToSpeechPcm16(
     const duration =
       (await mediaInput.getDurationFromMetadata([audioTrack], { skipLiveWait: true })) ??
       normalizeSourceDuration(input.sourceDuration);
-    const sink = new mediabunny.AudioBufferSink(audioTrack);
+    const sink = new mediabunny.AudioSampleSink(audioTrack);
     const accumulator = new Pcm16Accumulator();
     const resampleState: StreamingResampleState = { nextOutputTime: 0 };
     let decodedUntil = 0;
 
-    for await (const wrappedBuffer of sink.buffers(undefined, undefined, { skipLiveWait: true })) {
+    for await (const audioSample of sink.samples(undefined, undefined, { skipLiveWait: true })) {
       throwIfAudioPreparationCancelled(signal);
-      appendWrappedAudioBufferToSpeechPcm16(wrappedBuffer, accumulator, resampleState);
-      decodedUntil = Math.max(decodedUntil, wrappedBuffer.timestamp + wrappedBuffer.duration, resampleState.nextOutputTime);
+      try {
+        appendAudioSampleToSpeechPcm16(audioSample, accumulator, resampleState);
+        decodedUntil = Math.max(
+          decodedUntil,
+          audioSample.timestamp + audioSample.duration,
+          resampleState.nextOutputTime,
+        );
+      } finally {
+        audioSample.close();
+      }
       if (duration !== null && duration > 0) {
         onProgress(clampProgress(decodedUntil / duration));
       }
@@ -429,20 +437,50 @@ interface StreamingResampleState {
   nextOutputTime: number;
 }
 
-function appendWrappedAudioBufferToSpeechPcm16(
-  wrappedBuffer: WrappedAudioBuffer,
+function appendAudioSampleToSpeechPcm16(
+  audioSample: AudioSample,
   accumulator: Pcm16Accumulator,
   state: StreamingResampleState,
 ): void {
-  const buffer = wrappedBuffer.buffer;
-  if (buffer.numberOfChannels < 1 || buffer.length < 1 || buffer.sampleRate <= 0) {
+  if (audioSample.numberOfChannels < 1 || audioSample.numberOfFrames < 1 || audioSample.sampleRate <= 0) {
     return;
   }
 
-  const channelData = Array.from({ length: buffer.numberOfChannels }, (_, channelIndex) => buffer.getChannelData(channelIndex));
-  const sampleRate = buffer.sampleRate;
-  const startTime = Number.isFinite(wrappedBuffer.timestamp) ? wrappedBuffer.timestamp : state.nextOutputTime;
-  const duration = buffer.length / sampleRate;
+  const byteLength = audioSample.allocationSize({ planeIndex: 0, format: "f32" });
+  const sampleData = new Float32Array(byteLength / Float32Array.BYTES_PER_ELEMENT);
+  audioSample.copyTo(sampleData, { planeIndex: 0, format: "f32" });
+
+  appendInterleavedAudioToSpeechPcm16(
+    {
+      data: sampleData,
+      numberOfChannels: audioSample.numberOfChannels,
+      numberOfFrames: audioSample.numberOfFrames,
+      sampleRate: audioSample.sampleRate,
+      timestamp: audioSample.timestamp,
+      duration: audioSample.duration,
+    },
+    accumulator,
+    state,
+  );
+}
+
+function appendInterleavedAudioToSpeechPcm16(
+  audio: {
+    readonly data: Float32Array;
+    readonly numberOfChannels: number;
+    readonly numberOfFrames: number;
+    readonly sampleRate: number;
+    readonly timestamp: number;
+    readonly duration: number;
+  },
+  accumulator: Pcm16Accumulator,
+  state: StreamingResampleState,
+): void {
+  const startTime = Number.isFinite(audio.timestamp) ? audio.timestamp : state.nextOutputTime;
+  const duration =
+    Number.isFinite(audio.duration) && audio.duration > 0
+      ? audio.duration
+      : audio.numberOfFrames / audio.sampleRate;
   const endTime = startTime + duration;
   if (!Number.isFinite(endTime) || endTime <= 0) {
     return;
@@ -455,25 +493,26 @@ function appendWrappedAudioBufferToSpeechPcm16(
 
   const outputEndTime = Math.max(0, endTime);
   while (state.nextOutputTime + RESAMPLE_TIME_EPSILON_SECONDS < outputEndTime) {
-    const inputPosition = (state.nextOutputTime - startTime) * sampleRate;
-    if (inputPosition >= 0 && inputPosition < buffer.length) {
+    const inputPosition = (state.nextOutputTime - startTime) * audio.sampleRate;
+    if (inputPosition >= 0 && inputPosition < audio.numberOfFrames) {
       const leftIndex = Math.floor(inputPosition);
-      const rightIndex = Math.min(buffer.length - 1, leftIndex + 1);
+      const rightIndex = Math.min(audio.numberOfFrames - 1, leftIndex + 1);
       const fraction = inputPosition - leftIndex;
-      const leftSample = readMonoSample(channelData, leftIndex);
-      const rightSample = readMonoSample(channelData, rightIndex);
+      const leftSample = readInterleavedMonoSample(audio.data, audio.numberOfChannels, leftIndex);
+      const rightSample = readInterleavedMonoSample(audio.data, audio.numberOfChannels, rightIndex);
       accumulator.appendFloatSample(leftSample + (rightSample - leftSample) * fraction);
     }
     state.nextOutputTime += 1 / TRANSCRIPTION_WAV_SAMPLE_RATE;
   }
 }
 
-function readMonoSample(channelData: readonly Float32Array[], sampleIndex: number): number {
+function readInterleavedMonoSample(data: Float32Array, channelCount: number, frameIndex: number): number {
+  const frameOffset = frameIndex * channelCount;
   let sum = 0;
-  for (const channel of channelData) {
-    sum += channel[sampleIndex] ?? 0;
+  for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
+    sum += data[frameOffset + channelIndex] ?? 0;
   }
-  return sum / channelData.length;
+  return sum / channelCount;
 }
 
 async function decodeSourceAudio(sourceBuffer: ArrayBuffer, signal: AbortSignal | undefined): Promise<AudioBuffer> {
