@@ -30,7 +30,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: ogni modifica a budget, chunking, error handling, preflight, provider API o raw response va replicata e rischia divergenze. Il modulo `ai-clipping/chunking.ts` e' diventato il contenitore implicito di logica generica, ma il nome lo rende semanticamente sbagliato per `ai-editing`.
 - Raccomandazione: estrarre un package interno `src/ai/transcript-planning` o simile con pipeline generica: validazione settings, preflight transcript, pianificazione chunk, invocazione provider, parsing JSON, normalizzazione errori e aggregazione raw texts. Editing e clipping dovrebbero fornire schema/prompt/normalizzatore specifici, non ricopiare il flusso.
 
-### F-004 - Le API key LLM vengono salvate in chiaro in `sessionStorage` nonostante il vault
+### F-004 - [FIXED] Le API key LLM vengono salvate in chiaro in `sessionStorage` nonostante il vault
 
 - Severita: alta
 - File: `src/views/EditorView.vue`, `src/security/key-vault.ts`

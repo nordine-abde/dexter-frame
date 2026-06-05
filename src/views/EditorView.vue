@@ -334,7 +334,6 @@ interface AiLlmSessionSettings {
   readonly providerId?: string;
   readonly baseUrl?: string;
   readonly model?: string;
-  readonly apiKeys?: Record<string, string>;
   readonly prompt?: string;
   readonly clipPrompt?: string;
   readonly temperature?: number;
@@ -479,7 +478,6 @@ function readAiLlmSessionSettings(): AiLlmSessionSettings {
       providerId: typeof parsed.providerId === 'string' ? parsed.providerId : undefined,
       baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : undefined,
       model: typeof parsed.model === 'string' ? parsed.model : undefined,
-      apiKeys: isStringRecord(parsed.apiKeys) ? parsed.apiKeys : undefined,
       prompt: typeof parsed.prompt === 'string' ? parsed.prompt : undefined,
       clipPrompt: typeof parsed.clipPrompt === 'string' ? parsed.clipPrompt : undefined,
       temperature: typeof parsed.temperature === 'number' ? parsed.temperature : undefined,
@@ -518,15 +516,6 @@ function writeAiLlmSessionSettings(settings: AiLlmSessionSettings) {
   } catch {
     // Session persistence is opportunistic; blocked storage should not break editing.
   }
-}
-
-function isStringRecord(value: unknown): value is Record<string, string> {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.values(value as Record<string, unknown>).every((entry) => typeof entry === 'string')
-  );
 }
 
 const engine = new EditorEngine(createDefaultEditorProject({ name: 'Untitled Project' }));
@@ -572,7 +561,7 @@ const initialAiEditModelPreset = findChatCompletionsModelPreset(initialAiEditPro
 const aiEditProviderId = ref<ChatCompletionsProviderId>(initialAiEditProviderPreset.id);
 const aiEditBaseUrl = ref(initialAiLlmSessionSettings.baseUrl?.trim() || initialAiEditProviderPreset.baseUrl);
 const aiEditModel = ref(initialAiEditModel);
-const aiEditApiKeys = ref<Record<string, string>>({ ...(initialAiLlmSessionSettings.apiKeys ?? {}) });
+const aiEditApiKeys = ref<Record<string, string>>({});
 const aiEditPrompt = ref(
   resolveInitialAiPrompt(
     initialAiLlmSessionSettings.prompt,
@@ -1267,7 +1256,6 @@ watch(
     () => aiEditProviderId.value,
     () => aiEditBaseUrl.value,
     () => aiEditModel.value,
-    () => aiEditApiKeys.value,
     () => aiEditPrompt.value,
     () => aiClipPrompt.value,
     () => aiEditTemperature.value,
@@ -1280,7 +1268,6 @@ watch(
       providerId: aiEditProviderId.value,
       baseUrl: aiEditBaseUrl.value,
       model: aiEditModel.value,
-      apiKeys: aiEditApiKeys.value,
       prompt: aiEditPrompt.value,
       clipPrompt: aiClipPrompt.value,
       temperature: normalizeAiEditTemperature(aiEditTemperature.value),
