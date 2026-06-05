@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 
-import EditorView from './views/EditorView.vue';
-import ProjectsView from './views/ProjectsView.vue';
+const EditorView = () => import('./views/EditorView.vue');
+const ProjectsView = () => import('./views/ProjectsView.vue');
 
 export const router = createRouter({
   history: createWebHistory(),

@@ -78,7 +78,7 @@ Questo documento raccoglie i problemi trovati durante la review della codebase. 
 - Impatto: chi usa Bun puo' installare una dipendenza set diversa da quella npm, mentre chi usa git vede costantemente un file non tracciato. Questo e' rumore operativo e puo' produrre bug "funziona sulla mia macchina".
 - Raccomandazione: scegliere un solo package manager. Se npm e' quello ufficiale, rimuovere/ignorare `bun.lock` e documentare `npm ci`; se Bun e' supportato, tracciare `bun.lock`, aggiornare gli script e tenere i lockfile sincronizzati intenzionalmente.
 
-### F-010 - Il bundle principale e' troppo grande e il router carica l'editor in modo eager
+### F-010 - [FIXED] Il bundle principale e' troppo grande e il router carica l'editor in modo eager
 
 - Severita: media-alta
 - File: `src/router.ts`, `src/views/EditorView.vue`, `vite.config.ts`
